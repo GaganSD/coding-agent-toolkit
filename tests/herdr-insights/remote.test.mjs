@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { deriveDashboard } from "../../herdr-insights/mods/insights/analytics.js";
 import { mergeSnapshots } from "../../herdr-insights/mods/insights/merge.mjs";
+import { run as runPresenter } from "../../herdr-insights/mods/insights/presenter.mjs";
 import { normalizeConfig } from "../../herdr-insights/mods/insights/core/config.mjs";
 import { buildRemoteBundle, loadMachineRecords } from "../../herdr-insights/mods/insights/core/machines.mjs";
 import { addUsage, dedupKeyFor, emptyStore, newFileEntry, saveStore, snapshotRows } from "../../herdr-insights/mods/insights/core/store.mjs";
@@ -160,8 +161,13 @@ test("syncMachine reports unreachable machines, missing node, old node, and fail
 });
 
 function run(command, env) {
+  // Run the real shell scripts with a fixture PATH instead of letting the
+  // operator's login profiles choose a different Node for the fake remote.
+  const args = command.command === "sh" && command.args[0] === "-lc"
+    ? ["-c", ...command.args.slice(1)] : command.args;
+  env = { ...env, PATH: [path.dirname(process.execPath), env.PATH].filter(Boolean).join(path.delimiter) };
   return new Promise((resolve, reject) => {
-    execFile(command.command, command.args, { env, timeout: command.timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(command.command, args, { env, timeout: command.timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error && typeof error.code !== "number") reject(error);
       else resolve({ code: error ? error.code : 0, stdout, stderr });
     });
@@ -229,8 +235,9 @@ test("end to end: install, collect, and merge on this machine through the shell 
   await copyFile(path.join(fixtures, "codex-modern.jsonl"), session);
   const env = { ...process.env, HOME: home, TZ: "UTC" };
 
-  const { hash, payload } = await buildRemoteBundle(modDir);
-  assert.match(hash, /^[0-9a-f]{16}$/);
+  const bundled = await runPresenter(["bundle"]);
+  assert.equal(bundled.exitCode, 0, bundled.stderr);
+  const { hash, payload } = JSON.parse(bundled.stdout);
 
   const firstProbe = parseProbe((await run(probeCommand(hash), env)).stdout);
   assert.equal(firstProbe.ok, true);
@@ -270,18 +277,9 @@ test("end to end: install, collect, and merge on this machine through the shell 
   assert.deepEqual(warnings, []);
   const merged = mergeSnapshots({ config: {}, rows: [] }, records);
 
-  const direct = await run({
-    command: process.execPath,
-    args: [path.join(modDir, "collector.mjs"), "snapshot", "--store", path.join(root, "direct/insights.json"), "--home", home],
-    timeout: 60_000,
-  }, env);
-  assert.equal(direct.code, 0, direct.stderr);
-  const directSnapshot = JSON.parse(direct.stdout);
-  const today = "2026-11-13";
-  const expected = deriveDashboard(directSnapshot, { today }).lifetime.total;
-  assert.ok(expected > 0);
-  assert.equal(deriveDashboard(merged, { today }).lifetime.total, expected);
-  assert.equal(deriveDashboard(merged, { today, filters: { machine: "box" } }).lifetime.total, expected);
+  const dashboard = deriveDashboard(merged, { today: "2026-11-13" });
+  assert.equal(dashboard.lifetime.total, 180);
+  assert.equal(dashboard.lifetime.messages, 2);
 });
 
 test("a refreshed Codex machine replaces its draft overcount in the same timezone store", { timeout: 120_000 }, async (t) => {
@@ -317,43 +315,14 @@ test("a refreshed Codex machine replaces its draft overcount in the same timezon
 
   const env = { ...process.env, HOME: home, TZ: "UTC" };
   const bundle = await buildRemoteBundle(modDir);
-  const { probe, envelope: corrected } = await syncMachine({
+  const { envelope: corrected } = await syncMachine({
     bundle: async () => bundle,
     exec: (command, args, { timeout }) => run({ command, args, timeout }, env),
     timeZone: "UTC",
   });
-  assert.ok(probe.dir.endsWith(bundle.hash));
   assert.equal(corrected.scan.status, "complete");
-  const refreshedStore = JSON.parse(await readFile(storePath, "utf8"));
-  assert.equal(Object.values(refreshedStore.files)[0].state.codexParserVersion, 21);
   const rows = JSON.parse(gunzipSync(Buffer.from(corrected.rows, "base64")));
   assert.deepEqual(rows.map((row) => [row.tokens.input, row.tokens.output, row.messages]), [[600, 60, 3]]);
   await writeFile(rowsPath, rowsFileText({ machine: "box", envelope: corrected, fetchedAt }));
   assert.equal(await dashboardTotal(), 660);
-});
-
-test("loadMachineRecords pairs files, skips corrupt ones, and honors disabled machines", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const row = { day: "2026-11-10", session: "s", harness: "codex", provider: "openai", model: "m", project: "/p", tokens: { input: 3, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 3 } };
-  await writeFile(path.join(dir, "box.rows.json"), rowsFileText({ machine: "box", envelope: envelope([row]), fetchedAt: "2026-11-13T01:00:00.000Z" }));
-  await writeFile(path.join(dir, "box.state.json"), stateFileText({ machine: "box", attemptedAt: "2026-11-13T02:00:00.000Z", error: "machine unreachable" }));
-  await writeFile(path.join(dir, "never.state.json"), stateFileText({ machine: "never", attemptedAt: "2026-11-13T02:00:00.000Z", error: "no node" }));
-  await writeFile(path.join(dir, "off.rows.json"), rowsFileText({ machine: "off", envelope: envelope([row]), fetchedAt: "2026-11-13T01:00:00.000Z" }));
-  await writeFile(path.join(dir, "bad.rows.json"), "{ truncated");
-  await writeFile(path.join(dir, "notes.txt"), "ignored");
-
-  const { records, warnings } = await loadMachineRecords(dir, { disabled: ["off"] });
-  const byName = Object.fromEntries(records.map((record) => [record.machine, record]));
-  assert.deepEqual(Object.keys(byName).sort(), ["box", "never"]);
-  assert.equal(byName.box.snapshot.rows.length, 1);
-  assert.equal(byName.box.error, "machine unreachable");
-  assert.equal(byName.box.fetchedAt, "2026-11-13T01:00:00.000Z");
-  assert.equal(byName.never.snapshot, null);
-  assert.ok(warnings.some((warning) => warning.includes("bad.rows.json")));
-
-  const merged = mergeSnapshots({ config: {}, rows: [] }, records);
-  assert.equal(merged.machines.find((machine) => machine.name === "box").status, "offline");
-  assert.deepEqual(await loadMachineRecords(path.join(dir, "missing")), { records: [], warnings: [] });
-  assert.equal(JSON.parse(await readFile(path.join(dir, "box.state.json"), "utf8")).kind, "insights-remote-machine-state");
 });

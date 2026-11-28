@@ -35,7 +35,6 @@ export async function ensureIndexer(
     generation = null,
     ackMs = 0,
     testStreamDelayMs = 0,
-    testWorkerPath = null,
   } = {},
 ) {
   const existing = await readWorkerClaim(storePath);
@@ -72,7 +71,7 @@ export async function ensureIndexer(
   }
 
   const args = [
-    testWorkerPath ?? indexerPath(),
+    indexerPath(),
     "--store", storePath,
     "--home", home,
     "--generation", String(claim.generation),

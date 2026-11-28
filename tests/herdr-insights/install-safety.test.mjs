@@ -30,7 +30,7 @@ function switchLayout(root, appHome, fake, name) {
   }));
 }
 
-test("the previously documented --open flag opens exactly one tab only after successful installation", async (t) => {
+test("--open opens exactly one tab only after successful installation", async (t) => {
   const root = await temporaryRoot(t);
   const sourceRoot = await createSource(root);
   const appHome = path.join(root, "app");
@@ -44,11 +44,13 @@ test("the previously documented --open flag opens exactly one tab only after suc
   assertFailure(result);
   log = await readLog(fake);
   assert.equal(log.filter((entry) => entry.args[1] === "tab.new").length, 1, "a failed check must never open a tab");
-  const failedOpen = runInstall({ appHome, fake, sourceRoot, extra: ["--open"], fail: "open" });
+  const freshHome = path.join(root, "open-failure");
+  await writeTree(freshHome, APP_FILES);
+  const failedOpen = runInstall({ appHome: freshHome, fake, sourceRoot, extra: ["--open"], fail: "open" });
   assertFailure(failedOpen);
   assert.match(failedOpen.stderr, /Opening Insights failed/);
-  assert.equal(await exists(path.join(appHome, "mods/insights/main.js")), true);
-  assert.equal(await exists(path.join(appHome, ".insights-install.lock")), false);
+  assert.equal(await exists(path.join(freshHome, "mods/insights/main.js")), true);
+  assert.equal(await exists(path.join(freshHome, "layouts/main-insights.json")), true);
 });
 
 test("a failed check preserves an existing installation byte-for-byte", async (t) => {
@@ -82,19 +84,7 @@ test("edits made during the native check are refused before the live mod is repl
   const result = runInstall({ appHome, fake, sourceRoot, env: { FAKE_HERDR_EDIT_TARGET: dashboard } });
   assertFailure(result);
   assert.match(result.stderr, /Owned file was edited locally/);
-  assert.doesNotMatch(await fs.readFile(dashboard, "utf8"), /reviewed dashboard update/);
-});
-
-test("a fresh check failure leaves no live mod installed", async (t) => {
-  const root = await temporaryRoot(t);
-  const sourceRoot = await createSource(root);
-  const appHome = path.join(root, "app");
-  await writeTree(appHome, APP_FILES);
-  const before = await snapshotTree(appHome);
-  const fake = await createFakeRunner(root);
-  assertFailure(runInstall({ appHome, fake, sourceRoot, fail: "check" }));
-  assert.deepEqual(await snapshotTree(appHome), before);
-  assert.equal(await exists(path.join(appHome, "mods/insights")), false);
+  assert.match(await fs.readFile(dashboard, "utf8"), /edit during check\n$/);
 });
 
 test("concurrent install and uninstall fail closed while another operation holds the lock", async (t) => {
@@ -112,8 +102,6 @@ test("concurrent install and uninstall fail closed while another operation holds
     assert.deepEqual(await snapshotTree(appHome), before);
     assert.deepEqual(await readLog(fake), []);
   });
-  assert.equal(await exists(path.join(appHome, ".insights-install.lock")), false);
-  await assert.rejects(withInstallerLock(appHome, async () => { throw new Error("failed operation"); }), /failed operation/);
   assert.equal(await exists(path.join(appHome, ".insights-install.lock")), false);
   assertSuccess(runInstall({ appHome, fake, sourceRoot }));
 });

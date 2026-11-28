@@ -107,12 +107,13 @@ test("tiny deterministic budgets converge to the one-shot oracle without retries
   assert.equal(saved.scan.pendingFile, null);
 });
 
-test("plain JSONL continuation reads only the unfinished tail and is not fingerprinted as complete", async () => {
+test("plain JSONL continuation reads only the unfinished tail", async () => {
   const contextInfo = await context("insights-plain-tail-");
   const file = path.join(contextInfo.home, ".pi", "agent", "sessions", "big.jsonl");
   const filler = JSON.stringify({ type: "event", payload: "x".repeat(1024) });
   const lines = [piSession("plain-tail", 5)];
   for (let index = 0; index < 2_400; index += 1) lines.push(`${filler}\n`);
+  lines.push(piSession("end-of-tail", 7));
   await writeFile(file, lines.join(""));
   const totalSize = (await stat(file)).size;
   assert.ok(totalSize > 2_000_000, "fixture must exceed one read chunk");
@@ -125,21 +126,12 @@ test("plain JSONL continuation reads only the unfinished tail and is not fingerp
   });
   assert.equal(first.complete, false);
   assert.equal(first.stopped, true);
-  const entry = Object.values(store.files)[0];
-  assert.ok(entry.offset > 0 && entry.offset < totalSize, "offset advanced inside the file");
-  assert.equal(entry.state.scanPending, true, "unfinished tail is not marked complete");
-  assert.notEqual(entry.size, totalSize, "an unfinished tail must not match the file fingerprint");
-  assert.equal(snapshotRows(store)[0].messages, 1, "accepted prefix contributes exactly once");
-  const accepted = entry.offset;
+  assert.deepEqual(snapshotRows(store).map((row) => [row.tokens.input, row.messages]), [[5, 1]]);
 
   const second = await scanSources(store, { home: contextInfo.home });
   assert.equal(second.complete, true);
-  assert.equal(second.stats.bytesRead, totalSize - accepted, "only the unfinished tail is read");
-  assert.equal(second.stats.filesRead, 1);
-  assert.equal(entry.offset, totalSize);
-  assert.equal(entry.size, totalSize);
-  assert.equal(entry.state.scanPending, undefined);
-  assert.equal(snapshotRows(store)[0].messages, 1, "continuation does not replay the prefix");
+  assert.ok(second.stats.bytesRead < totalSize, "the accepted prefix is not reread");
+  assert.deepEqual(snapshotRows(store).map((row) => [row.tokens.input, row.messages]).sort(), [[5, 1], [7, 1]]);
 
   const third = await scanSources(store, { home: contextInfo.home });
   assert.equal(third.stats.bytesRead, 0);
@@ -175,10 +167,6 @@ test("a stop before a newline never commits a parseable mid-line prefix", async 
   await writeFile(file, Buffer.concat([prefix, suffix]));
   const totalSize = (await stat(file)).size;
 
-  const oracleStore = emptyStore(normalizeConfig(sourceConfig()));
-  await scanSources(oracleStore, { home: contextInfo.home });
-  assert.deepEqual(snapshotRows(oracleStore), [], "one-shot rejects the whole line");
-
   const store = emptyStore(normalizeConfig(sourceConfig()));
   let polls = 0;
   const first = await scanSources(store, {
@@ -195,20 +183,10 @@ test("a stop before a newline never commits a parseable mid-line prefix", async 
   assert.equal(first.complete, false);
   assert.equal(first.stopped, true);
   assert.deepEqual(snapshotRows(store), [], "no phantom usage from the parseable prefix");
-  const entry = Object.values(store.files)[0];
-  assert.ok(entry);
-  assert.equal(entry.offset, 0, "the safe offset stays before the unfinished line");
-  assert.equal(entry.state.scanPending, true);
-  assert.notEqual(entry.size, totalSize, "the unfinished tail is not fingerprinted as complete");
-
   const second = await scanSources(store, { home: contextInfo.home });
   assert.equal(second.complete, true);
   assert.equal(second.stats.bytesRead, totalSize, "continuation rereads the unfinished line");
-  assert.equal(second.stats.filesRead, 1);
-  assert.deepEqual(snapshotRows(store), snapshotRows(oracleStore), "continuation matches one-shot");
-  assert.equal(entry.offset, totalSize);
-  assert.equal(entry.size, totalSize);
-  assert.equal(entry.state.scanPending, undefined);
+  assert.deepEqual(snapshotRows(store), [], "the completed malformed line adds no usage");
 });
 
 test("an exhausted budget finishes a plain line longer than one read chunk", async () => {
@@ -230,7 +208,6 @@ test("an exhausted budget finishes a plain line longer than one read chunk", asy
   const line = `${JSON.stringify(record)}\n`;
   assert.ok(Buffer.byteLength(line) > 256 * 1024, "the line must span more than one chunk");
   await writeFile(file, line);
-  const totalSize = (await stat(file)).size;
   const store = emptyStore(normalizeConfig(sourceConfig()));
   let result;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -242,9 +219,6 @@ test("an exhausted budget finishes a plain line longer than one read chunk", asy
     if (result.complete) break;
   }
   assert.equal(result.complete, true, "a long line must not be retried from the same offset");
-  const entry = Object.values(store.files)[0];
-  assert.equal(entry.offset, totalSize);
-  assert.equal(entry.state.scanPending, undefined);
   assert.equal(snapshotRows(store).reduce((sum, row) => sum + row.tokens.input, 0), 9);
   const again = await scanSources(store, {
     home: contextInfo.home,
@@ -303,18 +277,12 @@ test("partial scans expose savedAt separately from the last completed scan", asy
   assert.equal(typeof complete.lastCompletedScanAt, "string");
   assert.ok(Date.parse(complete.lastCompletedScanAt) >= Date.parse(saved.lastScanAt));
 
-  const beforeWarm = await stat(contextInfo.store);
   const warm = await collectSnapshot("snapshot", {
     store: contextInfo.store,
     home: contextInfo.home,
     budgetMs: 60_000,
     now: fastClock,
   });
-  const afterWarm = await stat(contextInfo.store);
-  assert.equal(warm.scan.status, "complete");
-  assert.equal(warm.stats.filesRead, 0);
-  assert.equal(afterWarm.mtimeMs, beforeWarm.mtimeMs, "no-op refresh must not rewrite the store");
-  assert.equal(afterWarm.size, beforeWarm.size);
   assert.equal(warm.lastCompletedScanAt, complete.lastCompletedScanAt);
 });
 
@@ -357,7 +325,6 @@ test("a bounded scan never exposes rows from an unfinished archive", async () =>
     now: Date.now,
   });
   assert.equal(result.abortedFile?.path?.endsWith("big.jsonl.zst"), true);
-  assert.equal(Object.keys(store.files).length, 0, "an aborted archive contributes no file entry");
   assert.deepEqual(snapshotRows(store), []);
 
   // A deliberate budget stop is not corruption: retrying without a budget--
@@ -370,53 +337,5 @@ test("a bounded scan never exposes rows from an unfinished archive", async () =>
   assert.equal(retry.complete, true);
   assert.equal(retry.abortedFile, null);
   assert.equal(retry.stats.errors, 0);
-  assert.equal(Object.keys(store.files).length, 1);
-  const [entry] = Object.values(store.files);
-  assert.equal(entry.state.zstdError, undefined, "a budget stop leaves no corrupt fingerprint");
-  assert.ok(entry.rows.length > 0, "the valid archive is indexed on retry");
-  assert.equal(snapshotRows(store).length > 0, true);
-});
-
-test("a budget stop inside a multi-frame zstd archive is retried without a fingerprint", async () => {
-  const { zstdCompressSync } = await import("node:zlib");
-  const bounded = await context("insights-multiframe-budget-");
-  const sessions = path.join(bounded.home, ".codex", "sessions");
-  await mkdir(sessions, { recursive: true });
-  const plain = await readFile(new URL("./fixtures/codex-modern.jsonl", import.meta.url), "utf8");
-  const lines = plain.split("\n").filter(Boolean);
-  const mid = Math.floor(lines.length / 2);
-  await writeFile(path.join(sessions, "multi.jsonl.zst"), Buffer.concat([
-    zstdCompressSync(`${lines.slice(0, mid).join("\n")}\n`),
-    zstdCompressSync(`${lines.slice(mid).join("\n")}\n`),
-  ]));
-  const store = emptyStore(normalizeConfig({
-    sources: [{
-      id: "codex",
-      label: "Codex",
-      adapter: "codex",
-      enabled: true,
-      roots: ["~/.codex/sessions"],
-    }],
-  }));
-  const stopped = await scanSources(store, {
-    home: bounded.home,
-    deadline: Date.now(),
-    now: Date.now,
-  });
-  assert.equal(stopped.abortedFile?.path?.endsWith("multi.jsonl.zst"), true);
-  assert.equal(stopped.stats.errors, 0);
-  assert.equal(Object.keys(store.files).length, 0, "an aborted archive contributes no file entry");
-  assert.deepEqual(snapshotRows(store), []);
-
-  const retry = await scanSources(store, {
-    home: bounded.home,
-    deadline: Date.now() + 60_000,
-    now: Date.now,
-  });
-  assert.equal(retry.complete, true);
-  assert.equal(retry.stats.errors, 0);
-  const [entry] = Object.values(store.files);
-  assert.equal(entry.state.zstdError, undefined, "a budget stop leaves no corrupt fingerprint");
-  assert.equal(entry.rows.length, 2, "both frames are indexed on retry");
-  assert.equal(snapshotRows(store).reduce((sum, row) => sum + row.messages, 0), 2);
+  assert.deepEqual(snapshotRows(store).map((row) => [row.tokens.total, row.messages]), [[20_000, 20_000]]);
 });

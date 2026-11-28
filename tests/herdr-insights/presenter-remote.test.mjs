@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { dashboardMarkdown, THIS_COMPUTER } from "../../herdr-insights/mods/insights/analytics.js";
 import { run } from "../../herdr-insights/mods/insights/presenter.mjs";
 import { rowsFileText, stateFileText, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
@@ -60,28 +60,27 @@ test("prepare loads only remote snapshots for its own timezone", async (t) => {
   assert.equal(payload.dashboard.lifetime.total, 3);
 });
 
-test("export names the timezone used to group remote usage by day", async (t) => {
+test("export names the usage timezone only when it includes a remote machine", async (t) => {
   const ctx = await context(t);
+  const local = await prepare(ctx);
+  assert.doesNotMatch(dashboardMarkdown(local.dashboard), /Remote usage timezone/);
   await ctx.save("box", [row("2026-11-13", "a", 3)]);
   const { dashboard } = await prepare(ctx, { filters: { machine: "box" } });
   assert.ok(dashboardMarkdown(dashboard).includes(`- Remote usage timezone: ${ctx.timeZone}\n`));
-});
-
-test("export omits the remote timezone when no remote machine exists", async (t) => {
-  const ctx = await context(t);
-  const { dashboard } = await prepare(ctx, {});
-  assert.ok(!dashboardMarkdown(dashboard).includes("Remote usage timezone"));
 });
 
 test("prepare merges saved remote machines next to the store", async (t) => {
   const ctx = await context(t);
   await ctx.save("box", [row("2026-11-12", "a", 7)]);
   await ctx.save("vps", [row("2026-11-13", "a", 3)], { error: "machine unreachable" });
+  await writeFile(path.join(ctx.machines, "new.state.json"), stateFileText({
+    machine: "new", attemptedAt: "2026-11-13T01:00:00.000Z", error: "no node",
+  }));
   const payload = await prepare(ctx);
   assert.equal(payload.dashboard.lifetime.total, 10);
   assert.equal(payload.dashboard.lifetime.sessions, 2);
-  assert.deepEqual(payload.snapshot.machines.map((m) => [m.name, m.status]), [[null, "ok"], ["box", "ok"], ["vps", "offline"]]);
-  assert.deepEqual(payload.dashboard.machines.map((m) => m.name), [null, "box", "vps"]);
+  assert.deepEqual(payload.dashboard.machines.map(({ name, status }) => [name, status]),
+    [[null, "ok"], ["box", "ok"], ["new", "error"], ["vps", "offline"]]);
   assert.equal((await prepare(ctx, { filters: { machine: "box" } })).dashboard.lifetime.total, 7);
   assert.equal((await prepare(ctx, { filters: { machine: THIS_COMPUTER } })).dashboard.lifetime.total, 0);
 });
@@ -165,13 +164,4 @@ test("snapshot also merges remote machines", async (t) => {
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.dashboard.lifetime.total, 7);
   assert.equal(payload.snapshot.machines.length, 2);
-});
-
-test("bundle prints the remote worker bundle", async () => {
-  const result = await run(["bundle"]);
-  assert.equal(result.exitCode, 0, result.stderr);
-  const bundle = JSON.parse(result.stdout);
-  assert.match(bundle.hash, /^[0-9a-f]{16}$/);
-  const files = JSON.parse(gunzipSync(Buffer.from(bundle.payload, "base64")).toString("utf8")).files;
-  assert.ok(files["remote-entry.mjs"] && files["collector.mjs"]);
 });

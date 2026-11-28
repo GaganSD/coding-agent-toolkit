@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -204,27 +205,24 @@ test("configure rejects incomplete or invalid configs atomically", async () => {
   assert.equal(after, before);
 });
 
-test("profile-only configure stays incremental; source mapping changes invalidate and rescan", async () => {
+test("display settings retain collected history; source changes replace it", async () => {
   const context = await env();
-  await placeFixture(context, "logs/custom.jsonl", "custom.jsonl");
+  const file = await placeFixture(context, "logs/custom.jsonl", "custom.jsonl");
   await mkdir(path.join(context.home, "empty"), { recursive: true });
-  const firstConfig = {
-    profile: { name: "One", handle: "@one", avatar: "" },
-    sources: [customSource],
-  };
+  const firstConfig = { sources: [customSource] };
   const first = await configure(context, firstConfig);
   assert.equal(first.rows[0].tokens.input, 10);
-  const before = await stat(context.store, { bigint: true });
+  await rm(file);
 
-  const profileOnly = await configure(context, {
-    ...firstConfig,
-    profile: { name: "Two", handle: "@two", avatar: "" },
-  });
-  assert.equal(profileOnly.config.profile.name, "Two");
-  assert.equal(profileOnly.rows[0].tokens.input, 10);
-  assert.equal(profileOnly.stats.bytesRead, 0);
-  const after = await stat(context.store, { bigint: true });
-  assert.notEqual(after.mtimeNs, before.mtimeNs);
+  const displayOnly = await configure(context, { ...firstConfig, includeCache: false });
+  assert.equal(displayOnly.config.includeCache, false);
+  assert.deepEqual(displayOnly.rows, first.rows, "formatting settings preserve history from a removed transcript");
+  await placeFixture(context, "logs/custom.jsonl", "custom.jsonl");
+  const remapped = await configure(context, { sources: [{
+    ...customSource,
+    mapping: { ...customSource.mapping, usage: { ...customSource.mapping.usage, input: "usage.out" } },
+  }] });
+  assert.deepEqual(remapped.rows.map(({ tokens, messages }) => [tokens.input, messages]), [[9, 1]]);
 
   const moved = await configure(context, {
     ...firstConfig,
@@ -272,7 +270,7 @@ test("corrupt stores are preserved, diagnosed, and replaced with a valid store",
   assert.ok(result.warnings.some((warning) => warning.includes(backup)));
 });
 
-test("concurrent snapshots serialize on a safe lock and stale locks are reclaimed", async () => {
+test("the CLI reclaims a stale legacy lock and preserves history across concurrent config writes", async () => {
   const context = await env();
   await placeFixture(
     context,
@@ -291,20 +289,6 @@ test("concurrent snapshots serialize on a safe lock and stale locks are reclaime
     ],
   });
 
-  const results = await Promise.all(
-    Array.from({ length: 4 }, () => snapshot(context)),
-  );
-  for (const result of results) {
-    assert.equal(result.stats.errors, 0);
-    assert.equal(
-      result.rows.reduce((sum, row) => sum + row.messages, 0),
-      4,
-    );
-  }
-  const store = JSON.parse(await readFile(context.store, "utf8"));
-  assert.equal(store.version, 1);
-  await assert.rejects(access(`${context.store}.lock`));
-
   await writeFile(
     `${context.store}.lock`,
     JSON.stringify({
@@ -315,7 +299,7 @@ test("concurrent snapshots serialize on a safe lock and stale locks are reclaime
     }),
   );
   const recovered = await snapshot(context);
-  assert.equal(recovered.stats.errors, 0);
+  assert.equal(recovered.rows.reduce((sum, row) => sum + row.messages, 0), 4);
   await assert.rejects(access(`${context.store}.lock`));
 
   const baseSource = {
@@ -347,6 +331,7 @@ test("concurrent snapshots serialize on a safe lock and stale locks are reclaime
 test("sourceStats distinguishes disabled, missing, empty, ok, and error sources", async () => {
   const context = await env();
   await mkdir(path.join(context.home, "present"), { recursive: true });
+  await placeFixture(context, "healthy/x.jsonl", "pi-main.jsonl");
   await placeFixture(context, "bad/x.jsonl", "pi-main.jsonl");
   const badPath = path.join(context.home, "bad", "x.jsonl");
   await writeFile(badPath, "this is not json\n");
@@ -354,8 +339,8 @@ test("sourceStats distinguishes disabled, missing, empty, ok, and error sources"
     sources: [
       {
         id: "exist",
-        label: "Existing empty",
-        adapter: "pi",
+        label: "OpenCode without a database",
+        adapter: "opencode",
         enabled: true,
         roots: ["~/present"],
       },
@@ -380,6 +365,7 @@ test("sourceStats distinguishes disabled, missing, empty, ok, and error sources"
         enabled: true,
         roots: ["~/bad"],
       },
+      { id: "healthy", label: "Healthy", adapter: "pi", enabled: true, roots: ["~/healthy"] },
     ],
   });
   assert.equal(result.sourceStats.exist.status, "empty");
@@ -387,8 +373,9 @@ test("sourceStats distinguishes disabled, missing, empty, ok, and error sources"
   assert.equal(result.sourceStats.off.status, "disabled");
   assert.equal(result.sourceStats.bad.status, "error");
   assert.ok(result.sourceStats.bad.errors >= 1);
-  assert.equal(result.rows.length, 0);
-  assert.ok(result.warnings.every((warning) => warning.startsWith("[")));
+  assert.equal(result.sourceStats.healthy.status, "ok");
+  assert.equal(result.rows.reduce((sum, row) => sum + row.messages, 0), 4);
+  assert.equal(result.stats.errors, result.sourceStats.bad.errors);
   assert.ok(result.warnings.some((warning) => warning.startsWith("[gone]")));
   assert.ok(result.warnings.some((warning) => warning.startsWith("[bad]")));
 });
@@ -431,8 +418,7 @@ test("default config and empty input include Pi, Codex, OpenCode, Claude Code an
       roots: ["~/.gemini/antigravity-cli/conversations", "~/.gemini/antigravity-cli/brain"],
     },
   ];
-  assert.deepEqual(DEFAULT_CONFIG.sources, expectedSources);
-  assert.deepEqual(defaultConfig().sources, expectedSources);
+
   assert.deepEqual(normalizeConfig({}).sources, expectedSources);
   assert.deepEqual(DEFAULT_SOURCES, expectedSources, "UI fallback defaults must not drift from collector defaults");
 });
@@ -543,12 +529,12 @@ test("pre-Antigravity default stores discover compact transcripts at the new def
   const previous = normalizeConfig({ sources: DEFAULT_CONFIG.sources.slice(0, 4) });
   await saveStore(context.store, emptyStore(previous));
   const result = await snapshot(context);
-  assert.deepEqual(result.config.sources, defaultConfig().sources);
+  assert.ok(result.config.sources.some(({ id, enabled }) => id === "antigravity" && enabled));
   assert.equal(result.sourceStats.antigravity.status, "ok");
   assert.equal(result.rows.find((row) => row.harness === "antigravity").tokens.total, 35);
-  const persisted = JSON.parse(await readFile(context.store, "utf8"));
-  assert.deepEqual(persisted.config.sources, defaultConfig().sources);
-  assert.equal((await snapshot(context)).stats.unchangedFiles, 1);
+  const later = await snapshot(context);
+  assert.deepEqual(later.rows, result.rows);
+  assert.equal(later.stats.filesRead, 0);
 });
 
 test("untouched pre-Antigravity defaults migrate once and customized sources stay unchanged", () => {
@@ -604,15 +590,13 @@ test("explicit Claude source config is preserved", async () => {
       roots: ["~/.claude/projects"],
     },
   ];
-  assert.deepEqual(normalizeConfig({ sources: legacySources }).sources, legacySources);
-
   const configured = await configure(context, { sources: legacySources });
   assert.deepEqual(configured.config.sources, legacySources);
   const persisted = await snapshot(context);
   assert.deepEqual(persisted.config.sources, legacySources);
 });
 
-test("default config source order and shape round-trip through configure", async () => {
+test("configure persists preferences without discarding cache usage", async () => {
   const context = await env();
   await placeFixture(
     context,

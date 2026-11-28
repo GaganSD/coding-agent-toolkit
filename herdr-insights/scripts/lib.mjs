@@ -16,7 +16,7 @@ export const MANIFEST_VERSION = 1;
 export const MANIFEST_OWNER = "herdr-insights";
 export const HASH_RE = /^[0-9a-f]{64}$/;
 
-export function isNodeVersionSupported(version) {
+function isNodeVersionSupported(version) {
   if (typeof version !== "string") return false;
   const match = /^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$/.exec(version.trim());
   if (!match) return false;

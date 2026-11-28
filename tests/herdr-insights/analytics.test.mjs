@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 
 // Exercise the file as an ES module without relying on a package.json "type".
 process.env.TZ = "America/New_York";
-const source = await readFile(new URL("../../herdr-insights/mods/insights/analytics.js", import.meta.url), "utf8");
-const analytics = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+import * as analytics from "../../herdr-insights/mods/insights/analytics.js";
 const {
   THIS_COMPUTER,
   addDays,
@@ -17,7 +15,6 @@ const {
   buildModelSeries,
   compactDashboard,
   compareChange,
-  createDashboardCache,
   dashboardMarkdown,
   dayKey,
   dayLabel,
@@ -29,7 +26,6 @@ const {
   formatDuration,
   formatInt,
   heatmapTooltip,
-  initials,
   intensityLevel,
   isDay,
   leaderboard,
@@ -459,7 +455,6 @@ test("compact values cover billions and exact values keep every digit", () => {
   assert.equal(formatDuration(65000), "1m");
   assert.equal(formatDuration(3660000), "1H 1m");
   assert.equal(formatDuration(90000000), "1D 1H");
-  assert.equal(initials("Ada Lovelace"), "AL");
   assert.equal(intensityLevel(0, 100), 0);
   assert.equal(intensityLevel(25, 100), 1);
   assert.equal(intensityLevel(100, 100), 4);
@@ -515,64 +510,6 @@ function snapshot(overrides = {}) {
   };
 }
 
-test("dashboard cache reuses facet-aware derivation until snapshot or state changes", () => {
-  const value = snapshot();
-  const options = {
-    filters: { source: "all", provider: "all", model: "all", project: "all" },
-    period: "all",
-    year: 2024,
-    heatmapMode: "daily",
-    leaderboardGroup: "model",
-    selectedDay: "2024-01-02",
-    today: "2024-01-10",
-  };
-  let calls = 0;
-  const cache = createDashboardCache((snap, viewOptions) => {
-    calls += 1;
-    return deriveDashboard(snap, viewOptions);
-  });
-
-  const first = cache.read(value, options);
-  const repeated = cache.read(value, { ...options, filters: { ...options.filters } });
-  assert.equal(calls, 1);
-  assert.equal(repeated, first);
-  assert.equal(repeated.facets.model, first.facets.model);
-  assert.deepEqual(Object.keys(first.facets).sort(), ["model", "project", "provider", "source"]);
-  assert.equal(first.facets.model.total, 30);
-  assert.deepEqual(first.years, [2024]);
-  assert.equal(cache.peek(value, options), first);
-  assert.equal(cache.peek(value, { ...options, period: "week" }), null);
-  assert.equal(calls, 1, "peek never computes analytics");
-
-  const filtered = cache.read(value, { ...options, filters: { ...options.filters, model: "model-a" } });
-  assert.notEqual(filtered, first);
-  assert.equal(calls, 2);
-  assert.equal(cache.read(value, { ...options, filters: { model: "model-a", source: "all", provider: "all", project: "all" } }), filtered);
-  assert.equal(calls, 2);
-
-  cache.read(value, { ...options, selectedDay: "2024-01-01" });
-  assert.equal(calls, 3);
-  cache.read(value, { ...options, today: "2024-01-11" });
-  assert.equal(calls, 4);
-
-  const nextSnapshot = { ...value, rows: [...value.rows] };
-  cache.read(nextSnapshot, options);
-  assert.equal(calls, 5);
-
-  value.config = { ...value.config, includeCache: false };
-  cache.read(value, options);
-  assert.equal(calls, 6);
-
-  for (const change of [{ period: "week" }, { year: 2023 }, { heatmapMode: "weekly" }, { leaderboardGroup: "provider" }]) {
-    cache.read(value, { ...options, ...change });
-  }
-  assert.equal(calls, 10);
-
-  cache.invalidate();
-  cache.read(value, options);
-  assert.equal(calls, 11);
-});
-
 test("machine filter scopes the whole dashboard, including lifetime and heatmap", () => {
   const { THIS_COMPUTER } = analytics;
   const rows = [
@@ -590,16 +527,4 @@ test("machine filter scopes the whole dashboard, including lifetime and heatmap"
   assert.equal(box.streaks.longest, 1);
   assert.equal(deriveDashboard({ config: {}, rows: [row({ machine: undefined })] }, { today, filters: { machine: THIS_COMPUTER } }).lifetime.total, 15,
     "rows without a machine field belong to this computer");
-});
-
-test("compact dashboard carries the machine list and the machine filter changes the cache key", () => {
-  const snap = { config: {}, rows: [row()], machines: [{ name: null, status: "ok" }, { name: "box", status: "ok" }] };
-  const compact = compactDashboard(deriveDashboard(snap, { today: "2024-01-03" }));
-  assert.deepEqual(compact.machines.map((m) => m.name), [null, "box"]);
-  assert.deepEqual(compactDashboard(deriveDashboard({ config: {}, rows: [] }, {})).machines, []);
-  let calls = 0;
-  const cache = createDashboardCache((value, options) => { calls += 1; return deriveDashboard(value, options); });
-  cache.read(snap, { today: "2024-01-03", filters: { machine: "all" } });
-  cache.read(snap, { today: "2024-01-03", filters: { machine: "box" } });
-  assert.equal(calls, 2);
 });

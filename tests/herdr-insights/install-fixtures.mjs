@@ -81,7 +81,7 @@ if (args[0] === "check" && process.env.FAKE_HERDR_FAIL === "check") {
   console.error("fake herdr-app: check failed");
   process.exit(7);
 }
-if (process.env.FAKE_HERDR_FAIL === "open" && args[0] === "do") {
+if (process.env.FAKE_HERDR_FAIL === "open" && args[0] === "do" && args[1] === "tab.new") {
   console.error("fake herdr-app: open failed");
   process.exit(8);
 }

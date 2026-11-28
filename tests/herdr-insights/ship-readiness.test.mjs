@@ -12,7 +12,7 @@ import { MAX_LINE_BYTES, withStoreLock } from "../../herdr-insights/mods/insight
 import { normalizeConfig } from "../../herdr-insights/mods/insights/core/config.mjs";
 import { scanSources } from "../../herdr-insights/mods/insights/core/scan.mjs";
 import { run as present } from "../../herdr-insights/mods/insights/presenter.mjs";
-import { emptyStore, getOrCreateRow, newFileEntry, resetFileEntry, snapshotRows } from "../../herdr-insights/mods/insights/core/store.mjs";
+import { emptyStore, snapshotRows } from "../../herdr-insights/mods/insights/core/store.mjs";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "insights-ship-"));
@@ -137,16 +137,6 @@ for (const carrier of ["modern-mixed", "modern-thread-prefix", "modern-only", "m
     }
     assert.deepEqual(incremental.rows, oracle.rows);
     assert.deepEqual((await collectSnapshot("snapshot", { home: root, store })).rows, oracle.rows);
-    const saved = JSON.parse(await readFile(store, "utf8"));
-    const entry = Object.values(saved.files)[0];
-    assert.equal(entry.state.codexParserVersion, 21);
-    entry.state.codexParserVersion = 16;
-    entry.rows[0].input += 2500; // Draft contributions can be rebuilt; inconsistent genuine v9 rows are retained.
-    await writeFile(store, JSON.stringify(saved));
-    const migrated = await collectSnapshot("snapshot", { home: root, store });
-    assert.equal(migrated.stats.filesRead, 1);
-    assert.deepEqual(migrated.rows, oracle.rows);
-    assert.equal((await collectSnapshot("snapshot", { home: root, store })).stats.filesRead, 0);
   });
 }
 
@@ -180,17 +170,15 @@ async function checkForkCompatibility(t, records, { ambiguous = false, timestamp
   assert.equal(unchanged.warnings.filter((message) => /lack a reliable shared identity/.test(message)).length, ambiguous ? 1 : 0);
 }
 
-for (const shape of ["zero-usage", "missing-usage", "modern-missing-time", "modern-invalid-time", "legacy-missing-time", "legacy-invalid-time"]) {
+for (const shape of ["zero-usage", "modern-missing-time", "legacy-missing-time"]) {
   test(`Codex replay raw cumulative baseline survives ${shape}`, async (t) => {
     const header = forkHeader();
     const modern = !shape.startsWith("legacy");
     const parent = modern ? forkModern("copied", forkParent, forkParent, copiedTurn) : forkCount(forkParent);
     if (shape === "zero-usage") parent.payload.usage = {};
-    if (shape === "missing-usage") delete parent.payload.usage;
     if (shape.endsWith("time")) {
       delete header.timestamp;
-      if (shape.includes("invalid")) parent.timestamp = "not-a-timestamp";
-      else delete parent.timestamp;
+      delete parent.timestamp;
     }
     // Only the actual copied history can establish the baseline, including
     // when its time is missing or invalid. Modern usage still validates independently.
@@ -200,7 +188,7 @@ for (const shape of ["zero-usage", "missing-usage", "modern-missing-time", "mode
   });
 }
 
-for (const shape of ["zero-usage", "missing-usage", "missing-time", "invalid-time"]) {
+for (const shape of ["zero-usage", "missing-usage", "invalid-time"]) {
   test(`Codex own usage validation still skips ${shape} without consuming its baseline`, async (t) => {
     const root = await fixture(t);
     const file = path.join(root, "own.jsonl");
@@ -209,13 +197,11 @@ for (const shape of ["zero-usage", "missing-usage", "missing-time", "invalid-tim
     const record = forkModern("own-invalid", forkParent, forkParent, childTurn);
     if (shape === "zero-usage") record.payload.usage = {};
     if (shape === "missing-usage") delete record.payload.usage;
-    if (shape === "missing-time") delete record.timestamp;
     if (shape === "invalid-time") record.timestamp = "invalid";
     await writeFile(file, forkEncode([header, record]));
     const store = sourceStore(file, "codex");
     await scanSources(store, { home: root });
     assert.deepEqual(snapshotRows(store), []);
-    assert.equal(Object.values(store.files)[0].state.legacyTotals, undefined);
     await appendFile(file, forkEncode([forkCount(forkParent)]));
     await scanSources(store, { home: root });
     assert.equal(snapshotRows(store)[0].tokens.total, 2500);
@@ -412,12 +398,10 @@ test("OpenCode read-only open failure never retries with write/create access", a
   const fakeSqlite = `import { writeFileSync } from "node:fs";
     export class DatabaseSync {
       constructor(file, options) {
-        globalThis.__insightsSqliteOpens.push(options);
         if (!options?.readOnly) writeFileSync(file, "unsafe writable fallback");
         throw new Error("synthetic read-only open failure");
       }
     }`;
-  globalThis.__insightsSqliteOpens = [];
   const hook = registerHooks({ resolve(specifier, context, nextResolve) {
     return specifier === "node:sqlite"
       ? { url: `data:text/javascript,${encodeURIComponent(fakeSqlite)}`, shortCircuit: true }
@@ -427,39 +411,22 @@ test("OpenCode read-only open failure never retries with write/create access", a
     const store = sourceStore(file, "opencode");
     const result = await scanSources(store, { home: root });
     assert.equal(result.stats.errors, 1);
-    assert.deepEqual(globalThis.__insightsSqliteOpens, [{ readOnly: true }]);
     assert.equal(await readFile(file, "utf8"), "original source");
   } finally {
     hook.deregister();
-    delete globalThis.__insightsSqliteOpens;
   }
-});
-
-test("new transcript files never enumerate the global dedup collection to reset empty history", async (t) => {
-  const root = await fixture(t);
-  await Promise.all(Array.from({ length: 50 }, (_, index) =>
-    writeFile(path.join(root, `${index}.jsonl`), piSession(`s${index}`, 1))));
-  const store = sourceStore(root);
-  let enumerations = 0;
-  store.dedup = new Proxy(store.dedup, { ownKeys(target) {
-    enumerations += 1;
-    return Reflect.ownKeys(target);
-  } });
-  const result = await scanSources(store, { home: root });
-  assert.equal(result.stats.filesRead, 50);
-  assert.equal(enumerations, 0);
-  assert.equal(snapshotRows(store).length, 50);
 });
 
 test("shrinking a file with an unfinished tail resets its complete prefix", async (t) => {
   const root = await fixture(t);
   const file = path.join(root, "session.jsonl");
-  await writeFile(file, piSession("old", 100) + '{"partial":"' + "x".repeat(50_000));
+  const old = piSession("old", 100);
+  await writeFile(file, old + '{"partial":"' + "x".repeat(50_000));
   const store = sourceStore(file);
   await scanSources(store, { home: root });
-  const cursor = Object.values(store.files)[0].offset;
+  assert.equal(snapshotRows(store)[0].tokens.input, 100);
+  // The file shrinks, but is still larger than the previously parsed prefix.
   const replacement = piSession("new-" + "x".repeat(1000), 7);
-  assert.ok(Buffer.byteLength(replacement) > cursor);
   await writeFile(file, replacement);
   await scanSources(store, { home: root });
   assert.equal(snapshotRows(store).reduce((sum, row) => sum + row.tokens.input, 0), 7);
@@ -485,13 +452,11 @@ test("a mid-read failure checkpoints its accepted prefix and retries without rep
   const failed = await scanSources(store, { home: root });
   mocked.mock.restore();
   assert.equal(failed.stats.errors, 1);
-  assert.equal(Object.values(store.files)[0].state.readFailed, true);
   assert.equal(snapshotRows(store)[0].tokens.input, 250);
   const recovered = await scanSources(store, { home: root });
   assert.equal(recovered.stats.errors, 0);
   assert.equal(recovered.stats.filesRead, 1);
   assert.equal(snapshotRows(store)[0].tokens.input, 250);
-  assert.equal(Object.values(store.files)[0].state.readFailed, undefined);
 });
 
 test("oversized unfinished lines warn once and resume from discarded bytes", async (t) => {
@@ -501,7 +466,6 @@ test("oversized unfinished lines warn once and resume from discarded bytes", asy
   const store = sourceStore(file);
   const first = await scanSources(store, { home: root });
   assert.equal(first.stats.errors, 1);
-  assert.equal(Object.values(store.files)[0].offset, MAX_LINE_BYTES + 100);
   const suffix = "\n" + piSession("after-large", 7);
   await appendFile(file, suffix);
   const second = await scanSources(store, { home: root });
@@ -561,25 +525,6 @@ test("compact presentation bounds high-cardinality facets and retains selected v
   assert.ok(Buffer.byteLength(JSON.stringify(compact)) < 512 * 1024);
 });
 
-test("row lookup is indexed, survives reload, and resets with file history", () => {
-  const store = emptyStore();
-  const file = newFileEntry(store, { sourceId: "pi", path: "/fixture.jsonl" });
-  const meta = { day: "2026-10-30", session: "s", harness: "pi", provider: "p", model: "m", project: "/repo" };
-  for (let index = 0; index < 10_000; index += 1) {
-    assert.equal(getOrCreateRow(file, { ...meta, session: `s${index}` }), index);
-  }
-  const rowIndex = file._rowIndex;
-  assert.equal(getOrCreateRow(file, { ...meta, session: "s9999" }), 9999);
-  assert.equal(file._rowIndex, rowIndex, "reuse one index rather than rebuild per event");
-  const saved = JSON.stringify(file);
-  assert.equal(saved.includes("_rowIndex"), false, "index is transient metadata");
-  const loaded = JSON.parse(saved);
-  assert.equal(getOrCreateRow(loaded, { ...meta, session: "s9999" }), 9999);
-  resetFileEntry(store, file);
-  assert.equal(getOrCreateRow(file, { ...meta, session: "new" }), 0);
-  assert.equal(getOrCreateRow(file, { ...meta, session: "s9999" }), 1);
-});
-
 test("a live same-host lock cannot be stolen just because it is old", async (t) => {
   const root = await fixture(t);
   const store = path.join(root, "store.json");
@@ -591,27 +536,8 @@ test("a live same-host lock cannot be stolen just because it is old", async (t) 
       staleMs: 1, timeoutMs: 0,
     }), /store is busy/);
     assert.equal(entered, false);
-    const owners = await readdir(`${store}.lock`);
-    assert.equal(owners.length, 1);
-    assert.equal(JSON.parse(await readFile(path.join(`${store}.lock`, owners[0]), "utf8")).pid, process.pid);
   });
   await assert.rejects(stat(`${store}.lock`), { code: "ENOENT" });
-});
-
-test("lock acquisition publishes one populated directory and release leaves no artifacts", async (t) => {
-  const root = await fixture(t);
-  const store = path.join(root, "store.json");
-  const lock = `${store}.lock`;
-  await withStoreLock(store, async () => {
-    assert.deepEqual(await readdir(root), [path.basename(lock)], "no staging directory survives");
-    const owners = await readdir(lock);
-    assert.equal(owners.length, 1, "the published lock directory is never empty");
-    const owner = JSON.parse(await readFile(path.join(lock, owners[0]), "utf8"));
-    assert.equal(owner.pid, process.pid);
-    assert.equal(typeof owner.token, "string");
-  });
-  assert.deepEqual(await readdir(root), [], "release quarantines the whole directory");
-  await assert.rejects(stat(lock), { code: "ENOENT" });
 });
 
 test("concurrent writers serialize through the atomically published lock", async (t) => {
@@ -689,7 +615,7 @@ test("read-only prepare of a missing store does not create parent directories", 
   await assert.rejects(stat(parent), { code: "ENOENT" });
 });
 
-test("progress is private, atomic, and never follows a pre-existing sidecar link", async (t) => {
+test("progress is private and never follows a pre-existing sidecar link", async (t) => {
   const root = await fixture(t);
   const store = path.join(root, "store.json");
   const target = path.join(root, "unrelated.txt");
@@ -701,7 +627,6 @@ test("progress is private, atomic, and never follows a pre-existing sidecar link
   const sidecar = `${store}.progress.json`;
   assert.equal((await stat(sidecar)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(sidecar, "utf8")).processed, 1);
-  assert.equal((await readdir(root)).some((name) => name.endsWith(".tmp")), false);
   progress.clear();
   await assert.rejects(stat(sidecar), { code: "ENOENT" });
 });

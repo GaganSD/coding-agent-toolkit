@@ -943,7 +943,7 @@ function parseAntigravity(record, ctx) {
 // ---------------------------------------------------------------------------
 // Declarative custom JSONL
 
-export function getPath(object, path) {
+function getPath(object, path) {
   if (typeof path !== "string" || !path) return undefined;
   const parts = path.split(".");
   let current = object;
@@ -1054,7 +1054,7 @@ function parseCustom(record, ctx) {
   }
 }
 
-export const ADAPTER_PARSERS = {
+const ADAPTER_PARSERS = {
   pi: parsePi,
   claude: parseClaude,
   codex: parseCodex,
@@ -1067,7 +1067,3 @@ export function parseAdapterRecord(adapter, record, ctx) {
   if (!parser) throw new Error(`unknown adapter ${adapter}`);
   parser(record, ctx);
 }
-
-// Keep lint honest about the public helpers that tests may import.
-export { metaFor, piMainSession, claudeSession, codexSession, resolveField };
-export { hashKey };
