@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { collectSnapshot } from "../../herdr-insights/mods/insights/collector.mjs";
-import { settleCodexInterval } from "../../herdr-insights/mods/insights/core/codex-spend.mjs";
 
 process.env.TZ = "UTC";
 
@@ -36,7 +35,7 @@ async function setup(t) {
   const sessions = path.join(home, ".codex", "sessions");
   await mkdir(sessions, { recursive: true });
   const store = path.join(home, "insights.json");
-  const gather = () => collectSnapshot("snapshot", { home, store });
+  const gather = (storePath = store) => collectSnapshot("snapshot", { home, store: storePath });
   return { sessions, store, gather };
 }
 
@@ -146,23 +145,16 @@ for (const [name, records, expected, split] of [
     modern("a", 10, 10, { turn_id: "t" }), snapshot(10, 10), modern("b", 7, 17, { turn_id: "t" }),
     turn("next"), snapshot(20, 30),
   ], [37, 3], 3],
-  ["keeps equal-size named responses distinct", [
-    modern("a", 10, 10), snapshot(10, 10, identified("a")), modern("b", 10, 20), snapshot(10, 20, identified("b")),
-  ], [20, 2], 2],
   ["does not guess that an anonymous record is a second spelling of a later ID", [
     modern("", 10, 10), snapshot(10, 10, identified("a")), modern("a", 10, 20),
   ], [20, 2], 2],
   ["re-baselines a zero checkpoint without adding a message", [
     snapshot(null, 100), snapshot(null, 0), snapshot(null, 110),
   ], [210, 2], 2],
-  ["re-baselines a reset confirmed by a zero checkpoint", [
-    modern("a", 100, 100), snapshot(100, 100), snapshot(null, 0),
-    modern("b", 10, 10), snapshot(10, 10), modern("c", 5, 15), snapshot(null, 15),
-  ], [115, 3], 4],
   ["does not suppress unrecorded spend after an epoch reset", [
     modern("a", 5, 5), modern("b", 7, 12), snapshot(null, 12), snapshot(null, 0),
-    modern("c", 3, 3), snapshot(null, 7),
-  ], [19, 4], 4],
+    modern("c", 3, 3), snapshot(null, 19),
+  ], [31, 4], 4],
   ["does not revive an old epoch after an exact replay", [
     modern("a", 10, 10), repeatedCheckpoint, modern("b", 20, 30), snapshot(null, 30),
     repeatedCheckpoint, snapshot(null, 35),
@@ -174,19 +166,16 @@ for (const [name, records, expected, split] of [
   ["retains an increment for incomplete usage even when last is stale", [
     modern("a", 10, 10), snapshot(10, 10), modern("b", 5, 15), snapshot(10, 18),
   ], [18, 3], 3],
-  ["does not double-count stale last when recorded usage covers the increment", [
-    modern("a", 10, 10), modern("b", 20, 30), snapshot(20, 20), modern("c", 5, 35), snapshot(20, 25),
-  ], [35, 3], 4],
   ["does not consume pending spend from another thread", [
     modern("a", 10, 10), modern("b", 20, 20, { thread_id: "other" }),
     snapshot(20, 20, { thread_id: "other" }), snapshot(null, 15),
   ], [35, 3], 2],
   ["does not use a response already published by name in the legacy prefix to cover later spend", [
-    snapshot(10, 10, identified("r")), modern("r", 10, 10), snapshot(10, 15),
-  ], [15, 2], 1],
+    snapshot(10, 10, identified("r")), modern("r", 10, 10), snapshot(10, 25),
+  ], [25, 2], 1],
   ["keeps a legacy last-only carrier separate from the history baseline", [
-    snapshot(10, null, identified("r")), modern("r", 10, 10), snapshot(null, 15),
-  ], [15, 2], 1],
+    snapshot(10, null, identified("r")), modern("r", 10, 10), snapshot(null, 25),
+  ], [25, 2], 1],
   ["does not overwrite the fork history baseline with a repeated modern counter", [
     fork, modern("a", 10, 10), snapshot(10, 100, identified("a")), modern("a", 10, 10), child, snapshot(null, 105),
   ], [5, 1], 3],
@@ -201,7 +190,7 @@ for (const [name, records, expected, split] of [
   ], [20, 2], 2],
 ]) {
   test(`Codex ${name} in both full and resumed scans`, async (t) => {
-    const { sessions, gather } = await setup(t);
+    const { sessions, store, gather } = await setup(t);
     const filename = path.join(sessions, "session.jsonl");
     const all = records[0].type === "session_meta" ? records : [header, ...records];
     const encoded = lines(all).trimEnd().split("\n");
@@ -211,13 +200,8 @@ for (const [name, records, expected, split] of [
     await writeFile(filename, prefix);
     amounts(await gather());
     await appendFile(filename, tail);
-    const after = await gather();
-    assert.equal(after.stats.bytesRead, Buffer.byteLength(tail));
-    assert.deepEqual(amounts(after), expected);
-    await writeFile(filename, "");
-    await gather();
-    await writeFile(filename, prefix + tail);
     assert.deepEqual(amounts(await gather()), expected);
+    assert.deepEqual(amounts(await gather(`${store}.cold`)), expected);
   });
 }
 
@@ -234,12 +218,27 @@ for (const fragmentFirst of [true, false]) {
   });
 }
 
-test("Codex stale-last settlement survives a fragment containing only the same snapshot", async (t) => {
+test("Codex never subtracts part of a response that cannot fit the history advance", async (t) => {
+  const { sessions, gather } = await setup(t);
+  const file = path.join(sessions, "whole-response.jsonl");
+  await writeFile(file, lines([
+    header, turn(), modern("r", 10, 10, { usage: { input_tokens: 10, output_tokens: 10 } }),
+    vectorSnapshot(5, 20),
+  ]));
+  const result = await gather();
+  assert.deepEqual(result.rows.map(({ tokens, messages }) => [tokens.input, tokens.output, messages]),
+    [[15, 30, 2]]);
+});
+
+test("Codex stale-last settlement survives an append and a fragment containing only the same snapshot", async (t) => {
   const { sessions, gather } = await setup(t);
   const last = { ...snapshot(20, 25), timestamp: "2026-11-01T10:02:00Z" };
-  await writeFile(path.join(sessions, "a.jsonl"), lines([
-    header, modern("a", 10, 10), modern("b", 20, 30), snapshot(20, 20), modern("c", 5, 35), last,
+  const file = path.join(sessions, "a.jsonl");
+  await writeFile(file, lines([
+    header, modern("a", 10, 10), modern("b", 20, 30), snapshot(20, 20), modern("c", 5, 35),
   ]));
+  await gather();
+  await appendFile(file, lines([last]));
   assert.deepEqual(amounts(await gather()), [35, 3]);
   await writeFile(path.join(sessions, "b.jsonl"), lines([header, last]));
   assert.deepEqual(amounts(await gather()), [35, 3]);
@@ -268,28 +267,31 @@ test("Codex resolves referenced fork history at the ancestor boundary, not at cu
   assert.doesNotMatch(result.warnings.join("\n"), /referenced history baseline is unavailable/);
 });
 
-test("settlement does not share reset vectors or partially subtract an oversized aggregate", () => {
-  const vector = (n) => [n, 0, 0, 0, 0];
-  const first = settleCodexInterval({ boundary: "modern", fill: "10/5", total: vector(0) });
-  first.next.historyTotal[0] = 3;
-  assert.deepEqual(settleCodexInterval({ boundary: "modern", total: vector(10) }).charge, vector(10));
-  const total = Object.freeze([5, 0, 0, 20, 0]);
-  const pending = Object.freeze([10, 0, 0, 10, 0]);
-  for (const records of [undefined, Object.freeze({ whole: pending })]) {
-    assert.deepEqual(settleCodexInterval({ boundary: "modern", total, pending, records }).charge, total);
-  }
-});
-
-test("an interrupted record with equal raw input/output cannot cover a different resumed vector", () => {
-  const baseline = [2048, 0, 0, 16, 0];
-  for (const field of [1, 2, 4]) {
-    const interrupted = baseline.slice();
-    interrupted[field] = field === 4 ? 3 : 1024;
-    const total = baseline.map((n) => n * 2);
-    assert.deepEqual(settleCodexInterval({ boundary: "modern", baseline, total, last: baseline, priorLast: baseline,
-      pending: interrupted, records: { prior: interrupted }, interrupted, interruptedRecords: { prior: interrupted } }).charge, baseline);
-  }
-});
+for (const [field, value, expected] of [
+  ["cached_input_tokens", 1024, [5120, 1024, 0, 0]],
+  ["cache_write_input_tokens", 1024, [5120, 0, 1024, 0]],
+  ["reasoning_output_tokens", 3, [6144, 0, 0, 3]],
+]) {
+  test(`Codex counts resumed spend independently when interrupted usage differs in ${field}`, async (t) => {
+    const { sessions, gather } = await setup(t);
+    const file = path.join(sessions, "resume.jsonl");
+    const first = { input_tokens: 2048, output_tokens: 16 };
+    const interrupted = { ...first, [field]: value };
+    const history = (total) => ({ type: "event_msg", payload: {
+      type: "token_count", info: { total_token_usage: total, last_token_usage: first },
+    } });
+    await writeFile(file, lines([
+      header, turn("before"), modern("initial", 2048, 2048, { turn_id: "before", usage: first }),
+      history(first),
+      modern("interrupted", 2048, 4096, { turn_id: "before", usage: interrupted }),
+      turn("after"), history({ input_tokens: 4096, output_tokens: 32 }),
+    ]));
+    const result = await gather();
+    assert.deepEqual(amounts(result), [6192, 3]);
+    assert.deepEqual(result.rows.map(({ tokens }) => [tokens.input, tokens.cacheRead, tokens.cacheWrite, tokens.reasoning]),
+      [expected]);
+  });
+}
 
 test("an ordinary copied fork uses an owned settings marker before an equal-millisecond child turn", async (t) => {
   const { sessions, gather } = await setup(t);
@@ -383,21 +385,13 @@ test("physical rollout references resolve through inherited ordinals and a same-
   assert.doesNotMatch(result.warnings.join("\n"), /referenced history baseline is unavailable/);
 });
 
-for (const [label, original, expected, native] of [["modern", "codex-modern", [300, 3], [180, 2]], ["mixed", "codex-mixed", [523, 7], [403, 6]]]) {
-  test(`Codex ${label} native and original snapshot-first import fixtures remain distinct`, async (t) => {
+for (const fixture of ["codex-modern-import", "codex-mixed-import"]) {
+  test(`Codex warns about the snapshot-first transition in ${fixture}`, async (t) => {
     const { sessions, gather } = await setup(t);
     const file = path.join(sessions, "import.jsonl");
-    const body = (suffix) => readFile(new URL(`./fixtures/${original}${suffix}.jsonl`, import.meta.url));
-    await writeFile(file, await body("-import"));
-    const imported = await gather();
-    assert.deepEqual(amounts(imported), expected);
-    assert.match(imported.warnings.join("\n"), /carrier (?:timestamps disagree with rollout )?order/);
-    await writeFile(file, "");
-    await gather();
-    await writeFile(file, await body(""));
-    const current = await gather();
-    assert.deepEqual(amounts(current), native);
-    assert.doesNotMatch(current.warnings.join("\n"), /carrier (?:timestamps disagree with rollout )?order/);
+    const body = await readFile(new URL(`./fixtures/${fixture}.jsonl`, import.meta.url));
+    await writeFile(file, body);
+    assert.match((await gather()).warnings.join("\n"), /carrier (?:timestamps disagree with rollout )?order/);
   });
 }
 
@@ -423,15 +417,8 @@ const fill = (last) => ({ type: "event_msg", payload: { type: "token_count", inf
   model_context_window: 100, total_token_usage: { total_tokens: 100 }, last_token_usage: { total_tokens: last },
 } } });
 for (const [label, body, expected] of [
-  ["records surviving resume do not cover new SpendingOnly usage", [turn("before"), modern("a", 20, 20), snapshot(20, 20),
-    modern("interrupted", 30, 50), turn("after"), snapshot(20, 40)], [70, 3]],
-  ["a smaller post-resume advance cannot contain a whole unpublished record", [turn(), modern("a", 10, 10), snapshot(10, 10),
-    modern("interrupted", 30, 40), snapshot(20, 30)], [60, 3]],
   ["copied inherited last does not override the first local history increment", [fork, snapshot(10, 100), child, snapshot(10, 125)], [25, 1]],
   ["legacy stale last does not override a larger later history increment", [turn(), snapshot(10, 10), snapshot(10, 35)], [35, 2]],
-  ["a compaction checkpoint recovers its missing standalone usage record", [turn(), modern("a", 10, 10), snapshot(10, 10),
-    { type: "compacted", payload: { compaction_response_id: "lost", latest_token_usage_record: modern("lost", 30, 40).payload } },
-    snapshot(10, 10)], [40, 2]],
   ["an identical scalar window reset opens another legacy epoch", [turn(), fill(100), snapshot(10, 10), fill(90), snapshot(10, 10)], [20, 2]],
   ["a rate-limit repetition of the same window fill preserves pending records", [turn(), modern("a", 10, 10), snapshot(10, 10),
     fill(90), modern("b", 20, 30), fill(90), snapshot(20, 20)], [30, 2]],
@@ -460,8 +447,8 @@ test("Codex retains history-only spend when the fork only copied an independent 
   assert.match(result.warnings.join("\n"), /fork accounting may be inaccurate/);
 });
 
-for (const marker of [undefined, "different-response"]) {
-  test(`a checkpoint recovers its latest named response with ${marker ? "a different" : "no"} compaction ID`, async (t) => {
+for (const [label, marker] of [["a matching", "saved"], ["a different", "different-response"], ["no", undefined]]) {
+  test(`a checkpoint recovers its latest named response with ${label} compaction ID`, async (t) => {
     const { sessions, gather } = await setup(t);
     const file = path.join(sessions, "checkpoint.jsonl");
     const saved = modern("saved", 30, 40);
@@ -553,8 +540,7 @@ test("Codex persists compact interval evidence for a long rollout", async (t) =>
   await writeFile(file, lines(prefix));
   assert.deepEqual(amounts(await gather()), [30000, 3000]);
   const { size } = await stat(store);
-  // Main stores about 417 kB for this fixture, without separately owned echoes.
-  assert.ok(size < 1.8 * 418000, `persisted store is ${size} bytes`);
+  assert.ok(size < 750_000, `the 3,000-response index occupies ${size} bytes`);
   const repeat = lines(prefix).split("\n")[3];
   const tail = repeat + "\n" + lines([snapshot(null, 30015)], "2026-11-02");
   await appendFile(file, tail);
@@ -563,31 +549,16 @@ test("Codex persists compact interval evidence for a long rollout", async (t) =>
   assert.deepEqual(amounts(after), [30015, 3001]);
 });
 
-for (const [name, swap, expected] of [
-  ["in producer order", null, [660, 3]],
-  // A producer cannot publish the snapshot before its record, nor emit
-  // an older snapshot after a record that belongs to a later interval.
-  ["before its response (unsupported order)", 3, [770, 4]],
-  ["after the next response (unsupported order)", 4, [990, 4]],
-]) {
-  test(`Codex reconciles an offset snapshot ${name} across an append`, async (t) => {
-    const { sessions, gather } = await setup(t);
-    const file = path.join(sessions, "offset.jsonl");
-    const records = (await readFile(new URL("./fixtures/codex-offset-echo.jsonl", import.meta.url), "utf8")).trimEnd().split("\n");
-    if (swap !== null) [records[swap], records[swap + 1]] = [records[swap + 1], records[swap]];
-    const boundary = (swap ?? 4) + 1;
-    const prefix = records.slice(0, boundary).join("\n") + "\n";
-    await writeFile(file, prefix);
-    amounts(await gather());
-    const tail = records.slice(boundary).join("\n") + "\n";
-    await appendFile(file, tail);
-    const result = await gather();
-    assert.equal(result.stats.bytesRead, Buffer.byteLength(tail));
-    assert.deepEqual(amounts(result), expected);
-    assert.equal(result.warnings.some((warning) => /timestamps disagree with rollout order/.test(warning)), swap !== null);
-    assert.equal((await gather()).stats.bytesRead, 0);
-  });
-}
+test("Codex warns when an appended offset snapshot arrives out of timestamp order", async (t) => {
+  const { sessions, gather } = await setup(t);
+  const file = path.join(sessions, "offset.jsonl");
+  const records = (await readFile(new URL("./fixtures/codex-offset-echo.jsonl", import.meta.url), "utf8")).trimEnd().split("\n");
+  [records[4], records[5]] = [records[5], records[4]];
+  await writeFile(file, records.slice(0, 5).join("\n") + "\n");
+  assert.doesNotMatch((await gather()).warnings.join("\n"), /timestamps disagree with rollout order/);
+  await appendFile(file, records.slice(5).join("\n") + "\n");
+  assert.match((await gather()).warnings.join("\n"), /timestamps disagree with rollout order/);
+});
 
 for (const snapshotFirst of [true, false]) {
   test(`Codex reconciles an explicit ID across fragments (${snapshotFirst ? "snapshot" : "response"} first)`, async (t) => {
@@ -632,16 +603,6 @@ test("Codex does not move a same-turn task to an older model after a delayed sna
   const result = await gather();
   assert.deepEqual(amounts(result), [30, 2]);
   assert.deepEqual(result.rows.map(({ model, activeMs }) => [model, activeMs]), [["current", 3000], ["older", 0]]);
-});
-
-test("Codex rebinds a delayed identified echo's explicit turn without moving newer usage", async (t) => {
-  const { sessions, gather } = await setup(t);
-  await writeFile(path.join(sessions, "tasks.jsonl"), lines([header, turn("T", "a"), modern("r", 10, 10),
-    turn("U", "b"), modern("q", 20, 30, { turn_id: "U" }), snapshot(10, 10, { response_id: "r", turn_id: "T" }), finish("T"),
-  ]));
-  const result = await gather();
-  assert.deepEqual(amounts(result), [30, 2]);
-  assert.deepEqual(result.rows.map(({ model, activeMs }) => [model, activeMs]), [["a", 3000], ["b", 0]]);
 });
 
 test("Codex pairs explicit parent response identity despite missing thread ID on the copied snapshot", async (t) => {

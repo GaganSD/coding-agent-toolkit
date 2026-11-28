@@ -770,7 +770,7 @@ async function configureStore(
   }
 }
 
-export async function run(argv) {
+async function run(argv) {
   const { command, options } = parseArgs(argv);
   if (options.help || !command) {
     return { exitCode: 0, stdout: "", stderr: `${usage()}\n` };

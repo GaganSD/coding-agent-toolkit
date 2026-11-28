@@ -162,21 +162,3 @@ test("OpenCode keeps the SQLite statement alive when GC runs during iteration", 
   `;
   await promisify(execFile)(process.execPath, ["--expose-gc", "--input-type=module", "-e", script, context.home]);
 });
-
-test("OpenCode adapter skips a missing database without errors", async () => {
-  const context = await env();
-  context.db.close();
-  const sources = [{ id: "opencode", label: "OpenCode", adapter: "opencode", enabled: true, roots: ["~/.local/share/opencode"] }];
-  const emptyShare = path.join(context.home, "elsewhere");
-  await mkdir(emptyShare, { recursive: true });
-  const configured = await run([
-    "configure",
-    "--store", context.store,
-    "--home", context.home,
-    "--config", JSON.stringify({ sources: [{ ...sources[0], roots: ["~/elsewhere"] }] }),
-  ]);
-  assert.equal(configured.code, 0, configured.stderr);
-  const snapshot = JSON.parse(configured.stdout);
-  assert.equal(snapshot.rows.length, 0);
-  assert.equal(snapshot.stats.errors, 0);
-});

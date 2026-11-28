@@ -49,7 +49,7 @@ function remoteRow(raw, machine) {
 }
 
 /** "ok": last fetch succeeded; "offline": last fetch failed, older rows kept; "error": no rows yet. */
-export function machineStatus(record) {
+function machineStatus(record) {
   const hasData = isPlainObject(record?.snapshot) && Array.isArray(record.snapshot.rows);
   if (!hasData) return "error";
   return record.error ? "offline" : "ok";

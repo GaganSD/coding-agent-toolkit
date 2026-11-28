@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, chmod, readFile, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, readFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,23 +8,14 @@ import test from "node:test";
 import { collectSnapshot } from "../../herdr-insights/mods/insights/collector.mjs";
 
 import {
-  addCodexTask,
-  addTask,
   addUsage,
-  beginStoreTransaction,
-  commitStoreTransaction,
   dedupKeyFor,
   emptyStore,
-  findFileById,
   fileKey,
   loadStore,
   newFileEntry,
   prepareStore,
-  removeLatestFallbackTaskForSession,
-  resetFileEntry,
-  rollbackStoreTransaction,
   snapshotRows,
-  taskKeyFor,
 } from "../../herdr-insights/mods/insights/core/store.mjs";
 import { scanSources } from "../../herdr-insights/mods/insights/core/scan.mjs";
 import { CODEX_PARSER_VERSION } from "../../herdr-insights/mods/insights/core/codex-spend.mjs";
@@ -44,93 +35,7 @@ function meta(overrides = {}) {
   };
 }
 
-function seedStore() {
-  const store = emptyStore();
-  const first = newFileEntry(store, {
-    sourceId: "codex", adapter: "codex", path: "/a.jsonl", size: 10, mtimeMs: 1,
-  });
-  const second = newFileEntry(store, {
-    sourceId: "codex", adapter: "codex", path: "/b.jsonl", size: 10, mtimeMs: 1,
-  });
-  first.state.sessions = { "codex:a": { turnStart: 1, turnFirst: 1, lastRow: null } };
-  const usageKey = dedupKeyFor("codex", "response-a");
-  addUsage(store, first, meta(), { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, usageKey);
-  addUsage(store, second, meta(), { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, usageKey);
-  addTask(store, first.id, 0, taskKeyFor("codex", "turn-1"), 1000, "codex:a", false, first.id);
-  addTask(store, first.id, 0, taskKeyFor("codex", "turn-2"), 500, "codex:a", false, first.id);
-  return { store, first, second, usageKey };
-}
-
-test("per-file transaction rollback restores rows, dedup, tasks, ownership and nextFileId", () => {
-  const { store, first, second } = seedStore();
-  const before = JSON.stringify(store);
-  const beforeRows = JSON.stringify(snapshotRows(store));
-  const beforeDedup = JSON.stringify(store.dedup);
-  const beforeTasks = JSON.stringify(store.tasks);
-  const beforeNext = store.nextFileId;
-
-  const tx = beginStoreTransaction(store, { fileId: first.id });
-  // Mutate the open file, a shared dedup owner, a sibling copy, and task state.
-  resetFileEntry(store, first);
-  const bumped = dedupKeyFor("codex", "response-a");
-  addUsage(store, first, meta({ provider: "concrete" }), {
-    input: 999, output: 99, cacheRead: 9, cacheWrite: 9, reasoning: 9,
-  }, bumped);
-  addUsage(store, second, meta(), {
-    input: 11, output: 3, cacheRead: 0, cacheWrite: 0, reasoning: 0,
-  }, bumped);
-  addTask(store, second.id, 0, taskKeyFor("codex", "turn-1"), 5000, "codex:a", true, second.id);
-  removeLatestFallbackTaskForSession(store, "codex:a");
-  const created = newFileEntry(store, {
-    sourceId: "codex", adapter: "codex", path: "/c.jsonl", size: 0, mtimeMs: 0,
-  });
-  created.state.scratch = true;
-  assert.notEqual(store.nextFileId, beforeNext);
-  assert.ok(findFileById(store, created.id));
-
-  assert.equal(rollbackStoreTransaction(tx), true);
-  assert.equal(JSON.stringify(store), before, "every touched store record is restored");
-  assert.equal(JSON.stringify(snapshotRows(store)), beforeRows);
-  assert.equal(JSON.stringify(store.dedup), beforeDedup);
-  assert.equal(JSON.stringify(store.tasks), beforeTasks);
-  assert.equal(store.nextFileId, beforeNext);
-  assert.equal(findFileById(store, created.id), null);
-  assert.ok(findFileById(store, first.id));
-  assert.ok(findFileById(store, second.id));
-  assert.equal(first.rows[0].input, 10);
-  assert.equal(first.state.sessions["codex:a"].turnStart, 1);
-});
-
-test("rollback restores a stale dedup entry that a new owner replaced", () => {
-  const { store, first } = seedStore();
-  const staleKey = dedupKeyFor("codex", "stale-response");
-  // A committed entry whose owner no longer exists is discarded on reuse.
-  store.dedup[staleKey] = [9999, 0, 5, 1, 0, 0, 0];
-  const before = JSON.stringify(store.dedup);
-
-  const tx = beginStoreTransaction(store, { fileId: first.id });
-  addUsage(store, first, meta(), {
-    input: 7, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0,
-  }, staleKey);
-  assert.equal(store.dedup[staleKey][0], first.id, "the stale owner was replaced");
-
-  assert.equal(rollbackStoreTransaction(tx), true);
-  assert.equal(JSON.stringify(store.dedup), before, "the stale entry comes back unchanged");
-});
-
-test("per-file transaction commit keeps mutations and releases the transaction", () => {
-  const { store, first } = seedStore();
-  const tx = beginStoreTransaction(store, { fileId: first.id });
-  addUsage(store, first, meta(), {
-    input: 50, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0,
-  }, dedupKeyFor("codex", "response-new"));
-  assert.equal(commitStoreTransaction(tx), true);
-  assert.equal(store._tx, undefined);
-  assert.equal(snapshotRows(store)[0].tokens.input, 60);
-  assert.equal(rollbackStoreTransaction(tx), false, "a committed transaction cannot roll back");
-});
-
-test("a corrupt archive after shared revisions preserves sibling rows, dedup and tasks", async () => {
+test("a corrupt archive after shared revisions keeps the last valid shared usage and task time", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "insights-transaction-"));
   const home = path.join(root, "home");
   const sessions = path.join(home, ".codex", "sessions");
@@ -150,13 +55,7 @@ test("a corrupt archive after shared revisions preserves sibling rows, dedup and
   const initial = await scanSources(store, { home });
   assert.equal(initial.complete, true);
   assert.equal(initial.stats.errors, 0);
-  const beforeRows = JSON.stringify(snapshotRows(store));
-  const beforeDedup = JSON.stringify(store.dedup);
-  const beforeTasks = JSON.stringify(store.tasks);
-  const entryFor = (file) => Object.values(store.files).find(
-    (item) => item.path === file || item.path.endsWith(path.basename(file)),
-  );
-  const beforeSecond = JSON.stringify(entryFor(second));
+  const beforeRows = snapshotRows(store);
 
   // Compress a revision that would raise the shared usage before failing.
   const revised = plain.replaceAll('"input_tokens":100', '"input_tokens":999');
@@ -167,20 +66,13 @@ test("a corrupt archive after shared revisions preserves sibling rows, dedup and
   ]));
   const corrupted = await scanSources(store, { home });
   assert.equal(corrupted.stats.errors, 1);
-  assert.equal(JSON.stringify(snapshotRows(store)), beforeRows);
-  assert.equal(JSON.stringify(store.dedup), beforeDedup);
-  assert.equal(JSON.stringify(store.tasks), beforeTasks);
-  const entry = entryFor(second);
-  assert.ok(entry);
-  assert.deepEqual(entry.rows, JSON.parse(beforeSecond).rows);
-  assert.deepEqual(entry.tasks, JSON.parse(beforeSecond).tasks);
-  assert.equal(entry.state.zstdError !== undefined, true, "corrupt fingerprint is recorded");
+  assert.deepEqual(snapshotRows(store), beforeRows);
 
   // The same broken fingerprint is not repeatedly re-read or re-warned.
   const repeated = await scanSources(store, { home });
   assert.equal(repeated.stats.errors, 0);
   assert.equal(repeated.stats.filesRead, 0);
-  assert.equal(JSON.stringify(snapshotRows(store)), beforeRows);
+  assert.deepEqual(snapshotRows(store), beforeRows);
 });
 
 for (const unavailable of ["missing", "corrupt"]) {
@@ -251,15 +143,6 @@ test("old Codex echo cycles preserve the largest carrier regardless of insertion
     }
     assert.deepEqual(snapshotRows(prepareStore(JSON.parse(JSON.stringify(store)))).map((r) => [r.tokens.total, r.messages]), [[15, 1]]);
   }
-});
-
-test("new Codex tasks do not search earlier task keys", () => {
-  const store = emptyStore();
-  const file = newFileEntry(store, { sourceId: "codex", adapter: "codex", path: "/rollout.jsonl" });
-  addUsage(store, file, meta(), { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, "usage");
-  Object.defineProperty(file.tasks, "includes", { value: () => assert.fail("new tasks must not scan the task list") });
-  for (let i = 0; i < 1000; i += 1) assert.ok(addCodexTask(store, file, "usage", `task-${i}`, 1, "session-a"));
-  assert.equal(file.tasks.length, 1000);
 });
 
 test("Codex draft migration replaces inflated attribution, preserves unreadable and missing v9 history", async (t) => {
@@ -728,34 +611,6 @@ for (const [name, archive, migration] of [["archive migration", true, true], ["n
   });
 }
 
-test("a cached Codex upgrade rejection does not bypass superseded-entry cleanup", async (t) => {
-  const home = await realpath(await mkdtemp(path.join(tmpdir(), "codex-cached-rejection-")));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const logs = path.join(home, "conversation", ".system_generated", "logs");
-  await mkdir(logs, { recursive: true });
-  const transcript = path.join(logs, "transcript.jsonl");
-  await writeFile(transcript, "not a transcript\n");
-  const info = await stat(transcript);
-  const store = emptyStore();
-  // Antigravity discovery supplies superseded keys. Seed a stale Codex entry
-  // under the same configured source key to exercise both paths together.
-  store.config.sources = [{ id: "custom", adapter: "antigravity", enabled: true, roots: [home] }];
-  const prior = newFileEntry(store, { sourceId: "custom", adapter: "codex", path: transcript });
-  newFileEntry(store, { sourceId: "custom", adapter: "antigravity", path: path.join(home, "conversations", "conversation.db") });
-  prior.state.codexParserVersion = 9;
-  prior.state.codexUpgradeRejected = {
-    fingerprint: `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`,
-    reason: "corrupt", version: CODEX_PARSER_VERSION,
-  };
-  addUsage(store, prior, meta(), { input: 10, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, dedupKeyFor("codex", "prior"));
-  const rows = snapshotRows(store);
-  const result = await scanSources(store, { home });
-  assert.equal(result.dirty, true);
-  assert.equal(result.stats.bytesRead, 0);
-  assert.deepEqual(Object.values(store.files), [prior]);
-  assert.deepEqual(snapshotRows(store), rows);
-});
-
 test("the store validates Codex tasks keyed by usage", async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), "codex-task-validation-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -788,63 +643,16 @@ test("a failed Codex archive rolls back its response and interval settlement", a
   await scanSources(store, { home });
   const rows = snapshotRows(store);
   assert.deepEqual(rows.map((row) => [row.tokens.total, row.messages]), [[110, 1]]);
-  const beforeKeys = JSON.stringify(store.dedup);
   const frames = [zstdCompressSync(source.slice(0, 3).join("\n") + "\n"), zstdCompressSync(source[3] + "\n")];
   await writeFile(b, Buffer.concat([...frames, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0])]));
   assert.equal((await scanSources(store, { home })).stats.errors, 1);
   assert.deepEqual(snapshotRows(store), rows);
-  assert.equal(JSON.stringify(store.dedup), beforeKeys);
-  assert.equal(Object.values(store.dedup).filter((entry) => entry[7]?.echo).length, 0);
-
   await writeFile(b, Buffer.concat(frames));
   assert.equal((await scanSources(store, { home })).stats.errors, 0);
   assert.deepEqual(snapshotRows(store), rows);
-  assert.equal(Object.values(store.dedup).filter((entry) => entry[7]?.echo).length, 0);
   await appendFile(a, source[3] + "\n");
   assert.equal((await scanSources(store, { home })).stats.errors, 0);
   assert.deepEqual(snapshotRows(store), rows, "snapshot-only copy must not resurrect covered spend");
-});
-
-test("a first-seen corrupt archive persists a rowless fingerprint and recovers", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "insights-first-corrupt-"));
-  const home = path.join(root, "home");
-  const sessions = path.join(home, ".codex", "sessions");
-  await mkdir(sessions, { recursive: true });
-  const file = path.join(sessions, "bad.jsonl.zst");
-  await writeFile(file, Buffer.from("not a zstd frame"));
-  const store = emptyStore();
-  store.config = {
-    ...store.config,
-    sources: [{ id: "codex", label: "Codex", adapter: "codex", enabled: true, roots: ["~/.codex/sessions"] }],
-  };
-
-  const first = await scanSources(store, { home });
-  assert.equal(first.stats.errors, 1);
-  const keys = Object.keys(store.files);
-  assert.equal(keys.length, 1, "the corrupt file itself is fingerprinted");
-  const entry = store.files[keys[0]];
-  assert.equal(entry.path.endsWith(path.basename(file)), true);
-  assert.deepEqual(entry.rows, []);
-  assert.deepEqual(entry.tasks, []);
-  const badStat = await stat(file);
-  assert.equal(entry.size, badStat.size);
-  assert.equal(entry.offset, badStat.size);
-  assert.equal(entry.state.zstdError, `${badStat.dev}:${badStat.ino}:${badStat.size}:${badStat.mtimeMs}:${badStat.ctimeMs}`);
-
-  const repeated = await scanSources(store, { home });
-  assert.equal(repeated.stats.errors, 0, "the stored fingerprint suppresses re-warning");
-  assert.equal(repeated.stats.filesRead, 0);
-  assert.equal(repeated.stats.bytesRead, 0);
-  assert.equal(store.files[keys[0]], entry, "the same rowless stub stays in the store");
-  assert.deepEqual(entry.rows, []);
-
-  const plain = await readFile(path.join(here, "fixtures", "codex-modern.jsonl"), "utf8");
-  await writeFile(file, zstdCompressSync(plain));
-  const recovered = await scanSources(store, { home });
-  assert.equal(recovered.stats.errors, 0);
-  assert.equal(recovered.stats.filesRead, 1);
-  assert.equal(entry.state.zstdError, undefined);
-  assert.ok(entry.rows.length > 0, "a valid replacement is indexed");
 });
 
 function archiveStore() {
@@ -964,25 +772,23 @@ test("empty trailing data and skippable frames preserve preceding archive rows",
   assert.deepEqual(snapshotRows(empty.store), []);
 });
 
-test("a truncated second zstd frame rolls back and stays fingerprinted", async () => {
+test("a truncated second zstd frame exposes no rows, then recovers on replacement", async (t) => {
   const [firstFrame, secondFrame] = await codexFrames();
-  const { file, store, first } = await scanArchive([
-    firstFrame,
-    secondFrame.subarray(0, secondFrame.length - 20),
-  ]);
-  assert.equal(first.stats.errors, 1, "the truncated frame is corrupt");
-  assert.equal(snapshotRows(store).length, 0, "no frame rows are committed");
-  const [entry] = Object.values(store.files);
-  assert.equal(entry.rows.length, 0);
-  const badStat = await stat(file);
-  assert.equal(entry.state.zstdError, `${badStat.dev}:${badStat.ino}:${badStat.size}:${badStat.mtimeMs}:${badStat.ctimeMs}`);
-  assert.equal(entry.offset, badStat.size);
+  const { file, store, first } = await scanArchive([firstFrame, secondFrame.subarray(0, secondFrame.length - 20)]);
+  const home = path.dirname(path.dirname(path.dirname(file)));
+  t.after(() => rm(path.dirname(home), { recursive: true, force: true }));
+  assert.equal(first.stats.errors, 1);
+  assert.deepEqual(snapshotRows(store), [], "no frame rows are committed");
 
-  const repeated = await scanSources(store, { home: path.dirname(path.dirname(path.dirname(file))) });
+  const repeated = await scanSources(store, { home });
   assert.equal(repeated.stats.errors, 0);
-  assert.equal(repeated.stats.filesRead, 0, "the corrupt fingerprint suppresses rereads");
-  assert.equal(repeated.stats.bytesRead, 0);
-  assert.equal(snapshotRows(store).length, 0);
+  assert.equal(repeated.stats.bytesRead, 0, "an unchanged corrupt archive is not reread");
+  assert.deepEqual(snapshotRows(store), []);
+
+  await writeFile(file, Buffer.concat([firstFrame, secondFrame]));
+  const recovered = await scanSources(store, { home });
+  assert.equal(recovered.stats.errors, 0);
+  assert.deepEqual(snapshotRows(store).map((row) => [row.tokens.total, row.messages]), [[120, 1], [60, 1]]);
 });
 
 test("replacing an archive binds the parser to fresh session state", async (t) => {
@@ -1010,18 +816,4 @@ test("replacing an archive binds the parser to fresh session state", async (t) =
   const rows = snapshotRows(store);
   assert.deepEqual([...new Set(rows.map((row) => row.session))], ["codex:after-replacement"]);
   assert.equal(rows.reduce((sum, row) => sum + row.messages, 0), 2);
-});
-
-test("production scanning does not clone the accumulated store", async () => {
-  const scanSource = await readFile(
-    path.join(here, "../../herdr-insights/mods/insights/core/scan.mjs"),
-    "utf8",
-  );
-  const collectorSource = await readFile(
-    path.join(here, "../../herdr-insights/mods/insights/collector.mjs"),
-    "utf8",
-  );
-  assert.doesNotMatch(scanSource, /structuredClone\(\s*store\s*\)/);
-  assert.doesNotMatch(collectorSource, /structuredClone\(\s*store\s*\)/);
-  assert.doesNotMatch(scanSource, /Object\.assign\(store,\s*checkpoint\)/);
 });

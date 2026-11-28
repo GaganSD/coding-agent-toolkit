@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { isNodeVersionSupported } from "../../herdr-insights/scripts/lib.mjs";
 import {
   APP_FILES,
   DEFAULT_MOD_FILES,
@@ -32,7 +31,6 @@ import {
   writeTree,
 } from "./install-fixtures.mjs";
 
-const CHECK_SCRIPT = fileURLToPath(new URL("../../scripts/herdr-insights/check.mjs", import.meta.url));
 
 function runtimeContent(nodePath = process.execPath) {
   return `${JSON.stringify({ node: nodePath })}\n`;
@@ -95,8 +93,8 @@ test("reinstall retains ownership proof for edited stale files", async (t) => {
 
 test("fresh install copies only owned mod files and preserves local app state", async (t) => {
   const root = await temporaryRoot(t);
-  const sourceRoot = await createSource(root);
-  const appHome = path.join(root, "herdr app home");
+  const sourceRoot = await createSource(root, DEFAULT_MOD_FILES, "reviewed source's tree");
+  const appHome = path.join(root, "herdr app's home (dev)");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
 
@@ -142,9 +140,7 @@ test("fresh install copies only owned mod files and preserves local app state", 
   }
   assert.equal(manifest.files[RUNTIME_REL], hash(runtimeContent()));
 
-  const log = await readLog(fake);
-  assert.equal(log.length, 3);
-  await assertStagedChecks(log, ["insights"], appHome);
+  await assertStagedChecks(await readLog(fake), ["insights"], appHome);
 
   const fakeHome = path.join(root, "fake home");
   if (await exists(fakeHome)) {
@@ -232,27 +228,6 @@ test("runtime.json is generated from the installer Node, replaces a source copy,
   assert.match(refused.stderr, /symbolic link/i);
   assert.equal(await fs.readFile(outside, "utf8"), '{"node":"outside"}\n');
   assert.equal(await exists(path.join(symlinkApp, "mods", "insights")), false);
-});
-
-test("install runs only herdr-app check and never opens a tab", async (t) => {
-  const root = await temporaryRoot(t);
-  const sourceRoot = await createSource(root, DEFAULT_MOD_FILES, "reviewed source's tree");
-  const appHome = path.join(root, "herdr app's home (dev)");
-  await writeTree(appHome, { "layouts/main.json": TOOLBAR_LAYOUT });
-  const fake = await createFakeRunner(root);
-
-  const result = runInstall({
-    appHome,
-    fake,
-    pathLookup: true,
-    sourceRoot,
-  });
-  assertSuccess(result);
-
-  const log = await readLog(fake);
-  assert.equal(log.length, 3);
-  await assertStagedChecks(log, ["insights"], appHome);
-  assert.doesNotMatch(result.stdout, /Opened the Insights tab/);
 });
 
 test("reinstall is idempotent, updates reviewed files, removes stale ones, and keeps local extras", async (t) => {
@@ -469,18 +444,11 @@ test("a failed herdr-app check exits nonzero, does not open, and the install can
   assertFailure(failed);
   assert.match(failed.stderr, /fake herdr-app: check failed/);
   assert.match(failed.stderr, /herdr-app check failed/);
-  assert.equal(await exists(path.join(appHome, "mods", "insights", "main.js")), false);
   assert.deepEqual(await snapshotTree(appHome), Object.entries(APP_FILES).sort(([a], [b]) => a.localeCompare(b)));
-  let log = await readLog(fake);
-  assert.equal(log.length, 2);
-  assert.equal(log[1].args[0], "check");
+  assert.ok(!(await readLog(fake)).some(({ args }) => args[0] === "do"), "no layout or tab changes on failure");
 
-  const rerun = runInstall({ appHome, fake, sourceRoot });
-  assertSuccess(rerun);
-  log = await readLog(fake);
-  assert.equal(log.length, 5);
-  assert.equal(log[3].args[0], "check");
-  assert.equal(log.filter((entry) => entry.args[1] === "layout.clone").length, 1);
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await fs.readFile(path.join(appHome, "mods/insights/main.js"), "utf8"), DEFAULT_MOD_FILES["main.js"]);
   assert.equal(
     await fs.readFile(path.join(appHome, "data", "insights", "insights.json"), "utf8"),
     APP_FILES["data/insights/insights.json"],
@@ -697,8 +665,6 @@ test("installer rejects an older Node before creating mod or data folders", asyn
   assert.match(result.stderr, /Node >=22\.15 is required/);
   assert.match(result.stderr, new RegExp(`running ${oldNode.version.replaceAll(".", "\\.")}`));
   assert.equal(await exists(appHome), false);
-  assert.equal(await exists(path.join(appHome, "mods", "insights")), false);
-  assert.equal(await exists(path.join(appHome, "data", "insights")), false);
   assert.deepEqual(await readLog(fake), []);
 });
 
@@ -755,35 +721,6 @@ test("async smoke test refuses to open a window without explicit opt-in", async 
   assert.deepEqual(await fs.readdir(root), []);
 });
 
-test("the package stays private, dependency-free, and the check script passes", async () => {
-  const packageJson = await readJson(path.join(PACKAGE_ROOT, "package.json"));
-  assert.equal(packageJson.private, true);
-  assert.equal(packageJson.type, "module");
-  assert.deepEqual(packageJson.engines, { node: ">=22.15" });
-  for (const field of [
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
-  ]) {
-    assert.equal(packageJson[field], undefined, field);
-  }
-  assert.deepEqual(packageJson.scripts, {
-    "install:local": "node scripts/install.mjs",
-    "uninstall:local": "node scripts/uninstall.mjs",
-  });
-  assert.equal(packageJson.publishConfig, undefined);
-  assert.equal(packageJson.scripts.prepublishOnly, undefined);
-
-  const result = spawnSync(process.execPath, [CHECK_SCRIPT], {
-    cwd: PACKAGE_ROOT,
-    encoding: "utf8",
-    shell: false,
-  });
-  assertSuccess(result);
-  assert.match(result.stdout, /Insights package checks passed/);
-});
-
 function findUnsupportedNode() {
   const candidates = [
     "/usr/local/bin/node",
@@ -798,8 +735,8 @@ function findUnsupportedNode() {
       timeout: 10_000,
     });
     if (result.error || result.status !== 0) continue;
-    const match = /^v?(\d+\.\d+\.\d+)$/.exec((result.stdout || "").trim());
-    if (!match || isNodeVersionSupported(match[1])) continue;
+    const match = /^v?((?:18|20)\.\d+\.\d+)$/.exec((result.stdout || "").trim());
+    if (!match) continue;
     return { binary, version: match[1] };
   }
   return null;

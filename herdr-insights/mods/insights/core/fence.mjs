@@ -183,7 +183,7 @@ export function classifyWorkerClaim(result, token, pid) {
  * so the publisher does not have to truncate first. Trailing spaces are JSON
  * whitespace; a concurrent reader never observes an empty claim.
  */
-export function claimPidRecord(currentText, next) {
+function claimPidRecord(currentText, next) {
   const body = JSON.stringify(next);
   const previousBytes = Buffer.byteLength(String(currentText ?? ""));
   const pad = Math.max(0, previousBytes - Buffer.byteLength(body) - 1);

@@ -100,23 +100,20 @@ export function inset(c, padding = G.md, gap = G.sm) {
  */
 export function statCell(label, display, c, options = {}) {
   return v_flex().flex_1().min_w(76).gap(G.xs)
-    .when(options.align === "end", (el) => el.items_end())
     .child(metaLabel(label, c))
-    .child(div().text_size(T.value).font_medium().text_color(options.color ?? c.text).truncate()
-      .tooltip(options.tooltip ?? String(display)).child(display))
-    .when(Boolean(options.note), (el) => el.child(div().text_size(T.label).text_color(c.dim).truncate().child(options.note)));
+    .child(div().text_size(T.value).font_medium().text_color(c.text).truncate()
+      .tooltip(options.tooltip ?? String(display)).child(display));
 }
 
 /**
- * One button family: primary (filled solid), secondary (raised), outline
- * (card with border) and ghost (no fill). Buttons are native gpui-base
+ * One button family: primary (filled solid), outline (card with border),
+ * and ghost (no fill). Buttons are native gpui-base
  * Buttons, so keyboard activation and a visible focus treatment come for free.
  */
 export function button(id, label, onClick, c, options = {}) {
-  const variant = options.variant ?? "secondary";
   const disabled = Boolean(options.disabled);
-  const primary = variant === "primary";
-  const ghost = variant === "ghost";
+  const primary = options.variant === "primary";
+  const ghost = options.variant === "ghost";
   const foreground = primary ? c.primaryForeground : ghost ? c.mutedForeground : c.text;
 
   let el = Button.new(id).h(H.control).items_center().justify_center().rounded(R.control)
@@ -129,9 +126,8 @@ export function button(id, label, onClick, c, options = {}) {
     .when(options.square !== true, (root) => root.px(options.padding ?? 10));
 
   if (primary) el = el.bg(c.primary).border_1().border_color(c.primary);
-  else if (variant === "outline") el = el.bg(c.card).border_1().border_color(c.border);
   else if (ghost) el = el.border_0();
-  else el = el.bg(c.secondary).border_1().border_color(c.border);
+  else el = el.bg(c.card).border_1().border_color(c.border);
 
   el = el.opacity(disabled ? 0.5 : 1)
     .when(!disabled, (root) => root.hover((style) => {

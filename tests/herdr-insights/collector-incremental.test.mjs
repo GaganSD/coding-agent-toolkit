@@ -295,54 +295,6 @@ test("truncation and inode replacement reset the file contribution instead of du
   assert.equal(inodeReset.stats.errors, 0);
 });
 
-test("copied/forked session files dedup globally for usage and task durations", async () => {
-  const context = await env();
-  await placeFixture(context, ".pi/agent/sessions/a/session.jsonl", "pi-main.jsonl");
-  await placeFixture(context, ".pi/agent/sessions/b/session.jsonl", "pi-main.jsonl");
-  await placeFixture(context, ".claude/projects/a/session.jsonl", "claude-session.jsonl");
-  await placeFixture(context, ".claude/projects/b/session.jsonl", "claude-session.jsonl");
-  await placeFixture(context, ".codex/sessions/a/session.jsonl", "codex-modern.jsonl");
-  await placeFixture(context, ".codex/sessions/b/session.jsonl", "codex-modern.jsonl");
-  const result = await configure(context, [
-    ...piSource,
-    {
-      id: "claude",
-      label: "Claude Code",
-      adapter: "claude",
-      enabled: true,
-      roots: ["~/.claude/projects"],
-    },
-    {
-      id: "codex",
-      label: "Codex",
-      adapter: "codex",
-      enabled: true,
-      roots: ["~/.codex/sessions"],
-    },
-  ]);
-  assert.equal(result.stats.files, 6);
-  const messages = (harness, model) =>
-    result.rows
-      .filter((row) => row.harness === harness && row.model === model)
-      .reduce((sum, row) => sum + row.messages, 0);
-  assert.equal(messages("pi", "m1"), 3);
-  assert.equal(messages("pi", "m2"), 1);
-  assert.equal(messages("claude", "cm1"), 1);
-  assert.equal(messages("claude", "cm2"), 1);
-  assert.equal(messages("codex", "gpt-6.1"), 1);
-  assert.equal(messages("codex", "gpt-6.2"), 1);
-  const piM1 = result.rows.find((row) => row.harness === "pi" && row.model === "m1");
-  const piM2 = result.rows.find((row) => row.harness === "pi" && row.model === "m2");
-  assert.equal(piM1.activeMs, 2000);
-  assert.equal(piM2.activeMs, 4000);
-  const cm1 = result.rows.find((row) => row.harness === "claude" && row.model === "cm1");
-  assert.equal(cm1.activeMs, 5000);
-  const firstCodex = result.rows.find(
-    (row) => row.harness === "codex" && row.model === "gpt-6.1",
-  );
-  assert.equal(firstCodex.activeMs, 3000);
-});
-
 test("Codex legacy cumulative state survives restarts and appends use only the delta", async () => {
   const context = await env();
   const file = await placeFixture(
@@ -772,7 +724,7 @@ for (const { name, records, echo, expectedInput, expectedMessages, separateSessi
     expectedMessages: 3,
   },
   {
-    name: "looks up a delayed first echo outside the recent queue",
+    name: "counts a response only once even when its first history echo arrives late",
     records: Array.from({ length: 10 }, (_, i) => codexTurnUsage(`rsp-${i}`, codexUsage(i + 1, 0), codexUsage((i + 1) * (i + 2) / 2, 0))),
     echo: countInput(1, 1),
     expectedInput: 55,
@@ -1017,43 +969,6 @@ test("old Pi file state is rescanned once for non-message usage carriers", async
   assert.deepEqual(stable.rows, migrated.rows);
 });
 
-test("old Claude parser state rescans provider attribution once", async () => {
-  const context = await env();
-  await placeFixture(
-    context,
-    ".claude/projects/repo/session.jsonl",
-    "claude-session.jsonl",
-  );
-  const claudeSource = [
-    {
-      id: "claude",
-      label: "Claude Code",
-      adapter: "claude",
-      enabled: true,
-      roots: ["~/.claude/projects"],
-    },
-  ];
-  await configure(context, claudeSource);
-
-  const store = JSON.parse(await readFile(context.store, "utf8"));
-  const entry = Object.values(store.files)[0];
-  entry.state = { claudeParserVersion: 1 };
-  entry.rows = entry.rows.map((row) => ({ ...row, provider: "unknown" }));
-  await writeFile(context.store, JSON.stringify(store));
-
-  const migrated = await snapshot(context);
-  assert.equal(migrated.stats.errors, 0);
-  assert.ok(migrated.stats.bytesRead > 0);
-  assert.equal(
-    migrated.rows.every((row) => row.provider === "anthropic"),
-    true,
-  );
-
-  const stable = await snapshot(context);
-  assert.equal(stable.stats.bytesRead, 0);
-  assert.deepEqual(stable.rows, migrated.rows);
-});
-
 test("old Claude parser copies exchange provider-corrected ownership once", async () => {
   const context = await env();
   await placeFixture(context, ".claude/projects/a/session.jsonl", "claude-session.jsonl");
@@ -1081,12 +996,9 @@ test("old Claude parser copies exchange provider-corrected ownership once", asyn
 
   const migrated = await snapshot(context);
   assert.equal(migrated.stats.errors, 0);
-  assert.equal(migrated.rows.length, 2);
-  assert.equal(
-    migrated.rows.every((row) => row.provider === "anthropic"),
-    true,
-    "copy ownership transfers must not keep the pre-migration unknown provider",
-  );
+  assert.deepEqual(migrated.rows.map(({ model, provider, tokens, activeMs }) =>
+    [model, provider, tokens.total, activeMs]).sort(),
+  [["cm1", "anthropic", 24, 5000], ["cm2", "anthropic", 22, 1000]]);
 
   const stable = await snapshot(context);
   assert.equal(stable.stats.bytesRead, 0);

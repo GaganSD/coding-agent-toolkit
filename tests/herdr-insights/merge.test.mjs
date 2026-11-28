@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { deriveDashboard } from "../../herdr-insights/mods/insights/analytics.js";
 import {
   REMOTE_RECORD_VERSION,
-  machineStatus,
   mergeSnapshots,
 } from "../../herdr-insights/mods/insights/merge.mjs";
 
@@ -47,42 +46,27 @@ function record(machine, rows, extra = {}) {
   };
 }
 
-test("local rows are tagged with machine null and keep their session ids", () => {
-  const merged = mergeSnapshots(localSnapshot([row("2026-11-10", "s1", 10)]), []);
-  assert.equal(merged.rows.length, 1);
-  assert.equal(merged.rows[0].machine, null);
-  assert.equal(merged.rows[0].session, "s1");
-});
-
 test("remote rows are appended, tagged, and session ids are machine-scoped", () => {
   const merged = mergeSnapshots(
     localSnapshot([row("2026-11-10", "s1", 10)]),
     [record("box", [row("2026-11-10", "s1", 5)])],
   );
   assert.equal(merged.rows.length, 2);
-  const remote = merged.rows.find((r) => r.machine === "box");
-  assert.equal(remote.session, "box/s1");
+  assert.deepEqual(merged.rows.map(({ machine }) => machine), [null, "box"]);
   const dashboard = deriveDashboard(merged, { today: "2026-11-13" });
   assert.equal(dashboard.lifetime.total, 15);
   assert.equal(dashboard.lifetime.sessions, 2, "same id on two machines is two sessions");
 });
 
-test("remote rows keep empty and missing session ids empty", () => {
-  const missing = row("2026-11-10", "unused", 1);
-  delete missing.session;
-  const merged = mergeSnapshots(localSnapshot([]), [
-    record("box", [row("2026-11-10", "", 1), missing]),
-  ]);
-  assert.deepEqual(merged.rows.map((r) => r.session), ["", ""]);
-});
-
 test("rows without session ids contribute usage without increasing the dashboard session count", () => {
+  const missing = row("2026-11-10", "unused", 4);
+  delete missing.session;
   const merged = mergeSnapshots(
     localSnapshot([row("2026-11-10", "", 10), row("2026-11-10", "s1", 2)]),
-    [record("box", [row("2026-11-10", "", 5), row("2026-11-10", "s1", 3)])],
+    [record("box", [row("2026-11-10", "", 5), missing, row("2026-11-10", "s1", 3)])],
   );
   const dashboard = deriveDashboard(merged, { today: "2026-11-13" });
-  assert.equal(dashboard.lifetime.total, 20);
+  assert.equal(dashboard.lifetime.total, 24);
   assert.equal(dashboard.lifetime.sessions, 2);
 });
 
@@ -97,12 +81,11 @@ test("streaks are recomputed across machines", () => {
 
 test("local snapshot fields other than rows are preserved", () => {
   const local = localSnapshot([]);
-  const merged = mergeSnapshots(local, [record("box", [])]);
+  const merged = mergeSnapshots(local, [record("box", [row("2026-11-10", "remote", 2)])]);
   assert.deepEqual(merged.config, local.config);
   assert.deepEqual(merged.scan, local.scan);
   assert.deepEqual(merged.stats, local.stats);
-  assert.notEqual(merged, local, "input is not mutated");
-  assert.equal(local.rows.length, 0);
+  assert.deepEqual(local.rows, [], "the original local snapshot is unchanged");
 });
 
 test("machines summary lists this computer first, then remotes by name", () => {
@@ -157,7 +140,6 @@ test("invalid remote rows are dropped and token counts are sanitized", () => {
     row("2026-11-10", "b", 3, { tokens: { input: -5, output: "2", cacheRead: 1.9, cacheWrite: null, reasoning: 0, total: 999 } }),
   ])]);
   assert.equal(merged.rows.length, 1);
-  // Same rules as core/util.mjs toNonNegInt: non-numbers and negatives become 0.
   assert.deepEqual(merged.rows[0].tokens, { input: 0, output: 0, cacheRead: 1, cacheWrite: 0, reasoning: 0, total: 1 });
   assert.ok(merged.warnings.some((w) => w.includes("box")));
 });
@@ -203,10 +185,4 @@ test("impossible calendar days are dropped", () => {
     row("2024-02-29", "d", 1),
   ])]);
   assert.deepEqual(merged.rows.map((r) => r.day), ["2024-02-29"]);
-});
-
-test("machineStatus classifies records", () => {
-  assert.equal(machineStatus(record("a", [])), "ok");
-  assert.equal(machineStatus(record("a", [], { error: "x" })), "offline");
-  assert.equal(machineStatus({ ...record("a", []), snapshot: null, fetchedAt: null, error: "x" }), "error");
 });

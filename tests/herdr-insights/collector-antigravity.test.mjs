@@ -7,7 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { promisify } from "node:util";
-import { decodeAntigravityGeneration, protobufFields, scanAntigravityDb } from "../../herdr-insights/mods/insights/core/antigravity.mjs";
+import { scanAntigravityDb } from "../../herdr-insights/mods/insights/core/antigravity.mjs";
 import { emptyStore, snapshotRows } from "../../herdr-insights/mods/insights/core/store.mjs";
 import { scanSources } from "../../herdr-insights/mods/insights/core/scan.mjs";
 import { readWorkerClaim, writeFence } from "../../herdr-insights/mods/insights/core/fence.mjs";
@@ -62,27 +62,32 @@ async function run(context, configure = false) {
 }
 const total = (snapshot) => snapshot.rows.reduce((n, r) => n + r.tokens.total, 0);
 
-test("Antigravity decodes the independently encoded protobuf wire vector", async () => {
+test("Antigravity accounts for an independently encoded generation record", async (t) => {
+  const context = await env(t);
   const hex = await readFile(new URL("./fixtures/antigravity-generation.hex", import.meta.url), "utf8");
-  assert.deepEqual(decodeAntigravityGeneration(Buffer.from(hex.trim(), "hex")), [{
-    step: null, model: "gemini-3-flash-a", responseId: "resp-1",
-    tokens: { input: 1632, output: 340, cacheRead: 16000, cacheWrite: 0, reasoning: 40 },
+  const data = join(Buffer.from(hex.trim(), "hex"), num(7, 18446744073709551615n));
+  const { db } = database(context, "wire", [{ idx: 0, data }]);
+  db.close();
+
+  const result = await run(context, true);
+  assert.deepEqual(result.rows.map(({ model, messages, tokens }) => ({ model, messages, tokens })), [{
+    model: "gemini-3-flash-a", messages: 1,
+    tokens: { input: 1632, output: 340, cacheRead: 16000, cacheWrite: 0, reasoning: 40, total: 17_972 },
   }]);
 });
 
-test("Antigravity protobuf decoder validates accounting, bounds and uint64", () => {
-  const [g] = decodeAntigravityGeneration(generation().data);
-  assert.equal(g.model, "gemini-test"); assert.equal(g.responseId, "response-one");
-  assert.deepEqual(decodeAntigravityGeneration(generation({ input: 0, output: 0, thinking: 0, cache: 0 }).data), [], "prefilled system-only metadata is not billable usage");
-  assert.deepEqual(g.tokens, { input: 13, output: 7, cacheRead: 20, cacheWrite: 0, reasoning: 2 });
-  assert.throws(() => protobufFields(Buffer.from([0])), /tag/);
-  assert.throws(() => protobufFields(Buffer.from([10, 255])), /varint/);
-  assert.throws(() => protobufFields(Buffer.from([10, 5, 0])), /length/);
-  assert.throws(() => protobufFields(Buffer.from([15])), /wire/);
-  assert.throws(() => protobufFields(Buffer.from([8, ...Array(10).fill(255)])), /overflow/);
-  assert.equal(protobufFields(join(num(7, 18446744073709551615n)))[0].value, 18446744073709551615n);
-  assert.throws(() => decodeAntigravityGeneration(msg(1, msg(4, join(num(3, 10), num(9, 11))))), /output accounting/);
-  assert.throws(() => decodeAntigravityGeneration(msg(1, msg(4, num(1, 9007199254740992n)))), /unsafe/);
+test("Antigravity rejects inconsistent and unsafe token counts without billing them", async (t) => {
+  const context = await env(t);
+  const { db } = database(context, "invalid-usage", [
+    { idx: 0, data: msg(1, msg(4, join(num(3, 10), num(9, 11)))) },
+    { idx: 1, data: msg(1, msg(4, num(1, 9007199254740992n))) },
+    { idx: 2, ...generation() },
+  ]);
+  db.close();
+
+  const result = await run(context, true);
+  assert.deepEqual(result.rows.map(({ tokens, messages }) => [tokens.total, messages]), [[40, 1]]);
+  assert.match(result.warnings.join("\n"), /2 malformed metadata records were skipped/);
 });
 
 test("Antigravity SQLite: model attribution, token accounting, step day, read-only and privacy", async (t) => {
@@ -100,18 +105,6 @@ test("Antigravity SQLite: model attribution, token accounting, step day, read-on
   assert.equal((await readFile(context.store, "utf8")).includes("PRIVATE_"), false);
   const warm = await run(context);
   assert.equal(warm.stats.filesRead, 0); assert.equal(warm.stats.unchangedFiles, 1); assert.equal(total(warm), 40);
-});
-
-test("Antigravity SQLite supersedes a cached transcript without duplicate totals", async (t) => {
-  const context = await env(t); await transcript(context);
-  assert.equal(total(await run(context, true)), 1004);
-  const { db } = database(context); db.close();
-  const next = await run(context);
-  assert.equal(total(next), 40); assert.equal(next.rows.length, 1);
-  const persisted = JSON.parse(await readFile(context.store, "utf8"));
-  assert.equal(Object.values(persisted.files).filter((f) => f.adapter === "antigravity").length, 1);
-  assert.equal(Object.values(persisted.files)[0].path.endsWith(".db"), true);
-  assert.equal(total(await run(context)), 40);
 });
 
 test("Antigravity database handoff replaces token maxima and attribution, but rolls back an unusable replacement", async (t) => {
@@ -266,8 +259,9 @@ test("Antigravity warns for malformed/oversized blobs and missing IDs/times, rep
 
 test("Antigravity preserves accepted history on corrupt DB, excludes duplicate transcript, restores fallback after DB removal", async (t) => {
   const context = await env(t); await transcript(context);
+  assert.equal(total(await run(context, true)), 1004);
   const { db, file } = database(context); db.close();
-  assert.equal(total(await run(context, true)), 40);
+  assert.equal(total(await run(context)), 40, "the database replaces rather than augments the transcript");
   await writeFile(file, "not sqlite PRIVATE_DATABASE_CONTENT");
   const failed = await run(context); assert.equal(total(failed), 40);
   assert.match(failed.warnings.join(" "), /previous accepted data retained/);

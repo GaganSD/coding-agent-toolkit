@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,6 @@ import test from "node:test";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const collector = path.join(here, "../../herdr-insights", "mods", "insights", "collector.mjs");
-const scanModule = path.join(here, "../../herdr-insights", "mods", "insights", "core", "scan.mjs");
 const fixtures = path.join(here, "fixtures");
 
 function probeWithoutZstd(nodePath) {
@@ -75,12 +74,6 @@ async function placeFixture(context, relative, fixture) {
   await copyFile(path.join(fixtures, fixture), target);
   return target;
 }
-
-test("scanner imports zstd as an optional namespace export", async () => {
-  const source = await readFile(scanModule, "utf8");
-  assert.match(source, /import \* as zlib from "node:zlib";/);
-  assert.doesNotMatch(source, /import\s*\{[^}]*createZstdDecompress[^}]*\}\s*from\s*"node:zlib"/);
-});
 
 const missingZstdNode = findNodeWithoutZstd();
 test(

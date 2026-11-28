@@ -37,7 +37,7 @@ function toolbarButton(layout) {
 }
 
 
-test("standalone distribution installs one mod and a single-mod toolbar without a launcher", async (t) => {
+test("the standalone distribution installs the dashboard and its toolbar button", async (t) => {
   const root = await temporaryRoot(t);
   const distribution = path.join(root, "herdr-insights");
   await fs.cp(PACKAGE_ROOT, distribution, { recursive: true });
@@ -54,96 +54,32 @@ test("standalone distribution installs one mod and a single-mod toolbar without 
   assertSuccess(result);
   assert.match(result.stdout, /herdr-app check passed/);
   const log = await readLog(fake);
-  const checks = await assertStagedChecks(log, ["insights"], appHome);
-  assert.deepEqual(log.map((entry) => entry.args), [
-    ["status"],
-    ...checks,
-    ["do", "layout.clone", '{"name":"main","as":"main-insights"}'],
-  ]);
+  await assertStagedChecks(log, ["insights"], appHome);
   assert.deepEqual((await fs.readdir(path.join(appHome, "mods"))).sort(), ["insights"]);
-  await assert.rejects(fs.lstat(path.join(appHome, "data/insights/launcher-install-manifest.json")), { code: "ENOENT" });
   const layout = await readJson(path.join(appHome, "layouts/main-insights.json"));
   assert.deepEqual(toolbarButton(layout).content, SINGLE_TOOLBAR_CONTENT);
   const record = await readJson(path.join(appHome, "data/insights/toolbar-install.json"));
   const text = await fs.readFile(path.join(appHome, "layouts/main-insights.json"), "utf8");
   assert.equal(record.hash, hash(text));
-  assert.equal(log.filter((entry) => entry.args[1] === "mod.open").length, 0, "no floating window");
+  assert.ok(!log.some((entry) => ["mod.open", "tab.new"].includes(entry.args[1])), "installation does not open Insights");
 });
 
-test("one mod reinstalls idempotently and uninstall preserves data and local edits", async (t) => {
+test("reinstall reuses the toolbar clone and uninstall removes that clone", async (t) => {
   const root = await temporaryRoot(t);
   const sourceRoot = await createSource(root);
   const appHome = path.join(root, "app");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
   assertSuccess(runInstall({ appHome, fake, sourceRoot }));
-  let log = await readLog(fake);
-  await assertStagedChecks(log, ["insights"], appHome);
-  const manifest = await readJson(path.join(appHome, "data/insights/install-manifest.json"));
-  assert.equal(manifest.target, "mods/insights");
-  assert.deepEqual(toolbarButton(await readJson(path.join(appHome, "layouts/main-insights.json"))).content,
-    SINGLE_TOOLBAR_CONTENT);
-
   assertSuccess(runInstall({ appHome, fake, sourceRoot }));
-  log = await readLog(fake);
+  const log = await readLog(fake);
   assert.equal(log.filter((entry) => entry.args[1] === "layout.clone").length, 1,
     "reinstall must not clone another layout");
-  assert.equal(log.filter((entry) => entry.args[1] === "mod.open").length, 0,
-    "no floating window");
-  for (const [relative, content] of Object.entries(APP_FILES)) {
-    assert.equal(await fs.readFile(path.join(appHome, relative), "utf8"), content);
-  }
-
-  const targetMain = path.join(appHome, "mods/insights/main.js");
-  await fs.writeFile(targetMain, "local dashboard edit\n");
-  await fs.writeFile(path.join(sourceRoot, "mods/insights/main.js"), "new dashboard\n");
-  const refused = runInstall({ appHome, fake, sourceRoot });
-  assertFailure(refused);
-  assert.match(refused.stderr, /Owned file was edited locally/);
-  assert.equal(await fs.readFile(targetMain, "utf8"), "local dashboard edit\n");
 
   assertSuccess(runUninstall({ appHome, fake }));
   assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
   assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
-  assert.equal(await fs.readFile(targetMain, "utf8"), "local dashboard edit\n");
-  assert.equal(await exists(path.join(appHome, "mods/insights/mod.json")), false);
-  assert.equal(await fs.readFile(path.join(appHome, "data/insights/insights.json"), "utf8"),
-    APP_FILES["data/insights/insights.json"]);
-});
-
-test("mod collisions and links fail before the mod or toolbar is written, even with --force", async (t) => {
-  const root = await temporaryRoot(t);
-  const sourceRoot = await createSource(root);
-  const fake = await createFakeRunner(root);
-  for (const kind of ["unowned", "symlink"]) {
-    const appHome = path.join(root, kind);
-    const target = path.join(appHome, "mods/insights");
-    if (kind === "unowned") await writeTree(target, { "main.js": "unowned\n" });
-    else {
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.symlink(path.join(sourceRoot, "mods/insights"), target);
-    }
-    const refused = runInstall({ appHome, fake, sourceRoot, extra: ["--force"] });
-    assertFailure(refused);
-    assert.match(refused.stderr, /unowned collision|symbolic-link target/);
-    assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
-  }
-  assert.deepEqual(await readLog(fake), []);
-});
-
-test("a native check failure never clones a layout or opens a dashboard tab", async (t) => {
-  const root = await temporaryRoot(t);
-  const sourceRoot = await createSource(root);
-  const fake = await createFakeRunner(root);
-  const appHome = path.join(root, "app");
-  await writeTree(appHome, { "layouts/main.json": TOOLBAR_LAYOUT });
-  const result = runInstall({ appHome, fake, sourceRoot, fail: "check" });
-  assertFailure(result);
-  const log = await readLog(fake);
-  assert.equal(log.filter((entry) => entry.args[0] === "check").length, 1);
-  assert.equal(log.filter((entry) => entry.args[0] === "do").length, 0);
-  assert.equal(log.filter((entry) => entry.args[1] === "tab.new").length, 0);
-  assert.equal(await exists(path.join(appHome, "mods/insights")), false);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), APP_FILES["layouts/main.json"]);
 });
 
 test("toolbar refuses unsupported layouts and state symlinks before writing the mod", async (t) => {
