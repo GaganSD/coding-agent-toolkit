@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 190" width="860" height="190" role="img" aria-label="pi-automode flow: each tool call is checked against rules. Blocklisted commands and protected paths are blocked. Allowlisted commands and workspace edits run. Anything else goes to an optional safety review, which lets safe actions run and sends the rest to you to approve or decline.">
+  <style>
+    .b{fill:#f4f4f5;stroke:#d4d4d8}
+    .r{fill:#fef2f2;stroke:#fecaca}
+    .g{fill:#ecfdf5;stroke:#a7f3d0}
+    .s{fill:#eef2ff;stroke:#c7d2fe}
+    .t{fill:#18181b;font:600 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+    .m{fill:#71717a;font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+    .l{stroke:#a1a1aa;fill:none;stroke-width:1.5}
+    .a{fill:#a1a1aa}
+    @media (prefers-color-scheme:dark){
+      .b{fill:#27272a;stroke:#3f3f46}
+      .r{fill:#450a0a;stroke:#7f1d1d}
+      .g{fill:#022c22;stroke:#065f46}
+      .s{fill:#1e1b4b;stroke:#3730a3}
+      .t{fill:#f4f4f5}.m{fill:#a1a1aa}
+      .l{stroke:#71717a}.a{fill:#71717a}
+    }
+  </style>
+  <defs>
+    <marker id="h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L8 4L0 8z"/></marker>
+  </defs>
+  <rect class="b" x="10" y="63" width="110" height="44" rx="8"/>
+  <text class="t" x="65" y="90" text-anchor="middle">Tool call</text>
+  <rect class="b" x="160" y="55" width="120" height="60" rx="8"/>
+  <text class="t" x="220" y="81" text-anchor="middle">Rules</text>
+  <text class="m" x="220" y="100" text-anchor="middle">local, instant</text>
+  <rect class="r" x="340" y="5" width="170" height="50" rx="8"/>
+  <text class="t" x="425" y="27" text-anchor="middle">Blocked</text>
+  <text class="m" x="425" y="45" text-anchor="middle">blocklist · protected paths</text>
+  <rect class="s" x="340" y="115" width="170" height="50" rx="8"/>
+  <text class="t" x="425" y="137" text-anchor="middle">Safety review</text>
+  <text class="m" x="425" y="155" text-anchor="middle">optional model</text>
+  <rect class="g" x="570" y="63" width="130" height="44" rx="8"/>
+  <text class="t" x="635" y="90" text-anchor="middle">Runs</text>
+  <rect class="b" x="570" y="115" width="280" height="50" rx="8"/>
+  <text class="t" x="710" y="137" text-anchor="middle">Asks you</text>
+  <text class="m" x="710" y="155" text-anchor="middle">allow once · always allow · decline</text>
+  <path class="l" d="M120 85H157" marker-end="url(#h)"/>
+  <path class="l" d="M280 85H310V30H337" marker-end="url(#h)"/>
+  <path class="l" d="M280 85H567" marker-end="url(#h)"/>
+  <text class="m" x="425" y="78" text-anchor="middle">allowlist · workspace edits</text>
+  <path class="l" d="M310 85V140H337" marker-end="url(#h)"/>
+  <path class="l" d="M510 130H540V85H567" marker-end="url(#h)"/>
+  <path class="l" d="M510 145H567" marker-end="url(#h)"/>
+  <text class="m" x="545" y="78" text-anchor="middle">safe</text>
+  <text class="m" x="545" y="160" text-anchor="middle">unsure</text>
+</svg>

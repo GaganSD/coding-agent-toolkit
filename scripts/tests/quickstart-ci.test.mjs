@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { packages } from "../packages.mjs";
 import { packageSpecs, piCliVersion, waitForRegistryPackage } from "../quickstart-ci.mjs";
@@ -77,6 +77,7 @@ test("README badges point at workflows that run on main", () => {
   const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
   assert.match(readme, /actions\/workflows\/publish\.yml/);
   assert.match(readme, /workflow\/status\/GaganSD\/coding-agent-toolkit\/publish\.yml\?branch=main/);
-  assert.match(readme, /actions\/workflows\/quickstart\.yml/);
-  assert.match(readme, /workflow\/status\/GaganSD\/coding-agent-toolkit\/quickstart\.yml\?branch=main/);
+  for (const [, workflow] of readme.matchAll(/workflow\/status\/GaganSD\/coding-agent-toolkit\/([\w.-]+\.yml)\?branch=main/g)) {
+    assert(existsSync(new URL(`../../.github/workflows/${workflow}`, import.meta.url)), `${workflow} badge has no workflow`);
+  }
 });
