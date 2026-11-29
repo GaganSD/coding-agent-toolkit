@@ -6,7 +6,8 @@ Packages and mods live at the repository root, not under `packages/`. Pi extensi
 
 ## Documentation
 
-- [Root README](README.md): separate Pi extension and Herdr mod indexes, installation, development
+- [Root README](README.md): Pi extensions and Herdr mods at a glance, per-request token cost, benchmarks, installation
+- [npm downloads](https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json): combined monthly npm downloads for all five Pi extensions, with exact count and date range (JSON, refreshed daily)
 - [Slate README](pi-slate/README.md): TUI setup, commands, themes, composer keys
 - [Ask README](pi-ask/README.md): `ask_user` contract, commands, TUI-only behavior
 - [Automode README](pi-automode/README.md): permission gate, commands, rules, verified launcher, classifier review

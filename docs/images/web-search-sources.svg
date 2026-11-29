@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 172" width="936" height="172" role="img" aria-label="pi-web-search: one search tool queries the web (Exa, Parallel, Brave), code (grep.app, Sourcegraph, Context7, GitHub) and URLs (direct reader, GitHub pages, Jina Reader), optionally ranks results with a decision model such as Jev, and returns cited results.">
+  <style>
+    .b{fill:#f4f4f5;stroke:#d4d4d8}
+    .p{fill:#fafafa;stroke:#e4e4e7}
+    .c{fill:#ffffff;stroke:#d4d4d8}
+    .j{fill:#eef2ff;stroke:#c7d2fe}
+    .g{fill:#ecfdf5;stroke:#a7f3d0}
+    .t{fill:#18181b;font:600 14px -apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif}
+    .n{fill:#27272a;font:13px -apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif}
+    .m{fill:#71717a;font:12px -apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif}
+    .l{stroke:#a1a1aa;fill:none;stroke-width:1.5}
+    .a{fill:#a1a1aa}
+    .dash{stroke-dasharray:4 4}
+    @media (prefers-color-scheme:dark){
+      .b{fill:#27272a;stroke:#3f3f46}
+      .p{fill:#18181b;stroke:#27272a}
+      .c{fill:#27272a;stroke:#3f3f46}
+      .j{fill:#1e1b4b;stroke:#3730a3}
+      .g{fill:#022c22;stroke:#065f46}
+      .t{fill:#f4f4f5}.n{fill:#e4e4e7}.m{fill:#a1a1aa}
+      .l{stroke:#71717a}.a{fill:#71717a}
+    }
+  </style>
+  <defs><marker id="h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="a" d="M0 0L8 4L0 8z"/></marker></defs>
+  <rect class="b" x="10" y="56.0" width="104" height="60" rx="8"/>
+  <text class="t" x="62" y="82.0" text-anchor="middle">search</text>
+  <text class="m" x="62" y="101.0" text-anchor="middle">one tool</text>
+  <path class="l" d="M114 86.0H147" marker-end="url(#h)"/>
+  <path class="l" d="M136 86.0V30.0H147" marker-end="url(#h)"/>
+  <path class="l" d="M136 86.0V142.0H147" marker-end="url(#h)"/>
+  <rect class="p" x="150" y="8" width="430" height="44" rx="8"/>
+  <text class="t" x="164" y="35.0">Web</text>
+  <rect class="c" x="216" y="16" width="45" height="28" rx="14"/>
+  <text class="n" x="238.5" y="34.5" text-anchor="middle">Exa</text>
+  <rect class="c" x="269" y="16" width="80" height="28" rx="14"/>
+  <text class="n" x="309.0" y="34.5" text-anchor="middle">Parallel</text>
+  <rect class="c" x="357" y="16" width="59" height="28" rx="14"/>
+  <text class="n" x="386.5" y="34.5" text-anchor="middle">Brave</text>
+  <rect class="p" x="150" y="64" width="430" height="44" rx="8"/>
+  <text class="t" x="164" y="91.0">Code</text>
+  <rect class="c" x="216" y="72" width="80" height="28" rx="14"/>
+  <text class="n" x="256.0" y="90.5" text-anchor="middle">grep.app</text>
+  <rect class="c" x="304" y="72" width="102" height="28" rx="14"/>
+  <text class="n" x="355.0" y="90.5" text-anchor="middle">Sourcegraph</text>
+  <rect class="c" x="414" y="72" width="80" height="28" rx="14"/>
+  <text class="n" x="454.0" y="90.5" text-anchor="middle">Context7</text>
+  <rect class="c" x="502" y="72" width="66" height="28" rx="14"/>
+  <text class="n" x="535.0" y="90.5" text-anchor="middle">GitHub</text>
+  <rect class="p" x="150" y="120" width="430" height="44" rx="8"/>
+  <text class="t" x="164" y="147.0">URLs</text>
+  <rect class="c" x="216" y="128" width="116" height="28" rx="14"/>
+  <text class="n" x="274.0" y="146.5" text-anchor="middle">Direct reader</text>
+  <rect class="c" x="340" y="128" width="109" height="28" rx="14"/>
+  <text class="n" x="394.5" y="146.5" text-anchor="middle">GitHub pages</text>
+  <rect class="c" x="457" y="128" width="102" height="28" rx="14"/>
+  <text class="n" x="508.0" y="146.5" text-anchor="middle">Jina Reader</text>
+  <path class="l" d="M580 30.0H602V142.0H580"/>
+  <path class="l" d="M580 86.0H602"/>
+  <path class="l" d="M602 86.0H627" marker-end="url(#h)"/>
+  <rect class="j dash" x="630" y="56.0" width="128" height="60" rx="8"/>
+  <text class="t" x="694.0" y="82.0" text-anchor="middle">Decision model</text>
+  <text class="m" x="694.0" y="101.0" text-anchor="middle">optional ranking</text>
+  <path class="l" d="M758 86.0H795" marker-end="url(#h)"/>
+  <rect class="g" x="798" y="56.0" width="128" height="60" rx="8"/>
+  <text class="t" x="862.0" y="82.0" text-anchor="middle">Cited results</text>
+  <text class="m" x="862.0" y="101.0" text-anchor="middle">compact previews</text>
+</svg>
