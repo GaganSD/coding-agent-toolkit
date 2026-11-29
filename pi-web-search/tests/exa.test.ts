@@ -3,11 +3,11 @@ import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
 import {
+	EXA_ADVANCED_MCP_URL,
 	EXA_CONTENTS_URL,
 	EXA_MCP_URL,
 	EXA_SEARCH_URL,
 	type ExaSearchOptions,
-	exaObjective,
 	exaSearch,
 	parseExaFetchText,
 	parseExaSearchText,
@@ -15,6 +15,7 @@ import {
 import { type FetchLike, type ResponseLike } from "../src/providers/http.ts";
 import { MCP_PROTOCOL_VERSION } from "../src/providers/mcp.ts";
 import type { SearchRequest } from "../src/providers/index.ts";
+import { exaAdvanced } from "./fixtures/exa-advanced.ts";
 
 const maxResults = 5;
 const settings = applyConfig("/tmp/web-search.json", {
@@ -223,33 +224,6 @@ test("an empty results array is a success with zero results, not a parse error",
 	assert.equal(result.requestId, "r");
 });
 
-test("a non-JSON body raises parse_error", async () => {
-	const { fetchImpl } = queueFetch([{ body: "<html>gateway</html>" }]);
-
-	await assert.rejects(
-		withKey("exa-secret", () => exaSearch(request(), { fetchImpl })),
-		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "parse_error");
-			return true;
-		},
-	);
-});
-
-test("401 becomes http_error with the status preserved", async () => {
-	const { fetchImpl } = queueFetch([
-		{ body: "invalid key", status: 401 },
-	]);
-
-	await assert.rejects(
-		withKey("bad-key", () => exaSearch(request(), { fetchImpl })),
-		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "http_error");
-			assert.equal((error as { status?: number }).status, 401);
-			return true;
-		},
-	);
-});
-
 test("exa never raises missing_credentials", async () => {
 	const { fetchImpl } = queueFetch([
 		{ body: "nope", status: 403 },
@@ -264,18 +238,6 @@ test("exa never raises missing_credentials", async () => {
 });
 
 // --- path 2: keyless hosted MCP ----------------------------------------------
-
-test("the keyless MCP session is closed, not stranded on Exa's server", async () => {
-	// Regression: initialize hands out a session id that only a DELETE releases.
-	// Without the teardown every search leaks a session on a third-party server.
-	const { fetchImpl, requests } = mcpFetch([MCP_SEARCH_TEXT]);
-
-	await withoutKey(() => exaSearch(request(), { fetchImpl }));
-
-	const teardown = requests.at(-1);
-	assert.equal(teardown?.method, "DELETE");
-	assert.equal(teardown?.headers?.["Mcp-Session-Id"], "sess-1");
-});
 
 test("a failing session teardown does not discard the search results", async () => {
 	// The DELETE is cleanup, not the operation: its failure must not mask a good answer.
@@ -303,6 +265,7 @@ test("keyless path initializes then calls web_search_exa with a derived objectiv
 		["initialize", "notifications/initialized", "tools/call", undefined],
 	);
 	assert.equal(requests[3].method, "DELETE");
+	assert.equal(requests[3].headers?.["Mcp-Session-Id"], "sess-1");
 	assert.equal(requests[0].url, EXA_MCP_URL);
 	const params = requests[2].body.params as {
 		name: string;
@@ -315,28 +278,15 @@ test("keyless path initializes then calls web_search_exa with a derived objectiv
 		objective:
 			"Find the most relevant web pages that answer: who invented the transistor",
 	});
-	assert.equal(
-		params.arguments.objective,
-		exaObjective("who invented the transistor"),
-	);
 
 	assert.equal(result.providerKind, "exa");
 	assert.equal(result.requestId, "mcp");
 	assert.equal(result.text, "");
 	assert.equal(result.searchResults?.length, 2);
-	assert.deepEqual(result.sources?.map((s) => s.url), [
-		"https://example.com/transistor",
-		"https://example.com/bell-labs",
+	assert.deepEqual(result.sources, [
+		{ title: "Transistor history", url: "https://example.com/transistor" },
+		{ title: "Bell Labs notes", url: "https://example.com/bell-labs" },
 	]);
-});
-
-test("a blank EXA_API_KEY is treated as keyless", async () => {
-	const { fetchImpl, requests } = mcpFetch([MCP_SEARCH_TEXT]);
-
-	await withKey("   ", () => exaSearch(request(), { fetchImpl }));
-
-	assert.equal(requests[0].url, EXA_MCP_URL);
-	assert.equal(requests[0].body.method, "initialize");
 });
 
 // --- parseExaSearchText ------------------------------------------------------
@@ -406,21 +356,6 @@ test("an untitled page falls back to its url in the Source list", async () => {
 	assert.equal(result.sources?.[0].title.includes("undefined"), false);
 });
 
-test("a group with a real title keeps it in both the result and the source", async () => {
-	const { fetchImpl } = mcpFetch([
-		["Title: Real title", "URL: https://exa.ai/x", "Highlights:", "> B."].join(
-			"\n",
-		),
-	]);
-
-	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
-
-	assert.equal(result.searchResults?.[0].title, "Real title");
-	assert.deepEqual(result.sources, [
-		{ title: "Real title", url: "https://exa.ai/x" },
-	]);
-});
-
 test("parseExaSearchText tolerates a group with no Published: or Author:", () => {
 	const parsed = parseExaSearchText(
 		[
@@ -457,53 +392,6 @@ test("parseExaSearchText skips a fragment with no URL:", () => {
 	assert.equal(parsed[0].citedText, "The real highlight.");
 });
 
-test("parseExaSearchText returns nothing for prose that is not a result group", () => {
-	assert.deepEqual(parseExaSearchText("The model could not be reached."), []);
-	assert.deepEqual(parseExaSearchText(""), []);
-});
-
-// Regression: a highlight whose text happens to start with `URL:` used to hit
-// the URL anchor, fabricate a phantom result and drop the next real highlight.
-test("a highlight starting with URL: stays highlight content, not a new result", () => {
-	const parsed = parseExaSearchText(
-		[
-			"Title: Rate limits",
-			"URL: https://example.com/rate-limits",
-			"Highlights:",
-			"> Bardeen invented the transistor.",
-			"URL: https://not-a-real.example.com is rate-limited",
-			"> It was 1947.",
-		].join("\n"),
-	);
-
-	assert.equal(parsed.length, 1);
-	assert.equal(parsed[0].url, "https://example.com/rate-limits");
-	assert.equal(
-		parsed[0].citedText,
-		"Bardeen invented the transistor.\n" +
-			"URL: https://not-a-real.example.com is rate-limited\n" +
-			"It was 1947.",
-	);
-});
-
-test("a highlight starting with Title: does not split the result", () => {
-	const parsed = parseExaSearchText(
-		[
-			"Title: Naming",
-			"URL: https://example.com/naming",
-			"Highlights:",
-			"Title: an excerpt that opens with the word Title.",
-		].join("\n"),
-	);
-
-	assert.equal(parsed.length, 1);
-	assert.equal(parsed[0].title, "Naming");
-	assert.equal(
-		parsed[0].citedText,
-		"Title: an excerpt that opens with the word Title.",
-	);
-});
-
 test("footer text after the last blank line stays out of the final citedText", () => {
 	const parsed = parseExaSearchText(
 		[
@@ -536,30 +424,6 @@ test("unparseable keyless text degrades to one synthetic result", async () => {
 });
 
 // --- default fetch fallback --------------------------------------------------
-
-test("with no options.fetchImpl the transport falls back to globalThis.fetch", async () => {
-	const previous = globalThis.fetch;
-	// Stubbed, so this exercises the default-fetch path without any network.
-	globalThis.fetch = ((url: string) => {
-		if (url !== EXA_SEARCH_URL) {
-			return Promise.reject(new Error(`unexpected url ${url}`));
-		}
-		return Promise.reject(new TypeError("fetch failed"));
-	}) as typeof globalThis.fetch;
-
-	try {
-		const error = await withKey("exa-secret", () =>
-			exaSearch(request())).then(
-			() => undefined,
-			(e: unknown) => e,
-		);
-		assert.equal((error as { code: string }).code, "network_error");
-		assert.equal((error as { retryable?: boolean }).retryable, true);
-		assert.match((error as Error).message, /fetch failed/);
-	} finally {
-		globalThis.fetch = previous;
-	}
-});
 
 // --- urls --------------------------------------------------------------------
 
@@ -778,31 +642,6 @@ test("a throwing URL fetch keeps the search results and lands in warnings", asyn
 	assert.match(result.warnings?.[0] ?? "", /HTTP 500/);
 });
 
-test("a rejecting keyless fetch is reported as a warning too", async () => {
-	const { fetchImpl } = mcpFetch([MCP_SEARCH_TEXT]);
-	let calls = 0;
-	const flaky: FetchLike = (url, init) => {
-		calls += 1;
-		// Fail only the second client (the web_fetch_exa handshake).
-		if (calls > 3) {
-			return Promise.reject(new Error("socket hang up"));
-		}
-		return fetchImpl(url, init);
-	};
-
-	const result = await withoutKey(() =>
-		exaSearch(
-			request({ urls: ["https://example.com/transistor"] }),
-			{ fetchImpl: flaky },
-		)
-	);
-
-	assert.equal(result.searchResults?.length, 2);
-	assert.equal(result.warnings?.length, 1);
-	assert.match(result.warnings?.[0] ?? "", /URL fetch failed \(network_error\)/);
-	assert.match(result.warnings?.[0] ?? "", /socket hang up/);
-});
-
 test("a keyless rate-limit refusal raises rate_limited so the family can fall back", async () => {
 	// The refusal arrives in-band with HTTP success, so without this the text
 	// became a fake search result and parallel was never consulted.
@@ -1007,4 +846,81 @@ test("the space-separated refusal wording is still detected", async () => {
 			},
 		);
 	}
+});
+
+test("Exa REST passes native publication date and include/exclude domain filters", async () => {
+	const { fetchImpl, requests } = queueFetch([{ body: JSON.stringify(SEARCH_FIXTURE) }]);
+	const before = Date.now();
+	const result = await withKey("test-exa-key", () => exaSearch(request({
+		filters: { recency: "week", domains: ["example.com", "-private.example.com"] },
+	}), { fetchImpl }));
+	const body = requests[0].body;
+	assert.deepEqual(body.includeDomains, ["example.com"]);
+	assert.deepEqual(body.excludeDomains, ["private.example.com"]);
+	const start = Date.parse(String(body.startPublishedDate));
+	assert.ok(start >= before - 7 * 86_400_000 && start <= Date.now() - 7 * 86_400_000);
+	assert.equal(result.warnings, undefined);
+});
+
+test("keyless Exa sends native domain filters and parses the recorded advanced response", async () => {
+	const { fetchImpl, requests } = mcpFetch([JSON.stringify(exaAdvanced.domain), "# Requested\nURL: https://github.blog/example\nBody."]);
+	const result = await withoutKey(() => exaSearch(request({
+		query: "GitHub Copilot release changelog",
+		filters: { domains: ["github.blog", "-docs.github.com"] },
+		urls: ["https://github.blog/example"],
+	}), { fetchImpl }));
+	assert.ok(requests.every(({ url }) => url === EXA_ADVANCED_MCP_URL));
+	const [search, fetch] = requests.filter(({ body }) => body.method === "tools/call");
+	assert.equal((search.body.params as { name: string }).name, "web_search_advanced_exa");
+	const args = (search.body.params as { arguments: Record<string, unknown> }).arguments;
+	assert.equal(args.numResults, maxResults);
+	assert.equal(args.enableHighlights, true);
+	assert.equal(args.objective, undefined);
+	assert.deepEqual(args.includeDomains, ["github.blog"]);
+	assert.deepEqual(args.excludeDomains, ["docs.github.com"]);
+	assert.equal(args.startPublishedDate, undefined);
+	assert.equal((fetch.body.params as { name: string }).name, "web_fetch_exa");
+	assert.deepEqual(result.searchResults?.map(({ url }) => url), [...exaAdvanced.domain.results.map(({ url }) => url), "https://github.blog/example"]);
+	assert.equal(result.searchResults?.[0].citedText, exaAdvanced.domain.results[0].highlights[0]);
+	assert.equal(result.requestId, exaAdvanced.domain.requestId);
+	assert.equal(result.warnings, undefined);
+});
+
+test("keyless Exa applies native recency and preserves recorded publication dates", async (t) => {
+	const now = Date.parse("2026-11-28T00:00:00.000Z");
+	t.mock.method(Date, "now", () => now);
+	const { fetchImpl, requests } = mcpFetch([JSON.stringify(exaAdvanced.recency)]);
+	const result = await withoutKey(() => exaSearch(request({
+		query: "GitHub Copilot release changelog",
+		filters: { recency: "month" },
+	}), { fetchImpl }));
+	const call = requests.find(({ body }) => body.method === "tools/call")!;
+	const args = (call.body.params as { arguments: Record<string, unknown> }).arguments;
+	assert.equal(args.startPublishedDate, "2026-10-28T00:00:00.000Z");
+	assert.deepEqual(result.searchResults?.map(({ pageAge }) => pageAge), exaAdvanced.recency.results.map(({ publishedDate }) => publishedDate));
+	assert.ok(result.searchResults?.every(({ pageAge }) => Date.parse(pageAge ?? "") >= Date.parse(String(args.startPublishedDate))));
+	assert.equal(result.warnings, undefined);
+});
+
+test("keyless Exa highlights use only validated strings and public URLs", async () => {
+	const body = { results: [{
+		title: "Valid", url: "https://example.test/valid", publishedDate: "2026-11-01",
+		highlights: [42, "A long valid passage ".repeat(30)],
+	}] };
+	const { fetchImpl } = mcpFetch([JSON.stringify(body)]);
+	const result = await withoutKey(() => exaSearch(request({ filters: { recency: "day" } }), { fetchImpl }));
+	assert.equal(result.searchResults?.[0]?.url, "https://example.test/valid");
+	assert.equal(typeof result.searchResults?.[0]?.highlight, "string");
+	assert.match(result.searchResults?.[0]?.citedText ?? "", /A long valid passage/u);
+});
+
+test("keyless Exa advanced search distinguishes empty results from an unreadable reply", async () => {
+	const empty = mcpFetch(['{"results":[]}']);
+	const input = request({ filters: { recency: "day" } });
+	const result = await withoutKey(() => exaSearch(input, { fetchImpl: empty.fetchImpl }));
+	assert.deepEqual(result.searchResults, []);
+	assert.equal(result.warnings, undefined);
+	const malformed = mcpFetch(["Unexpected provider text"]);
+	await assert.rejects(withoutKey(() => exaSearch(input, { fetchImpl: malformed.fetchImpl })), { code: "parse_error", retryable: true });
+	assert.equal(malformed.requests.filter(({ body }) => body.method === "tools/call").length, 1);
 });

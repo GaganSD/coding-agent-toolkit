@@ -8,7 +8,7 @@ import {
 } from "./api.ts";
 
 /** One safety outcome per result, so a suppression is explainable. */
-export const SAFETY_CATEGORIES = [
+const SAFETY_CATEGORIES = [
 	"safe",
 	"prompt_injection",
 	"harmful_content",

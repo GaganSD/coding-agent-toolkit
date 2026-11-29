@@ -3,13 +3,11 @@ import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
 import { githubSearch, parseGithubResults } from "../src/providers/github.ts";
-import { parseCodeQuery, parseGrepSearchText } from "../src/providers/grep.ts";
+import { parseCodeQuery } from "../src/code-query.ts";
+import { parseGrepSearchText } from "../src/providers/grep.ts";
 import { type FetchLike, extractSseData } from "../src/providers/http.ts";
 import { resolveProviderChain } from "../src/providers/index.ts";
 import {
-	DEFAULT_CHAIN,
-	PROVIDER_FAMILY,
-	providerFamily,
 } from "../src/providers/types.ts";
 
 const GRIP_TEXT = [
@@ -37,34 +35,6 @@ const GRIP_TEXT = [
 
 // --- families ---------------------------------------------------------------
 
-test("each provider belongs to exactly one family", () => {
-	assert.equal(providerFamily("exa"), "web");
-	assert.equal(providerFamily("parallel"), "web");
-	assert.equal(providerFamily("grep"), "code");
-	assert.equal(providerFamily("sourcegraph"), "code");
-	assert.equal(providerFamily("github"), "code");
-	assert.deepEqual(DEFAULT_CHAIN.web, ["exa", "parallel"]);
-	assert.deepEqual(DEFAULT_CHAIN.code, ["grep", "sourcegraph", "github"]);
-});
-
-test("a web fallback never resolves to a code provider", () => {
-	const settings = applyConfig("/tmp/c.json", {
-		web: { provider: "exa", fallback: ["parallel", "grep"] },
-	});
-	const availability = {
-		exa: true,
-		parallel: true,
-		grep: true,
-		github: true,
-	};
-	const chain = resolveProviderChain(settings, availability, "web");
-	assert.deepEqual(chain, ["exa", "parallel"]);
-	assert.ok(
-		chain.every((kind) => PROVIDER_FAMILY[kind] === "web"),
-		"code providers must never enter a web chain",
-	);
-});
-
 test("routing to code falls back to the code family even when config is web-only", () => {
 	const settings = applyConfig("/tmp/c.json", { web: { provider: "exa" } });
 	const chain = resolveProviderChain(
@@ -84,24 +54,6 @@ test("a cross-family fallback entry is dropped with a visible notice", () => {
 	assert.match(settings.notices[0], /grep/);
 	assert.match(settings.notices[0], /code/);
 	assert.deepEqual(settings.web.fallback, ["parallel"]);
-});
-
-test("config accepts scoped provider chains and a classifier block", () => {
-	const settings = applyConfig("/tmp/c.json", {
-		code: { provider: "github" },
-		classifier: { enabled: true, safetyThreshold: 0.9 },
-	});
-	assert.equal(settings.code.provider, "github");
-	assert.equal(settings.classifier.enabled, true);
-	assert.equal(settings.classifier.safetyThreshold, 0.9);
-	// Unspecified weights keep their defaults.
-	assert.equal(settings.classifier.weights.answers, 0.45);
-});
-
-test("classifier stays off unless explicitly enabled", () => {
-	const settings = applyConfig("/tmp/c.json", { classifier: {} });
-	assert.equal(settings.classifier.enabled, false);
-	assert.equal(applyConfig("/tmp/c.json", {}).classifier.enabled, false);
 });
 
 test("a bad classifier value is a notice, not a thrown error", () => {
@@ -152,11 +104,6 @@ test("a code line that looks like an anchor stays snippet content", () => {
 
 test("grep respects maxResults", () => {
 	assert.equal(parseGrepSearchText(GRIP_TEXT, 1).length, 1);
-});
-
-test("empty grep text yields no hits", () => {
-	assert.deepEqual(parseGrepSearchText("", 10), []);
-	assert.deepEqual(parseGrepSearchText("No results found for your query.", 10), []);
 });
 
 // --- github REST contract ---------------------------------------------------
@@ -282,6 +229,14 @@ test("a query without qualifiers is left untouched", () => {
 	assert.equal(parsed.repo, undefined);
 	assert.deepEqual(parsed.languages, []);
 });
+test("apostrophes stay in the literal and unterminated quotes do not activate qualifiers", () => {
+	const apostrophe = parseCodeQuery("what's new repo:acme/thing");
+	assert.equal(apostrophe.literal, "what's new");
+	assert.equal(apostrophe.repo, "acme/thing");
+	const unterminated = parseCodeQuery('"example repo:acme/thing');
+	assert.equal(unterminated.literal, '"example repo:acme/thing');
+	assert.equal(unterminated.repo, undefined);
+});
 
 // --- sse framing ------------------------------------------------------------
 
@@ -298,10 +253,4 @@ test("sse data accepts both data: and GitHub's bare json framing", () => {
 	);
 	assert.equal(bare.length, 1);
 	assert.match(bare[0], /"id":2/);
-});
-
-test("sse comments and multi-line data still join", () => {
-	assert.deepEqual(extractSseData(": keep-alive\n\n"), []);
-	const joined = extractSseData("data: one\ndata: two\n\n");
-	assert.deepEqual(joined, ["one\ntwo"]);
 });

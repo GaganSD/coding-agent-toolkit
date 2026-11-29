@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readOptionalText, resolveWriteTarget, withFileLock, writeAtomicText } from "../file-write.ts";
 
+import { OFF_TOPIC_CALIBRATION } from "../constants.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
 	PROVIDER_KINDS,
@@ -16,7 +17,7 @@ export const DEFAULT_PROVIDER: ProviderKind = "exa";
 export const DEFAULT_FALLBACK: ProviderKind[] = ["parallel"];
 export const DEFAULT_CODE_PROVIDER: ProviderKind = "grep";
 export const DEFAULT_CODE_FALLBACK: ProviderKind[] = ["sourcegraph", "github"];
-export const DEFAULT_TIMEOUT_MS = 20000;
+const DEFAULT_TIMEOUT_MS = 20000;
 export const DEFAULT_MAX_RESULTS = 8;
 
 export interface FamilyChain {
@@ -57,6 +58,9 @@ export interface ResolvedSettings {
 	code: FamilyChain;
 	researchEnabled: boolean;
 	classifier: ClassifierSettings;
+	offTopicFallback?: typeof OFF_TOPIC_CALIBRATION;
+	brave?: { mode: "context" | "web" };
+	fetch?: { jinaFallback: boolean };
 	/** Non-fatal config problems, surfaced to the model as warnings. */
 	notices: string[];
 }
@@ -79,9 +83,11 @@ export interface ConfigIssue {
 export interface WebSearchConfig {
 	timeoutMs?: number;
 	maxResults?: number;
-	web?: Partial<FamilyChain>;
+	web?: Partial<FamilyChain> & { fallbackOnOffTopic?: boolean };
 	code?: Partial<FamilyChain>;
 	research?: { enabled?: boolean };
+	brave?: { mode?: "context" | "web" };
+	fetch?: { jinaFallback?: boolean };
 	classifier?: Partial<Omit<ClassifierSettings, "weights">> & {
 		weights?: Partial<ClassifierSettings["weights"]>;
 	};
@@ -100,7 +106,7 @@ export type WebSearchConfigResult =
 	| { status: "ok"; path: string; config: WebSearchConfig };
 
 const PROVIDER_KIND_SET = new Set<string>(PROVIDER_KINDS);
-const CONFIG_KEYS = new Set(["web", "code", "research", "classifier", "timeoutMs", "maxResults"]);
+const CONFIG_KEYS = new Set(["web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch"]);
 
 export const DEFAULT_CLASSIFIER_SETTINGS: ClassifierSettings = {
 	enabled: false,
@@ -181,14 +187,36 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 	for (const key of ["web", "code"] as const) {
 		if (!(key in parsed)) continue;
 		const block = parsed[key];
-		const message = `"${key}" must contain only a valid provider and/or fallback array: ${quotedList(PROVIDER_KINDS)}.`;
+		const message = key === "web"
+			? `"web" accepts provider, fallback, and boolean fallbackOnOffTopic. Providers: ${quotedList(PROVIDER_KINDS)}.`
+			: `"code" must contain only a valid provider and/or fallback array: ${quotedList(PROVIDER_KINDS)}.`;
 		if (!isPlainObject(block)) return fail(message, [key]);
 		const allowed = new Set(["provider", "fallback"]);
+		if (key === "web") allowed.add("fallbackOnOffTopic");
 		const [extra] = unknownKeys(block, allowed);
 		if (extra !== undefined) return fail(message, [key, extra], { allowed, object: block });
 		if ("provider" in block && (typeof block.provider !== "string" || !PROVIDER_KIND_SET.has(block.provider))) return fail(message, [key, "provider"]);
 		if ("fallback" in block && (!Array.isArray(block.fallback) || !isProviderKindList(block.fallback))) return fail(message, [key, "fallback"]);
+		if (key === "web" && "fallbackOnOffTopic" in block && typeof block.fallbackOnOffTopic !== "boolean") {
+			return fail(message, [key, "fallbackOnOffTopic"]);
+		}
 		config[key] = block as Partial<FamilyChain>;
+	}
+
+	if ("brave" in parsed) {
+		const block = parsed.brave;
+		const message = '"brave" accepts only mode "context" or "web".';
+		if (!isPlainObject(block) || unknownKeys(block, new Set(["mode"])).length > 0) return fail(message, ["brave"]);
+		if ("mode" in block && block.mode !== "context" && block.mode !== "web") return fail(message, ["brave", "mode"]);
+		config.brave = block;
+	}
+
+	if ("fetch" in parsed) {
+		const block = parsed.fetch;
+		const message = '"fetch" accepts only a boolean "jinaFallback".';
+		if (!isPlainObject(block) || unknownKeys(block, new Set(["jinaFallback"])).length > 0) return fail(message, ["fetch"]);
+		if ("jinaFallback" in block && typeof block.jinaFallback !== "boolean") return fail(message, ["fetch", "jinaFallback"]);
+		config.fetch = block;
 	}
 
 	if ("research" in parsed) {
@@ -216,6 +244,10 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 			if (extra !== undefined) return fail(message, ["classifier", "weights", extra], { allowed, object: weights });
 		}
 		config.classifier = classifier as WebSearchConfig["classifier"];
+	}
+	if (config.web?.fallbackOnOffTopic && !offTopicCalibration(config)) {
+		return fail(`To use "web.fallbackOnOffTopic", explicitly set "classifier.provider" to "${OFF_TOPIC_CALIBRATION.provider}" and "classifier.model" to "${OFF_TOPIC_CALIBRATION.model}", or set "web.fallbackOnOffTopic" to false.`,
+			["web", "fallbackOnOffTopic"]);
 	}
 	return { status: "ok", path: configPath, config };
 }
@@ -254,6 +286,9 @@ export async function configureJudgment(
 		} else {
 			config.classifier = { ...config.classifier, enabled: true, provider: action.provider, model: action.id };
 		}
+		if (config.web?.fallbackOnOffTopic && (action === "off" || !offTopicCalibration(config))) {
+			config.web.fallbackOnOffTopic = false;
+		}
 	}, path);
 }
 
@@ -279,7 +314,7 @@ export async function saveSearchSetting(edit: SearchSettingEdit): Promise<boolea
 		const index = fallback.indexOf(provider);
 		if (edit.kind === "promote") {
 			if (index >= 0) fallback[index] = chain.provider;
-			config[family] = { provider, fallback };
+			config[family] = { ...config[family], provider, fallback };
 			return;
 		}
 		if (edit.kind === "include" && index < 0) fallback.push(provider);
@@ -422,6 +457,14 @@ function pinnedClassifier(
 	return provider.length > 0 && model.length > 0 ? { provider, model } : undefined;
 }
 
+function offTopicCalibration(config: WebSearchConfig): typeof OFF_TOPIC_CALIBRATION | undefined {
+	if (config.web?.fallbackOnOffTopic !== true) return;
+	const pin = pinnedClassifier(config.classifier);
+	if (pin?.provider === OFF_TOPIC_CALIBRATION.provider && pin.model === OFF_TOPIC_CALIBRATION.model) {
+		return OFF_TOPIC_CALIBRATION;
+	}
+}
+
 export async function resolveSettings(
 	path?: string,
 ): Promise<ResolvedSettings | { error: InvalidConfigError }> {
@@ -439,6 +482,7 @@ export function applyConfig(
 	const notices: string[] = [];
 	const web = resolveFamilyChain("web", config, notices);
 	const code = resolveFamilyChain("code", config, notices);
+	const offTopicFallback = offTopicCalibration(config);
 
 	return {
 		timeoutMs: normalizeTimeoutMs(config.timeoutMs),
@@ -448,6 +492,9 @@ export function applyConfig(
 		code,
 		researchEnabled: config.research?.enabled === true,
 		classifier: applyClassifierConfig(config.classifier, notices),
+		...(offTopicFallback ? { offTopicFallback } : {}),
+		brave: { mode: config.brave?.mode ?? "context" },
+		fetch: { jinaFallback: config.fetch?.jinaFallback !== false },
 		notices,
 	};
 }

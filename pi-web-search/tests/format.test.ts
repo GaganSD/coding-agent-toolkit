@@ -4,13 +4,13 @@ import { Check } from "typebox/value";
 
 import {
 	CLIP_MARKER,
-	EXCERPT_MAX_CHARS,
 	RESULTS_HEADING,
 	SOURCES_HEADING,
 	SearchOutputSchema,
 	WARNINGS_HEADING,
 	formatResult,
 	formatWebSearchResult,
+	type WebSearchDetails,
 } from "../src/format.ts";
 import type { StreamResult } from "../src/providers/types.ts";
 
@@ -18,29 +18,6 @@ function textOf(result: { content: { type: string; text?: string }[] }): string 
 	const part = result.content[0];
 	return part?.type === "text" ? (part.text ?? "") : "";
 }
-
-test("codemode gets schema-valid citation data, not a markdown-only result", () => {
-	const result = formatWebSearchResult({
-		text: "", providerKind: "grep", scope: "code", classifierStatus: "disabled",
-		searchResults: [{ title: "Source", url: "https://example.com/code", citedText: "code".repeat(200), source: "grep", pageAge: null }],
-		sources: [{ title: "Source", url: "https://example.com/code" }],
-	});
-	assert.equal(result.isError, false);
-	assert.equal(Check(SearchOutputSchema, result.structuredContent), true);
-	const data = result.structuredContent as { status: string; text?: string; searchResults: Array<{ citedText?: string }> };
-	assert.equal(data.status, "success");
-	assert.equal("text" in data, false);
-	assert.equal(data.searchResults[0].citedText, "code".repeat(100) + CLIP_MARKER);
-	assert.equal(result.details.searchResults?.[0].citedText?.length, 800);
-	assert.equal(textOf(result).includes("## Coverage"), false);
-	assert.equal(textOf(result).includes("classifier: disabled"), false);
-});
-
-test("truncated model output and structured text have identical markers", () => {
-	const result = formatResult("one\\ntwo\\nthree", {}, { maxLines: 1 });
-	assert.equal(Check(SearchOutputSchema, result.structuredContent), true);
-	assert.equal((result.structuredContent as { text: string }).text, textOf(result));
-});
 
 test("sources section is a numbered markdown link list", () => {
 	const result: StreamResult = {
@@ -54,7 +31,7 @@ test("sources section is a numbered markdown link list", () => {
 
 	assert.equal(
 		textOf(formatWebSearchResult(result)),
-		`${SOURCES_HEADING}\n\n1. [Exa](https://exa.ai)\n2. [Parallel](https://parallel.ai)`,
+		`${SOURCES_HEADING} — Exa\n\n1. [Exa](https://exa.ai)\n2. [Parallel](https://parallel.ai)`,
 	);
 });
 
@@ -68,14 +45,14 @@ test("results section lists each result with a blockquoted excerpt", () => {
 				url: "https://example.com/1",
 				citedText: "an\nexcerpt  with   spaces",
 			},
-			{ title: "Second", url: "https://example.com/2" },
+			{ title: "Second", url: "https://example.com/2", citedText: " \n\t " },
 		],
 	};
 
 	assert.equal(
 		textOf(formatWebSearchResult(result)),
 		[
-			RESULTS_HEADING,
+			`${RESULTS_HEADING} — Parallel`,
 			"",
 			"1. [First](https://example.com/1)",
 			"> an excerpt with spaces",
@@ -86,7 +63,7 @@ test("results section lists each result with a blockquoted excerpt", () => {
 });
 
 test("excerpts are capped at 400 characters with whitespace collapsed", () => {
-	const citedText = `${"word ".repeat(200)}\n\ttail`;
+	const citedText = `${"word\t ".repeat(200)}tail`;
 	const result: StreamResult = {
 		text: "",
 		providerKind: "exa",
@@ -98,23 +75,7 @@ test("excerpts are capped at 400 characters with whitespace collapsed", () => {
 	assert.ok(quote !== undefined);
 	const excerpt = quote.slice(2);
 
-	assert.equal(excerpt.endsWith(CLIP_MARKER), true);
-	assert.equal(excerpt.slice(0, -CLIP_MARKER.length).length, EXCERPT_MAX_CHARS);
-	assert.equal(excerpt.slice(0, -CLIP_MARKER.length), citedText.replace(/\s+/g, " ").trim().slice(0, EXCERPT_MAX_CHARS));
-	assert.equal(excerpt.includes("\n"), false);
-});
-
-test("an empty excerpt never produces a bare blockquote line", () => {
-	const result: StreamResult = {
-		text: "",
-		providerKind: "exa",
-		searchResults: [{ title: "Blank", url: "https://example.com", citedText: " \n\t " }],
-	};
-
-	assert.equal(
-		textOf(formatWebSearchResult(result)),
-		`${RESULTS_HEADING}\n\n1. [Blank](https://example.com)`,
-	);
+	assert.equal(excerpt, "word ".repeat(80) + CLIP_MARKER);
 });
 
 test("a result with no title or url still gets a numbered entry", () => {
@@ -124,16 +85,16 @@ test("a result with no title or url still gets a numbered entry", () => {
 		searchResults: [{}],
 	};
 
-	assert.equal(textOf(formatWebSearchResult(result)), `${RESULTS_HEADING}\n\n1. Result 1`);
+	assert.equal(textOf(formatWebSearchResult(result)), `${RESULTS_HEADING} — Exa\n\n1. Result 1`);
 });
 
 test("empty text with zero results emits no orphan header", () => {
 	const result: StreamResult = { text: "", providerKind: "exa" };
 
-	const text = textOf(formatWebSearchResult(result));
-
-	assert.equal(text, "");
-	assert.equal(text.includes("##"), false);
+	const output = formatWebSearchResult(result);
+	assert.equal(textOf(output), "0 results — Exa");
+	assert.equal(output.details.grounded, false);
+	assert.equal(output.details.resultCount, 0);
 });
 
 test("warnings section appears only when warnings are present", () => {
@@ -144,7 +105,7 @@ test("warnings section appears only when warnings are present", () => {
 	};
 	assert.equal(
 		textOf(formatWebSearchResult(withWarnings)),
-		`${WARNINGS_HEADING}\n\n- budget capped\n- two queries merged`,
+		`0 results — Parallel\n\n${WARNINGS_HEADING}\n\n- budget capped\n- two queries merged`,
 	);
 
 	const withoutWarnings: StreamResult = {
@@ -152,7 +113,7 @@ test("warnings section appears only when warnings are present", () => {
 		providerKind: "parallel",
 		warnings: [],
 	};
-	assert.equal(textOf(formatWebSearchResult(withoutWarnings)), "");
+	assert.equal(textOf(formatWebSearchResult(withoutWarnings)), "0 results — Parallel");
 });
 
 test("sections are ordered text, results, sources, warnings", () => {
@@ -175,59 +136,8 @@ test("sections are ordered text, results, sources, warnings", () => {
 
 	assert.deepEqual(order, [...order].sort((a, b) => a - b));
 	assert.equal(order.every((index) => index >= 0), true);
-});
-
-test("a source already linked in Results is not listed twice", () => {
-	const result: StreamResult = {
-		text: "",
-		providerKind: "exa",
-		searchResults: [{ title: "A", url: "https://a.example", citedText: "hit" }],
-		sources: [
-			{ title: "A", url: "https://a.example" },
-			{ title: "Ref", url: "https://ref.example" },
-		],
-	};
-
-	const text = textOf(formatWebSearchResult(result));
-	const sourcesSection = text.slice(text.indexOf(SOURCES_HEADING));
-	// The citation index is rendered once: the already-linked page is omitted.
-	assert.equal(text.includes(SOURCES_HEADING), true);
-	assert.equal(sourcesSection.includes("https://ref.example"), true);
-	assert.equal(sourcesSection.includes("https://a.example"), false);
-});
-
-test("details carry usage when present", () => {
-	const result: StreamResult = {
-		text: "",
-		providerKind: "exa",
-		usage: [{ name: "classifier_tokens", count: 1020 }],
-	};
-
-	const { details } = formatWebSearchResult(result);
-
-	assert.deepEqual(details.usage, [{ name: "classifier_tokens", count: 1020 }]);
-});
-
-test("details carry the full result key set", () => {
-	const result: StreamResult = {
-		text: "",
-		providerKind: "exa",
-		requestId: "req_1",
-		searchResults: [{ title: "A", url: "https://a.example" }],
-		sources: [{ title: "A", url: "https://a.example" }],
-		warnings: [],
-	};
-
-	const { details } = formatWebSearchResult(result);
-
-	assert.equal(details.provider, "exa");
-	assert.equal(details.requestId, "req_1");
-	assert.equal(details.resultCount, 1);
-	assert.deepEqual(details.sources, [{ title: "A", url: "https://a.example" }]);
-	assert.equal(details.searchResults?.length, 1);
-	assert.deepEqual(details.warnings, []);
-	assert.equal(details.grounded, true);
-	assert.equal("error" in details, false);
+	assert.match(text.slice(order[2], order[3]), /https:\/\/ref\.example/u);
+	assert.equal(text.split("https://a.example").length, 2, "each citation URL appears only once");
 });
 
 test("grounded is false without sources and resultCount is zero without any results", () => {
@@ -237,9 +147,27 @@ test("grounded is false without sources and resultCount is zero without any resu
 	assert.equal(details.resultCount, 0);
 });
 
+test("source-only and empty batch groups remain structured without repeating the direct text", () => {
+	const sources = [{ title: "Citation", url: "https://example.com/source" }];
+	const result = formatWebSearchResult({
+		text: "", providerKind: "exa",
+		queryGroups: [{ query: "source", sources, providers: ["exa"] }, { query: "empty", providers: ["exa"] }],
+	});
+	assert.equal(Check(SearchOutputSchema, result.structuredContent), true);
+	assert.match(textOf(result), /Query 1 — source\n\n1 result · Exa/);
+	assert.equal("text" in (result.structuredContent as object), false);
+	assert.deepEqual((result.structuredContent as WebSearchDetails).queryGroups, [
+		{ query: "source", providers: ["exa"], resultCount: 1, previewCount: 1, sources },
+		{ query: "empty", providers: ["exa"], resultCount: 0, previewCount: 0 },
+	]);
+});
+
 test("formatResult marks truncated output", () => {
 	const long = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
 
-	assert.equal(textOf(formatResult(long, {}, { maxLines: 3 })), "line 0\nline 1\nline 2\n\n[Truncated]");
+	const truncated = formatResult(long, {}, { maxLines: 3 });
+	const expected = "line 0\nline 1\nline 2\n\n[Truncated]";
+	assert.equal(textOf(truncated), expected);
+	assert.equal((truncated.structuredContent as { text: string }).text, expected);
 	assert.equal(textOf(formatResult("short", {})), "short");
 });

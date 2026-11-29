@@ -8,17 +8,19 @@ This file is a navigation index for agents, not an API specification. Paths are 
 
 - [Package README](README.md): install, schema, sources, benchmarks, ranking.
 - [Configuration](docs/configuration.md): config, credentials, providers, limits, data handling.
-- [Efficiency and continuation](docs/efficiency.md): URL-only fetch, local evidence refs, preview budgets, reuse/cooldowns, and context benchmarks.
+- [Efficiency and continuation](docs/efficiency.md): URL-only fetch, local evidence refs, preview budgets, and reuse/cooldowns.
 - [Multi-source search and Jev](docs/research.md): judgment settings, exact Pi classifier pin, and fail-open behavior.
 
 ## Source contracts
 
 - [Tool registration](src/index.ts): the single registered `search` tool, first-run welcome, and `/web-search`.
-- [Unified routing](src/search.ts): flat schema, query/URLs/ref exclusivity, fast versus thorough gating, and `reachesTools`.
+- [Unified routing](src/search.ts): flat schema, query/URLs/ref exclusivity, fast versus thorough gating.
 - [Configuration resolver](src/providers/config.ts): accepted settings and defaults.
 - [Provider orchestration](src/providers/index.ts): ordinary chains versus bounded thorough fan-out.
-- [Brave](src/providers/brave.ts): optional keyed REST search, compact snippets only.
-- [Jina Reader](src/providers/jina.ts): keyless URL-only extraction; no search routing or extra tools.
+- [Brave](src/providers/brave.ts): optional keyed LLM Context (default) or Web Search.
+- [Context7](src/providers/context7.ts): versioned library docs via `library:`.
+- [Local reader](src/read/index.ts): direct page and GitHub reading.
+- [Jina Reader](src/providers/jina.ts): keyless fallback for URL reads.
 - [Sourcegraph](src/providers/sourcegraph.ts): keyless stream search.
 - [GitHub](src/providers/github.ts): authenticated REST; token or `gh auth`.
 - [Jev classifier](src/classifier/api.ts): Pi model registry typed classification.

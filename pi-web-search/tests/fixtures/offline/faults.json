@@ -1,0 +1,7 @@
+[
+  {"id":"429","status":429,"retryable":true},
+  {"id":"503","status":503,"retryable":true},
+  {"id":"malformed-json","retryable":false},
+  {"id":"slow-body","retryable":true},
+  {"id":"mcp-disconnect","retryable":true,"mcpOnly":true}
+]

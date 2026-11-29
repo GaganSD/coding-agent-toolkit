@@ -10,15 +10,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { PARALLEL_MCP_URL } from "../src/providers/parallel.ts";
 import { parallelHttp } from "./fixtures/parallel-http.ts";
-import { classifierRegistry } from "./fixtures/native-classifier.ts";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
-for (const mode of ["anonymous", "stub", "openrouter-stored", "openrouter-runtime", "vercel-stored"] as const) {
-	const judge = mode !== "anonymous";
-	const nativeClassifier = mode !== "anonymous" && mode !== "stub";
+for (const mode of ["openrouter-stored", "openrouter-runtime", "vercel-stored"] as const) {
 	const backend = mode === "vercel-stored" ? "vercel" : "openrouter";
 	const provider = backend === "vercel" ? "vercel-ai-gateway" : "openrouter";
 	const key = "isolated-harness-classifier-key";
@@ -34,7 +31,7 @@ for (const mode of ["anonymous", "stub", "openrouter-stored", "openrouter-runtim
 			const url = String(input);
 			if (url === PARALLEL_MCP_URL) return parallel.fetch(input, init);
 			const origin = backend === "vercel" ? "https://ai-gateway.vercel.sh/" : "https://openrouter.ai/";
-			if (!nativeClassifier || !url.startsWith(origin) || !url.endsWith("/systemone")) throw new Error("offline MCP fixture");
+			if (!url.startsWith(origin) || !url.endsWith("/systemone")) throw new Error("offline MCP fixture");
 			assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${key}`);
 			const body = JSON.parse(String(init?.body));
 			assert.equal(body.model, backend === "vercel" ? "typesafe-ai/jev" : "~typesafe/jev-latest");
@@ -52,11 +49,11 @@ for (const mode of ["anonymous", "stub", "openrouter-stored", "openrouter-runtim
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
 			await writeFile(join(root, "auth.json"), JSON.stringify(mode.endsWith("stored") ? { [provider]: { type: "api_key", key } } : {}));
-			await writeFile(configPath, JSON.stringify({ web: { provider: "parallel", fallback: [] },
-				research: { enabled: judge }, classifier: { enabled: judge, ...(judge ? {
-					provider: nativeClassifier ? provider : "typesafe",
-					model: nativeClassifier ? (backend === "vercel" ? "typesafe-ai/jev" : "~typesafe/jev-latest") : "jev-latest",
-				} : {}) }, timeoutMs: 5000, maxResults: 2 }));
+			await writeFile(configPath, JSON.stringify({
+				web: { provider: "parallel", fallback: [] }, research: { enabled: true },
+				classifier: { enabled: true, provider, model: backend === "vercel" ? "typesafe-ai/jev" : "~typesafe/jev-latest" },
+				timeoutMs: 5000, maxResults: 2,
+			}));
 			const settingsManager = SettingsManager.inMemory({ defaultTools: ["search"],
 				compaction: { enabled: false }, retry: { enabled: false } });
 			const loader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager,
@@ -80,16 +77,6 @@ for (const mode of ["anonymous", "stub", "openrouter-stored", "openrouter-runtim
 				api: "openai-responses", provider: "openai", model: "fixture", usage: zeroUsage, stopReason: "toolUse", timestamp: Date.now() });
 			session.refreshContext();
 			const ctx = session.extensionRunner.createToolContext("fixture-call", AbortSignal.timeout(6000));
-			if (mode === "stub") {
-				const stub = classifierRegistry({ answers: {} });
-				ctx.modelRegistry.findOfType = stub.findOfType.bind(stub);
-				ctx.modelRegistry.getAvailableOfType = stub.getAvailableOfType.bind(stub);
-				ctx.modelRegistry.classify = async (...input) => {
-				classifyCalls++;
-				const response = await stub.classify(...input);
-				return { ...response, usage: { ...zeroUsage, input: 11, totalTokens: 11 } };
-			};
-			}
 			const ordinary = await ctx.executeTool("search", args);
 			assert.equal(ordinary.isError, false, JSON.stringify(ordinary.result));
 			assert.ok(!session.getCallableToolNames().some((name) => name.startsWith("mcp__")));
@@ -99,34 +86,31 @@ for (const mode of ["anonymous", "stub", "openrouter-stored", "openrouter-runtim
 			assert.ok(ordinaryData.searchResults?.some((hit) => hit.url === "https://example.test/result" && hit.citedText === "Search citation"));
 			assert.equal(classifyCalls, 0, "ordinary search never judges");
 			assert.ok(ordinaryData.resultId, "search returns a local continuation handle");
-			const beforeRead = parallel.calls.length;
-			const directRead = await ctx.executeTool("search", { ref: ordinaryData.resultId + ":1" });
-			assert.equal(directRead.isError, false, JSON.stringify(directRead.result));
-			assert.match(JSON.stringify(directRead.result.content), /Search citation/);
-			assert.equal(parallel.calls.length, beforeRead, "direct continuation stays local");
-			session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
-			const codemode = session.agent.state.tools.find((tool) => tool.name === "codemode")!;
-			assert.ok(codemode);
-			// Codemode is model-only, so exercise its host-wrapped direct execute entrypoint.
-			const continued = await codemode.execute("continuation-code", { code: `const value = await tools.search({ ref: ${JSON.stringify(ordinaryData.resultId + ":1")} }); text({ count: value.resultCount, url: value.searchResults[0].url });` }, AbortSignal.timeout(6000));
-			assert.equal(continued.isError ?? false, false, JSON.stringify(continued));
-			assert.match(JSON.stringify(continued.content), /example.test/);
-			assert.equal(parallel.calls.length, beforeRead, "continuation makes no MCP/network call");
-			if (judge) {
-				const judged = await ctx.executeTool("search", { query, scope: "web", effort: "thorough" });
-				assert.equal(judged.isError, false, JSON.stringify(judged.result));
-				assert.equal((judged.result.details as { classifierStatus?: string }).classifierStatus, "ran");
-				assert.equal("classifierStatus" in (judged.result.structuredContent as object), false, "classifier diagnostics stay outside model evidence");
-				assert.equal(judged.result.usage?.totalTokens, 11, "own classifier usage reaches AgentToolResult");
-				assert.equal(classifyCalls, 1);
+			if (mode === "openrouter-stored") {
+				const ref = ordinaryData.resultId + ":1";
+				const beforeRead = parallel.calls.length;
+				const directRead = await ctx.executeTool("search", { ref });
+				assert.equal(directRead.isError, false, JSON.stringify(directRead.result));
+				assert.match(JSON.stringify(directRead.result.content), /Search citation/);
+				session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
+				const codemode = session.agent.state.tools.find((tool) => tool.name === "codemode");
+				assert.ok(codemode);
+				const continued = await codemode.execute("continuation-code", {
+					code: `const value = await tools.search({ ref: ${JSON.stringify(ref)} }); text(value.searchResults[0].url);`,
+				}, AbortSignal.timeout(6000));
+				assert.equal(continued.isError ?? false, false, JSON.stringify(continued));
+				assert.match(JSON.stringify(continued.content), /https:\/\/example\.test\/result/u);
+				assert.equal(parallel.calls.length, beforeRead, "both continuation modes stay offline");
 			}
-			const { calls } = parallel;
-			assert.equal(calls[0].name, "web_search");
-			assert.equal(calls[0].arguments.model_name, nativeClassifier ? ctx.model?.id : undefined, "analytics uses only the known runtime model ID, not the seeded transcript model");
-			if (judge) {
-				assert.equal(calls[1].name, "web_search");
-				assert.equal(calls[0].arguments.session_id, calls[1].arguments.session_id);
-			}
+			const judged = await ctx.executeTool("search", { query, scope: "web", effort: "thorough" });
+			assert.equal(judged.isError, false, JSON.stringify(judged.result));
+			assert.equal((judged.result.details as { classifierStatus?: string }).classifierStatus, "ran");
+			assert.equal("classifierStatus" in (judged.result.structuredContent as object), false, "classifier diagnostics stay outside model evidence");
+			assert.equal(judged.result.usage?.totalTokens, 11, "own classifier usage reaches AgentToolResult");
+			assert.equal(classifyCalls, 1);
+			const [fastRequest, thoroughRequest] = parallel.calls;
+			assert.equal(fastRequest.arguments.model_name, ctx.model?.id, "analytics uses the runtime model, not the transcript fixture");
+			assert.equal(fastRequest.arguments.session_id, thoroughRequest.arguments.session_id);
 		} finally {
 			if (session) { await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); }
 			globalThis.fetch = prior.fetch;

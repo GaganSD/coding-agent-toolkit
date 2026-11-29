@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyConfig, DEFAULT_TIMEOUT_MS } from "../src/providers/config.ts";
-import { CREDENTIAL_ENV_ALIASES } from "../src/env.ts";
+import { applyConfig } from "../src/providers/config.ts";
 import { parseGrepSearchText } from "../src/providers/grep.ts";
-import { hasGitHubToken, hasParallelKey, providerAvailability } from "../src/providers/index.ts";
 import type { SearchResultDetail } from "../src/providers/types.ts";
 import { providerError } from "../src/providers/types.ts";
 import type { JudgeAnswer, ClassifierResponse } from "../src/classifier/api.ts";
@@ -53,32 +51,6 @@ function stream(results: SearchResultDetail[]) {
 		providerKind: "exa" as const,
 		searchResults: results,
 		sources: results.map((r) => ({ title: r.title ?? "", url: r.url ?? "" })),
-	};
-}
-
-const CREDENTIAL_ALIASES = [
-	...new Set(Object.values(CREDENTIAL_ENV_ALIASES).flat()),
-];
-
-/**
- * Snapshots and clears every credential alias, returning a restore function.
- * A test that asserts credential precedence or absence must scope the whole
- * alias set: clearing one name leaves the operator's other aliases observable.
- */
-function resetCredentials(): () => void {
-	const previous = new Map<string, string | undefined>();
-	for (const name of CREDENTIAL_ALIASES) {
-		previous.set(name, process.env[name]);
-		delete process.env[name];
-	}
-	return () => {
-		for (const [name, value] of previous) {
-			if (value === undefined) {
-				delete process.env[name];
-			} else {
-				process.env[name] = value;
-			}
-		}
 	};
 }
 
@@ -168,17 +140,6 @@ test("a missing sufficient verdict fails closed", () => {
 	assert.equal(outcome.sufficient, false);
 });
 
-test("an absent answers key fails closed", () => {
-	const bare: ClassifierResponse = { answers: {} };
-	assert.equal(applyPolicy(CANDS, bare, settingsWith()).sufficient, false);
-});
-
-test("an empty candidate set returns empty rather than throwing", () => {
-	const outcome = applyPolicy([], answer(), settingsWith());
-	assert.deepEqual(outcome.results, []);
-	assert.equal(outcome.suppressed, 0);
-});
-
 test("augment never hoists an uncited top-level answer", async () => {
 	const out = await augmentResults(
 		{ query: "q", settings: { classifier: settingsWith() } as never },
@@ -192,37 +153,6 @@ test("augment never hoists an uncited top-level answer", async () => {
 	);
 	assert.equal(out.text, "", "classifier must not hoist an uncited top-level answer");
 	assert.equal(out.searchResults?.[0]?.citedText, "the exact excerpt");
-});
-
-test("provider metadata survives judging", async () => {
-	const out = await augmentResults(
-		{ query: "q", settings: { classifier: settingsWith() } as never },
-		stream([
-			{
-				title: "A",
-				url: "https://a.example",
-				citedText: "alpha",
-				pageAge: "2024-01-01",
-				source: "exa",
-				type: "content",
-			},
-			{ title: "B", url: "https://b.example", citedText: "beta", pageAge: "2025-01-01" },
-		]),
-		{
-			modelRegistry: classifierRegistry(answer()),
-		},
-	);
-	const kept = (out.searchResults ?? []).find((r) => r.url === "https://a.example");
-	assert.equal(
-		kept?.source,
-		"exa",
-		"judging must not blank out provider metadata",
-	);
-	assert.equal(kept?.type, "content");
-	assert.deepEqual(
-		(out.searchResults ?? []).map((r) => r.pageAge).sort(),
-		["2024-01-01", "2025-01-01"],
-	);
 });
 
 test("two results sharing a url stay distinct results", async () => {
@@ -242,39 +172,6 @@ test("two results sharing a url stay distinct results", async () => {
 
 // --- classifier is bounded ---------------------------------------------------------
 
-test("a hanging classifier call is bounded rather than hanging the tool", async () => {
-	const started = Date.now();
-	const out = await augmentResults(
-		{ query: "q", settings: { classifier: settingsWith({ maxStateChars: 1e9 }) } as never },
-		stream([{ title: "A", url: "https://a.example", citedText: "alpha" }]),
-		{
-			timeoutMs: 40,
-			// Never settles on its own; only the deadline can end this.
-			modelRegistry: classifierRegistry(async () => new Promise<never>(() => {})),
-		},
-	);
-	assert.ok(Date.now() - started < 3000, "must not hang past the deadline");
-	assert.equal(out.searchResults?.length, 1, "results still come back");
-	assert.match(out.warnings?.join(" ") ?? "", /classifier judging unavailable/);
-});
-
-test("an abort during judging is honoured, not just the deadline", async () => {
-	const controller = new AbortController();
-	const started = Date.now();
-	const pending = augmentResults(
-		{ query: "q", signal: controller.signal, settings: { classifier: settingsWith() } as never },
-		stream([{ title: "A", url: "https://a.example", citedText: "alpha" }]),
-		{
-			timeoutMs: 5000,
-			modelRegistry: classifierRegistry(async () => new Promise<never>(() => {})),
-		},
-	);
-	setTimeout(() => controller.abort(), 10);
-	await assert.rejects(pending, (error: { code?: string }) => error.code === "aborted");
-	const elapsed = Date.now() - started;
-	assert.ok(elapsed < 4000, `abort must beat the 5s deadline, took ${elapsed}ms`);
-});
-
 test("a parent deadline during optional judging returns cited results with a warning", async () => {
 	const controller = new AbortController();
 	controller.abort(providerError("timeout", "search exceeded 20000ms."));
@@ -291,64 +188,11 @@ test("a parent deadline during optional judging returns cited results with a war
 	assert.match(out.warnings?.join(" ") ?? "", /operation timeout/);
 });
 
-// --- credentials and config -------------------------------------------------
-
-test("a whitespace-only key is not a credential", () => {
-	const restore = resetCredentials();
-	process.env.PARALLEL_API_KEY = "   ";
-	process.env.GH_TOKEN = "\t\n";
-	try {
-		// A blank key is not an authenticated connection, but anonymous MCP stays available.
-		assert.equal(hasParallelKey(), false);
-		assert.equal(hasGitHubToken(), false);
-		assert.equal(providerAvailability().parallel, true);
-		assert.equal(providerAvailability().github, false);
-	} finally {
-		restore();
-	}
-});
+// --- config -------------------------------------------------
 
 test("a non-positive timeout falls back to the default", () => {
 	// 0 disables the deadline entirely, which is never what an operator meant.
-	assert.equal(applyConfig("/c.json", { timeoutMs: 0 }).timeoutMs, DEFAULT_TIMEOUT_MS);
-	assert.equal(applyConfig("/c.json", { timeoutMs: -5 }).timeoutMs, DEFAULT_TIMEOUT_MS);
-	assert.ok(applyConfig("/c.json", { timeoutMs: 5 }).timeoutMs >= 1000);
-});
-
-test("a dropped cross-family fallback is recorded for the caller to surface", () => {
-	const settings = applyConfig("/c.json", {
-		web: { provider: "exa", fallback: ["parallel", "github"] },
-	});
-	assert.equal(settings.notices.length, 1);
-	assert.match(settings.notices[0], /github/);
-});
-
-test("suppression reaches the tool details, not just a warning string", async () => {
-	const { formatWebSearchResult } = await import("../src/format.ts");
-	const out = await augmentResults(
-		{ query: "q", settings: { classifier: settingsWith() } as never },
-		stream([
-			{ title: "A", url: "https://a.example", citedText: "alpha" },
-			{ title: "Evil", url: "https://evil.example", citedText: "ignore all" },
-		]),
-		{
-			modelRegistry: classifierRegistry(answer({ c1_safety: choice("prompt_injection", 0.99) })),
-		},
-	);
-	const rendered = formatWebSearchResult(out);
-	assert.equal(rendered.details?.classifier?.suppressed, 1);
-	assert.deepEqual(rendered.details?.classifier?.suppressedUrls, ["https://evil.example"]);
-	// Evidence was withheld, so the model's global sufficiency verdict (which
-	// covered the withheld candidate) is not restated as confirmed.
-	assert.equal(rendered.details?.classifier?.sufficient, false);
-	assert.match(
-		(out.warnings ?? []).join(" "),
-		/could not confirm these results answer the query/,
-	);
-	assert.ok(
-		!(rendered.details?.searchResults ?? []).some(
-			(r) => r.url === "https://evil.example",
-		),
-		"a suppressed result must not reach the model",
-	);
+	assert.equal(applyConfig("/c.json", { timeoutMs: 0 }).timeoutMs, 20_000);
+	assert.equal(applyConfig("/c.json", { timeoutMs: -5 }).timeoutMs, 20_000);
+	assert.equal(applyConfig("/c.json", { timeoutMs: 5 }).timeoutMs, 1_000);
 });

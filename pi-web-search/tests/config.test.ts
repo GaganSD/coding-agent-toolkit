@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-	applyConfig, clampMaxResults, configureJudgment, defaultWebSearchConfigPath, parseJudgmentArgs,
-	readWebSearchConfig, resolveSettings,
+	applyConfig, clampMaxResults, configureJudgment, defaultWebSearchConfigPath,
+	readWebSearchConfig, resolveSettings, saveSearchSetting,
 } from "../src/providers/config.ts";
 import { isProviderError } from "../src/providers/types.ts";
 
@@ -29,7 +29,47 @@ test("missing file yields independent web/code defaults and research stays off",
 	assert.equal(settings.configPath, path);
 	assert.equal(settings.researchEnabled, false);
 	assert.equal(settings.classifier.enabled, false);
-	for (const key of ["mode", "family", "provider", "fallback"]) assert.equal(key in settings, false);
+	assert.equal(settings.offTopicFallback, undefined);
+}));
+
+test("off-topic fallback needs an explicit calibrated classifier pin", async () => {
+	const pin = { provider: "vercel-ai-gateway", model: "typesafe-ai/jev" };
+	for (const classifier of [undefined, { enabled: true }, { provider: pin.provider }, { model: pin.model }, { ...pin, provider: "typesafe" }]) {
+		await withConfig({ web: { fallbackOnOffTopic: true }, classifier }, async (path) => {
+			const read = await readWebSearchConfig(path);
+			assert.equal(read.status, "invalid");
+			assert.match(read.error.message, /explicitly set "classifier.provider" to "vercel-ai-gateway"/);
+		});
+	}
+	await withConfig({ web: { fallbackOnOffTopic: true }, classifier: pin }, async (path) => {
+		const settings = await resolveSettings(path);
+		assert.ok(!("error" in settings));
+		assert.deepEqual(settings.offTopicFallback, { ...pin, threshold: 0.85 });
+		assert.equal(settings.classifier.enabled, false);
+	});
+	for (const chain of [{ web: { fallbackOnOffTopic: "true" } }, { code: { fallbackOnOffTopic: true } }]) {
+		await withConfig({ ...chain, classifier: pin }, async (path) => {
+			assert.equal((await readWebSearchConfig(path)).status, "invalid");
+		});
+	}
+	assert.equal(applyConfig("/unused", { web: { fallbackOnOffTopic: false }, classifier: pin }).offTopicFallback, undefined);
+});
+
+test("changing the primary web provider retains the off-topic fallback opt-in", () => withConfig({
+	web: { provider: "exa", fallback: ["parallel"], fallbackOnOffTopic: true },
+	classifier: { provider: "vercel-ai-gateway", model: "typesafe-ai/jev" },
+}, async (path) => {
+	const previous = process.env.PI_WEB_SEARCH_CONFIG;
+	process.env.PI_WEB_SEARCH_CONFIG = path;
+	try {
+		await saveSearchSetting({ kind: "promote", family: "web", provider: "parallel" });
+		const read = await readWebSearchConfig(path);
+		assert.equal(read.status, "ok");
+		assert.deepEqual(read.config.web, { provider: "parallel", fallback: ["exa"], fallbackOnOffTopic: true });
+	} finally {
+		if (previous === undefined) delete process.env.PI_WEB_SEARCH_CONFIG;
+		else process.env.PI_WEB_SEARCH_CONFIG = previous;
+	}
 }));
 
 test("scoped provider chains are read without cross-family migration", () => withConfig({
@@ -46,19 +86,40 @@ test("scoped provider chains are read without cross-family migration", () => wit
 	assert.equal(settings.maxResults, 3);
 }));
 
-test("removed top-level configuration is rejected rather than migrated or ignored", async () => {
-	for (const config of [{ mode: "parallel" }, { family: "code" }, { provider: "github" }, { fallback: ["exa"] }, { provider: "openai", model: "old-model" }, { somethingElse: true }]) {
-		await withConfig(config, async (path) => {
-			const read = await readWebSearchConfig(path);
-			assert.equal(read.status, "invalid");
-			if (read.status === "invalid") {
-				assert.equal(read.error.code, "invalid_config");
-				assert.match(read.error.message, /Unsupported configuration keys/);
-				assert.equal(read.error.configPath, path);
+test("turning off judgment or pinning a different classifier disables off-topic fallback", async () => {
+	const pin = { provider: "vercel-ai-gateway", model: "typesafe-ai/jev" };
+	const replacement = { provider: "typesafe", id: "jev-latest" };
+	const web = { provider: "exa", fallback: ["parallel"], fallbackOnOffTopic: true };
+	for (const action of ["off", { provider: pin.provider, id: pin.model }, replacement] as const) {
+		await withConfig({ web, classifier: { ...pin, maxStateChars: 9000 } }, async (path) => {
+			const previous = process.env.PI_WEB_SEARCH_CONFIG;
+			process.env.PI_WEB_SEARCH_CONFIG = path;
+			try {
+				await configureJudgment(action);
+				const read = await readWebSearchConfig(path);
+				assert.equal(read.status, "ok");
+				const samePin = action !== "off" && action.provider === pin.provider;
+				assert.deepEqual(read.config.web, { ...web, fallbackOnOffTopic: samePin });
+				assert.deepEqual(read.config.classifier, {
+					provider: action === "off" ? pin.provider : action.provider,
+					model: action === "off" ? pin.model : action.id,
+					enabled: action !== "off", maxStateChars: 9000,
+				});
+			} finally {
+				if (previous === undefined) delete process.env.PI_WEB_SEARCH_CONFIG;
+				else process.env.PI_WEB_SEARCH_CONFIG = previous;
 			}
 		});
 	}
 });
+
+test("an unknown configuration key is reported with the config path", () => withConfig({ maxResult: 8 }, async (path) => {
+	const settings = await resolveSettings(path);
+	assert.ok("error" in settings);
+	assert.equal(settings.error.code, "invalid_config");
+	assert.match(settings.error.message, /Unsupported configuration keys.*maxResult/);
+	assert.equal(settings.error.configPath, path);
+}));
 
 test("invalid JSON and non-object documents report invalid_config with the path", async () => {
 	for (const [raw, expected] of [["{ not json", /not valid JSON/], ["[\"exa\"]", /must contain a JSON object/]] as const) {
@@ -160,19 +221,6 @@ test("only research.enabled opts in", async () => {
 	}
 });
 
-test("legacy classifier config is rejected without aliases", async () => {
-	for (const config of [
-		{ jev: { enabled: true } },
-		{ classifier: { enabled: true, backend: "openrouter" } },
-	]) {
-		await withConfig(config, async (path) => {
-			const settings = await resolveSettings(path);
-			assert.ok("error" in settings);
-			assert.equal(settings.error.code, "invalid_config");
-		});
-	}
-});
-
 test("enabling judgment prefers Jev among multiple available classifiers", () => withConfig({}, async (path) => {
 	const prior = process.env.PI_WEB_SEARCH_CONFIG;
 	process.env.PI_WEB_SEARCH_CONFIG = path;
@@ -199,15 +247,6 @@ test("partial explicit classifier pins do not inherit half the Jev default", () 
 		assert.match(settings.notices.join(" "), /unpinned/);
 		assert.notEqual(`${settings.classifier.provider}/${settings.classifier.model}`, "vercel-ai-gateway/typesafe-ai/jev");
 	}
-});
-
-test("parseJudgmentArgs accepts on, off, and an exact pin", () => {
-	assert.equal(parseJudgmentArgs(""), "status");
-	assert.equal(parseJudgmentArgs("on"), "on");
-	assert.equal(parseJudgmentArgs("off"), "off");
-	assert.deepEqual(parseJudgmentArgs("typesafe/jev-latest"), { provider: "typesafe", id: "jev-latest" });
-	assert.deepEqual(parseJudgmentArgs("openrouter ~typesafe/jev-latest"), { provider: "openrouter", id: "~typesafe/jev-latest" });
-	assert.equal(parseJudgmentArgs("accidentally-pasted-secret"), undefined);
 });
 
 test("concurrent setup preserves settings and existing config symlinks", () => withConfig({

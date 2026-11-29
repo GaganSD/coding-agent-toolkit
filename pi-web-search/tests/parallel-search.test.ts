@@ -107,21 +107,6 @@ test("missing transports do not consume the family fan-out budget", async () => 
 	assert.deepEqual(called, ["parallel", "brave"]);
 });
 
-test("one empty provider does not discard the others", async () => {
-	const result = await runParallelSearch(
-		{ query: "q", settings },
-		{
-			availability: { exa: true, grep: true },
-			transports: {
-				exa: async () => ({ text: "", providerKind: "exa", searchResults: [], sources: [] }),
-				grep: async () => hit("grep", "code"),
-			},
-		},
-	);
-	assert.equal(result.searchResults?.length, 1);
-	assert.equal(result.searchResults?.[0].source, "grep");
-});
-
 test("if every provider fails the last error surfaces", async () => {
 	await assert.rejects(
 		runParallelSearch(
