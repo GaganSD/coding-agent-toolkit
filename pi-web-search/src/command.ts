@@ -1,7 +1,6 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { configureJudgment, parseJudgmentArgs, resolveSettings, type JudgmentAction } from "./providers/config.ts";
 import { PROVIDER_KINDS, type ProviderKind } from "./providers/types.ts";
-import { accountsSummary, providerHelp } from "./ui/accounts.ts";
 import { availableClassifiers, ClassifierDiscoveryError } from "./ui/classifiers.ts";
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "./env.ts";
 import type { PanelRow } from "./ui/panel.ts";
@@ -129,8 +128,11 @@ export async function handleWebSearchCommand(
 			const { openWebSearchPanel } = await import("./ui/panel.ts");
 			await openWebSearchPanel(ctx, focus);
 			return;
-		} else if (parsed.kind === "provider" && parsed.id && !providerHelp[parsed.id].keyUrl) {
-			report = `${providerName[parsed.id]} works without a key.`;
+		} else if (parsed.kind === "provider" && parsed.id) {
+			const { providerHelp } = await import("./ui/accounts.ts");
+			report = providerHelp[parsed.id].keyUrl
+				? await buildSettingsReport()
+				: `${providerName[parsed.id]} works without a key.`;
 		} else report = await buildSettingsReport();
 	} catch (error) {
 		tone = "error";
@@ -148,7 +150,7 @@ function configError(error: { configPath: string; issue?: { summary: string } })
 }
 
 export async function buildSettingsReport(): Promise<string> {
-	const config = await resolveSettings();
+	const [{ accountsSummary }, config] = await Promise.all([import("./ui/accounts.ts"), resolveSettings()]);
 	if ("error" in config) return `Web search\n${configError(config.error)}`;
 	const route = ({ provider, fallback }: { provider: ProviderKind; fallback: ProviderKind[] }) =>
 		[...new Set([provider, ...fallback])].map((kind) => providerName[kind]).join(" → ");
@@ -158,9 +160,11 @@ export async function buildSettingsReport(): Promise<string> {
 		`Web     ${providerName[config.web.provider]}`,
 		`Backup  ${config.web.fallback.filter((id) => id !== config.web.provider).map((id) => providerName[id]).join(" → ") || "None"}`,
 		`Code    ${route(config.code)}`,
-		`Multi-source  ${config.researchEnabled ? "On" : "Off"}     Classifier  ${enabled && provider && model ? `${provider}/${model}` : "None"}`,
+		`Multi-source  ${config.researchEnabled ? "On" : "Off"}     Classifier  ${(enabled || config.offTopicFallback) && provider && model ? `${provider}/${model}` : "None"}`,
+		...(config.offTopicFallback ? ["Fast web off-topic fallback  On"] : []),
 		"",
 		accountsSummary(),
+		`Brave endpoint  ${config.brave?.mode === "web" ? "Web search" : "LLM Context"}`,
 		"Open /web-search in the terminal UI to change these.",
 	].join("\n");
 }

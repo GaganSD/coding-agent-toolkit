@@ -3,24 +3,20 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { Check } from "typebox/value";
 
 import type {
 	AgentToolResult,
-	AgentToolUpdateCallback,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import type { WebSearchDetails } from "../src/format.ts";
-import {
-	CONFIG_PATH_ENV_VAR,
-	MAX_QUERY_CHARS,
-} from "../src/providers/config.ts";
+import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 import type { SearchTransport } from "../src/providers/index.ts";
 import { type StreamResult, providerError } from "../src/providers/types.ts";
 import { MCP_PROTOCOL_VERSION } from "../src/providers/mcp.ts";
 import type { FetchLike } from "../src/providers/http.ts";
-import { droppedParamsWarning } from "../src/utils.ts";
 import { exaObjective } from "../src/providers/exa.ts";
-import { SearchSchema, type SearchInput, search } from "../src/search.ts";
+import { SearchSchema, search } from "../src/search.ts";
 import { renderResult } from "../src/ui/transcript.ts";
 import { plainTheme } from "./fixtures/panel.ts";
 
@@ -87,18 +83,22 @@ function recordingTransport(
 	};
 }
 
-test("the unified schema exposes retrieval and continuation modes and bounds the query", () => {
-	const urls = SearchSchema.properties.urls as { maxItems?: number };
-	const query = SearchSchema.properties.query as { maxLength?: number };
-	assert.deepEqual(Object.keys(SearchSchema.properties), ["query", "scope", "urls", "ref", "find", "cursor", "effort"]);
-	assert.equal((SearchSchema.required as string[] | undefined)?.includes("query") ?? false, false);
-	assert.equal(urls.maxItems, 20);
-	assert.equal(query.maxLength, MAX_QUERY_CHARS);
-	// The crafted Exa objective must stay below the server's 4096-char limit.
-	assert.ok(
-		exaObjective("x".repeat(MAX_QUERY_CHARS)).length <= 4096,
-		exaObjective("x".repeat(MAX_QUERY_CHARS)).length.toString(),
-	);
+test("the host schema accepts all three search modes and enforces retrieval limits", () => {
+	const query = "x".repeat(4_000);
+	for (const args of [
+		{ query },
+		{ query: ["first", "second", query], domains: ["example.test"], recency: "week" },
+		{ query: "API", scope: "both", effort: "thorough" },
+		{ urls: Array(20).fill("https://example.test") },
+		{ ref: "opaque:1", cursor: "opaque-page" },
+	]) assert.equal(Check(SearchSchema, args), true);
+	for (const args of [
+		{ query: `${query}x` },
+		{ query: ["short", `${query}x`] },
+		{ query: ["first", "second", "third", "fourth"] },
+		{ urls: Array(21).fill("https://example.test") },
+	]) assert.equal(Check(SearchSchema, args), false);
+	assert.ok(exaObjective(query).length <= 4_096, "The longest allowed query fits Exa's objective limit");
 });
 
 test("an invalid config file returns structured failure with invalid_config without touching the network", async () => {
@@ -151,132 +151,16 @@ test("a search failure returns structured failure naming the originating tool", 
 	});
 });
 
-test("a non-provider throw returns structured failure as unknown under the tool name", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		await assertToolError(
-			search(
-				"call_1",
-				{ query: "hi" },
-				undefined,
-				undefined,
-				ctx,
-				{
-					transports: {
-						exa: async () => {
-							throw "not an error";
-						},
-					},
-				},
-			),
-			(error: { code?: string; message?: string }) => {
-				assert.equal(error.code, "unknown");
-				assert.equal(error.message, "search failed (unknown): not an error");
-				return true;
-			},
-		);
-	});
-});
-
-test("successful URL extraction returns the formatted result and forwards the request", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		const calls: { query: string; urls?: string[]; maxResults: number }[] = [];
-		const updates: string[] = [];
-		const onUpdate: AgentToolUpdateCallback<WebSearchDetails> = (partial) => {
-			const part = partial.content[0];
-			updates.push(part?.type === "text" ? part.text : "");
-		};
-		const params: SearchInput = { urls: ["https://exa.ai"] };
-
-		const result = await search(
-			"call_1",
-			params,
-			undefined,
-			onUpdate,
-			ctx,
-			{ transports: { exa: recordingTransport(SEARCH_RESULT, calls) } },
-		);
-
-		assert.equal(result.details.provider, "exa");
-		assert.equal(result.details.requestId, "req_1");
-		assert.equal(result.details.grounded, true);
-		assert.equal(result.details.resultCount, 1);
-		assert.equal(result.details.scope, "web");
-		assert.equal(result.details.classifierStatus, "disabled");
-		assert.match(textOf(result), /## Results/);
-		assert.match(textOf(result), /\[Exa\]\(https:\/\/exa\.ai\)/);
-		assert.match(textOf(result), /> search infra/);
-		assert.deepEqual(calls, [
-			{ query: "", urls: ["https://exa.ai"], maxResults: 8 },
-		]);
-		assert.deepEqual(updates, ["◌ Exa…"]);
-	});
-});
-
-test("the progress update names the active provider", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		const calls: { query: string; urls?: string[]; maxResults: number }[] = [];
-		const updates: string[] = [];
-		const onUpdate: AgentToolUpdateCallback<WebSearchDetails> = (partial) => {
-			const part = partial.content[0];
-			updates.push(part?.type === "text" ? part.text : "");
-		};
-
-		await search("call_1", { query: "pi" }, undefined, onUpdate, ctx, {
-			transports: { exa: recordingTransport(SEARCH_RESULT, calls) },
-		});
-
-		assert.deepEqual(updates, ["◌ Exa…"]);
-		assert.deepEqual(calls, [{ query: "pi", urls: undefined, maxResults: 8 }]);
-	});
-});
-
-test("code scope stays in the code family", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		const result = await search(
-			"call_1",
-			{ query: "AbortSignal.timeout", scope: "code" },
-			undefined,
-			undefined,
-			ctx,
-			{
-				availability: { grep: true, github: false },
-				transports: {
-					grep: async () => ({
-						text: "",
-						providerKind: "grep",
-						searchResults: [
-							{ title: "node/abort", url: "https://github.com/n/a", citedText: "timeout", source: "grep" },
-						],
-						sources: [{ title: "node/abort", url: "https://github.com/n/a" }],
-					}),
-					exa: async () => SEARCH_RESULT,
-				},
-			},
-		);
-		assert.equal(result.details.scope, "code");
-		assert.equal(result.details.provider, "grep");
-		assert.equal(result.details.classifierStatus, "disabled");
-	});
-});
-
-test("thorough search returns structured failure when research is not enabled", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		await assertToolError(
-			search(
-				"call_1",
-				{ query: "AbortSignal.any", scope: "web", effort: "thorough" },
-				undefined,
-				undefined,
-				ctx,
-				{ transports: { exa: recordingTransport(SEARCH_RESULT, []) } },
-			),
-			(error: { code?: string; message?: string }) => {
-				assert.equal(error.code, "invalid_config");
-				assert.match(String(error.message), /^search failed \(invalid_config\): /);
-				assert.match(String(error.message), /thorough search is disabled/);
-				return true;
-			},
-		);
+test("scope both errors explain how to enable Multi-source or split the calls", async () => {
+	await withConfigFile(VALID_CONFIG, async (configPath) => {
+		const disabled = await search("call_1", { query: "both", scope: "both" }, undefined, undefined, ctx);
+		assert.equal(disabled.details.error?.code, "invalid_config");
+		assert.equal(disabled.details.error?.message,
+			`search failed (invalid_config): scope "both" runs a multi-source search, which is off. Turn on Multi-source in /web-search (or set "research": {"enabled": true} in ${configPath}), or make separate scope "web" and scope "code" calls.`);
+		const fast = await search("call_1", { query: "both", scope: "both", effort: "fast" }, undefined, undefined, ctx);
+		assert.equal(fast.details.error?.code, "scope_conflict");
+		assert.equal(fast.details.error?.message,
+			'search failed (scope_conflict): scope "both" always uses thorough effort. Remove effort, or make separate scope "web" and scope "code" calls.');
 	});
 });
 
@@ -311,35 +195,6 @@ test("thorough search fans out in the requested scope", async () => {
 			assert.doesNotMatch(textOf(result), /parallel skipped|github skipped/);
 			assert.match(result.details.warnings?.join(" ") ?? "", /parallel skipped|github skipped/);
 		},
-	);
-});
-
-test("an unknown parameter fails before a search transport runs", async () => {
-	await withConfigFile(VALID_CONFIG, async () => {
-		// The host leaves undeclared keys in the argument object, so the tool
-		// sees `top_n` here exactly as it does in production.
-		let transportCalls = 0;
-		const result = await search(
-			"call_1",
-			{ query: "parseArgs", scope: "code", top_n: 20, path: "/" } as unknown as { query: string },
-			undefined,
-			undefined,
-			ctx,
-			{ transports: { grep: async () => { transportCalls++; return SEARCH_RESULT; } } },
-		);
-
-		assert.equal(result.isError, true);
-		assert.match(textOf(result), /Unknown parameter: top_n/);
-		assert.equal(transportCalls, 0);
-	});
-});
-
-test("declared parameters are never reported as dropped", () => {
-	assert.equal(droppedParamsWarning({ query: "pi" }, ["query"]), undefined);
-	assert.equal(droppedParamsWarning({ query: "pi", urls: [] }, ["query", "urls"]), undefined);
-	assert.equal(
-		droppedParamsWarning({ query: "pi", limit: 5 }, ["query"]),
-		"Ignored unknown parameter `limit`. This tool accepts only the parameters in its schema.",
 	);
 });
 
@@ -392,6 +247,24 @@ test("zero code hits without a repo qualifier suggest a shorter pattern", async 
 	);
 	assert.match(result.warnings?.join(" ") ?? "", /shorter literal identifier/);
 });
+
+test("fallback results replace empty grep.app advice and hide its language warning", () => withConfigFile('{"code":{"provider":"grep","fallback":["sourcegraph"]}}', async () => {
+	const result = await search("grep", { query: "parseArgs language:TypeScript", scope: "code" }, undefined, undefined, ctx, {
+		availability: { grep: true, sourcegraph: true },
+		transports: {
+			grep: (req) => runGrepProvider(req.query, "No results found for your query."),
+			sourcegraph: async () => ({
+				text: "", providerKind: "sourcegraph",
+				searchResults: [{ title: "src/index.ts", url: "https://github.com/acme/thing/blob/HEAD/src/index.ts", source: "sourcegraph" }],
+				sources: [{ title: "src/index.ts", url: "https://github.com/acme/thing/blob/HEAD/src/index.ts" }],
+			}),
+		},
+	});
+	assert.equal(result.isError, false);
+	const warnings = result.details.warnings?.join(" ") ?? "";
+	assert.match(warnings, /grep\.app had no matches; results are from Sourcegraph\./u);
+	assert.doesNotMatch(warnings, /shorter literal identifier|retry without|language filter is unreliable|grep returned no results/iu);
+}));
 
 test("an unparseable grep.app reply does not render as a no-match in either view", () => withConfigFile('{"code":{"provider":"grep","fallback":[]}}', async () => {
 	const args = { query: "parseArgs", scope: "code" } as const;

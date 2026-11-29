@@ -4,11 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readUrls } from "../src/read/index.ts";
 import { search } from "../src/search.ts";
 import { searchReadRef } from "../src/search_read.ts";
 import { evidenceStore } from "../src/evidence.ts";
 import { classifierRegistry } from "./fixtures/native-classifier.ts";
-import type { SearchRequest } from "../src/providers/index.ts";
 import type { StreamResult } from "../src/providers/types.ts";
 
 const safe = { url: "https://example.com/safe", citedText: "safe evidence ".repeat(100) };
@@ -28,24 +28,32 @@ async function configured(config: object, run: () => Promise<void>) {
 	}
 }
 
-test("URL-only validates targets before transport and forwards fetch-only mode", async () => {
+test("URL reads reject non-HTTP and credential-bearing targets before retrieval", async () => {
 	await configured({}, async () => {
-		const calls: SearchRequest[] = [];
-		const options = { transports: { exa: async (req: SearchRequest) => { calls.push(req); return result; } } };
-		for (const params of [{}, { urls: ["file:///tmp/doc", "invalid"] }, { query: "", urls: ["https://example.com/safe"] }]) {
-			assert.equal((await search("invalid", params, undefined, undefined, context, options)).isError, true);
+		let requests = 0;
+		const unexpected = async () => { requests++; throw new Error("Unsafe URL reached retrieval"); };
+		const options = { readUrls: (req: Parameters<typeof readUrls>[0]) => readUrls(req, {
+			transport: { resolve: unexpected, connect: unexpected }, jinaFetch: unexpected,
+		}) };
+		for (const [url, code] of [
+			["file:///tmp/doc", "invalid_input"],
+			["ftp://example.test/doc", "invalid_input"],
+			["https://user:secret@example.test/doc", "parse_error"],
+		]) {
+			const output = await search("invalid", { urls: [url] }, undefined, undefined, context, options);
+			assert.equal(output.isError, true);
+			assert.equal(output.details.error?.code, code);
+			assert.doesNotMatch(JSON.stringify(output), /user:secret/);
 		}
-		assert.equal(calls.length, 0);
-		const output = await search("fetch", { urls: [safe.url] }, undefined, undefined, context, options);
-		assert.equal(output.isError, false);
-		assert.equal(calls[0].fetchOnly, true);
-		assert.equal(calls[0].query, "");
+		assert.equal(requests, 0);
 	});
 });
 
 test("global preview count does not discard recoverable evidence and indexes remain stable", async () => {
 	await configured({ maxResults: 1 }, async () => {
-		const output = await search("preview", { urls: [extra.url] }, undefined, undefined, context, { transports: { exa: async () => ({ ...result, searchResults: [safe, { ...extra, type: "content" }] }) } });
+		const output = await search("preview", { urls: [extra.url] }, undefined, undefined, context, {
+			readUrls: async () => ({ ...result, searchResults: [safe, { ...extra, type: "content" }] }),
+		});
 		assert.equal(output.details.resultCount, 1);
 		assert.equal(output.details.searchResults![0].url, extra.url);
 		assert.equal(output.details.storedCount, 2);

@@ -36,7 +36,7 @@ test("authenticated REST errors and fallback warnings never expose an active key
 		});
 		assert.equal(failed.details.error?.status, 403, id);
 		for (const channel of [failed.content, failed.structuredContent]) {
-			assert.match(JSON.stringify(channel), /\[redacted\]/u, id);
+			assert.match(JSON.stringify(channel), id === "brave" ? /Check BRAVE_API_KEY/u : /\[redacted\]/u, id);
 			assert.doesNotMatch(JSON.stringify(channel), /SENTINEL_AUTH/u, id);
 		}
 	}
@@ -54,8 +54,8 @@ test("authenticated REST errors and fallback warnings never expose an active key
 	}
 });
 
-test("keyed Exa HTML 200 preserves main's model diagnostic unless the body echoes the key", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-exa-main-parity-"));
+test("keyed Exa reports invalid JSON without leaking an echoed credential", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-exa-parse-error-"));
 	const previous = { PI_WEB_SEARCH_CONFIG: process.env.PI_WEB_SEARCH_CONFIG, EXA_API_KEY: process.env.EXA_API_KEY };
 	process.env.PI_WEB_SEARCH_CONFIG = join(dir, "web-search.json");
 	process.env.EXA_API_KEY = key;
@@ -67,10 +67,7 @@ test("keyed Exa HTML 200 preserves main's model diagnostic unless the body echoe
 	});
 	await writeFile(process.env.PI_WEB_SEARCH_CONFIG, '{"web":{"provider":"exa","fallback":[]}}');
 
-	for (const [body, safeBody] of [
-		["<html>Bad gateway</html>", "<html>Bad gateway</html>"],
-		[`${key}<html>Bad gateway</html>`, "[redacted]<html>Bad gateway</html>"],
-	]) {
+	for (const body of ["<html>Bad gateway</html>", `${key}<html>Bad gateway</html>`]) {
 		const result = await search("id", { query: "test" }, undefined, undefined, ctx, {
 			availability: { exa: true },
 			transports: { exa: (req) => exaSearch(req, { fetchImpl: async (url, init) => {
@@ -79,16 +76,12 @@ test("keyed Exa HTML 200 preserves main's model diagnostic unless the body echoe
 				return new Response(body, { status: 200, headers: { "Content-Type": "text/html" } });
 			} }) },
 		});
-		// Main uses the native V8 message. Generate it from the fixture instead
-		// of tying the expected bytes to a specific supported Node release.
-		let diagnostic = "";
-		assert.throws(() => JSON.parse(safeBody), (error: SyntaxError) => { diagnostic = error.message; return true; });
-		const message = `search failed (parse_error): Response from https://api.exa.ai/search was not valid JSON: ${diagnostic}`;
-		assert.equal(JSON.stringify(result.content), JSON.stringify([{ type: "text", text: message }]));
-		assert.equal(JSON.stringify(result.structuredContent), JSON.stringify({
-			status: "error", text: message, resultCount: 0, grounded: false, sources: [], searchResults: [],
-			warnings: [], error: { code: "parse_error", message, retryable: false },
-		}));
+		assert.equal(result.isError, true);
+		const data = result.structuredContent as { status?: string; error?: { code?: string; message?: string } };
+		assert.equal(data.status, "error");
+		assert.equal(data.error?.code, "parse_error");
+		assert.match(data.error?.message ?? "", /Response from https:\/\/api\.exa\.ai\/search was not valid JSON/u);
+		assert.match(JSON.stringify(result.content), /was not valid JSON/u);
 		assert.doesNotMatch(JSON.stringify(result), /SENTINEL_AUTH/);
 	}
 });

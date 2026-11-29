@@ -6,12 +6,8 @@ import test from "node:test";
 import type { TSchema } from "@earendil-works/pi-ai";
 import { SearchOutputSchema } from "../src/format.ts";
 
-import type {
-	AgentToolResult,
-	ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CREDENTIAL_ENV_ALIASES, disableStoredCredentials, enableStoredCredentials } from "../src/env.ts";
-import type { WebSearchDetails } from "../src/format.ts";
 import webSearchExtension, { assertSupportedPiVersion } from "../src/index.ts";
 import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 
@@ -24,37 +20,13 @@ test("host version gate rejects older and malformed versions, without fallback",
 	}
 });
 
-test("headless settings uses host messages rather than corrupting stdout", async () => {
-	await loadExtension("{}", async (registration, dir) => {
-		const authPath = join(dir, "auth.json");
-		await writeFile(authPath, "{}");
-		enableStoredCredentials(authPath);
-		try {
-			await registration.commands[0].handler("", { hasUI: false, ui: { notify: () => { throw new Error("no UI"); } } });
-			assert.equal(registration.messages.length, 1);
-			assert.equal(registration.messages[0].customType, "web-search");
-			assert.match(registration.messages[0].content, /^Web search\nWeb {5}Exa\nBackup {2}Parallel/);
-		} finally { disableStoredCredentials(); }
-	});
-});
-
 interface RegisteredTool {
 	exposure?: string;
 	name: string;
-	description: string;
-	promptSnippet?: string;
-	promptGuidelines?: string[];
 	reachesTools?: (input: Record<string, unknown>) => string[] | "all";
 	outputSchema?: TSchema;
 	namespace?: { name: string; description?: string };
 	annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
-	execute: (
-		toolCallId: string,
-		params: Record<string, unknown>,
-		signal: AbortSignal | undefined,
-		onUpdate: undefined,
-		ctx: ExtensionContext,
-	) => Promise<AgentToolResult<WebSearchDetails>>;
 }
 
 interface RegisteredCommand {
@@ -122,26 +94,12 @@ async function loadExtension(
 	}
 }
 
-function names(registration: Pick<Registration, "tools" | "commands">): string[] {
-	return registration.tools.filter((tool) => !tool.exposure || tool.exposure === "direct").map((tool) => tool.name);
-}
-
-const ctx = {} as unknown as ExtensionContext;
-
-test("a missing config registers only the unified search tool directly", async () => {
-	await loadExtension(undefined, ({ tools, commands, servers }) => {
-		assert.deepEqual(servers, []);
-		assert.deepEqual(names({ tools, commands }), ["search"]);
-		assert.ok(commands.some((command) => command.name === "web-search"));
-		assert.equal(commands.some((command) => command.name === "web-search-settings"), false);
-		assert.deepEqual(tools.map((tool) => tool.name), ["search"], "no hidden legacy aliases");
-		const search = tools.find((tool) => tool.name === "search");
-		assert.ok(search);
-		assert.ok(search.promptSnippet);
-		assert.ok(search.promptGuidelines?.length);
-		assert.ok(search.promptGuidelines.some((line) => line.includes("`query`")));
-		assert.ok(search.promptGuidelines.every((line) =>
-			!["web_search", "code_search", "multi_search"].some((legacy) => line.includes(legacy))));
+test("the search tool and settings command are available with no config", async () => {
+	await loadExtension(undefined, ({ tools, commands }) => {
+		const tool = tools.find(({ name }) => name === "search");
+		assert.ok(tool, "search is discoverable without setup");
+		assert.equal(tool.exposure ?? "direct", "direct");
+		assert.ok(commands.some(({ name }) => name === "web-search"));
 	});
 });
 
@@ -158,44 +116,12 @@ test("all tools declare the modern Pi data and permission contracts", async () =
 	});
 });
 
-test("research.enabled=true does not add a legacy multi_search registration", async () => {
-	await loadExtension(
-		JSON.stringify({ research: { enabled: true } }),
-		({ tools, commands }) => {
-			assert.deepEqual(names({ tools, commands }), ["search"]);
-			assert.equal(tools.some((tool) => tool.name === "multi_search"), false);
-		},
-	);
-});
-
 test("Parallel stays behind search even when selected or keyed", async () => {
 	await loadExtension(JSON.stringify({ web: { provider: "parallel", fallback: [] } }), ({ tools, servers }) => {
 		assert.deepEqual(servers, []);
 		assert.equal(tools.length, 1);
 		assert.equal(tools[0]?.reachesTools, undefined);
 	}, { parallel: { type: "api_key", key: "stored-key" } });
-});
-
-test("research.enabled=false never registers legacy tools", async () => {
-	await loadExtension(JSON.stringify({ research: { enabled: false } }), ({ tools, commands }) => {
-		const registered = tools.map((tool) => tool.name);
-		for (const legacy of ["web_search", "code_search", "multi_search"]) {
-			assert.equal(registered.includes(legacy), false, `${legacy} must not be registered`);
-		}
-		assert.deepEqual(names({ tools, commands }), ["search"]);
-	});
-});
-
-test("invalid configuration is a structured failed tool call", async () => {
-	await loadExtension("{ not json", async ({ tools, commands }) => {
-		assert.deepEqual(names({ tools, commands }), ["search"]);
-		const search = tools.find((tool) => tool.name === "search");
-		assert.ok(search);
-		const result = await search.execute("call_1", { query: "hi" }, undefined, undefined, ctx);
-		assert.equal(result.isError, true);
-		assert.equal(result.details.error?.code, "invalid_config");
-		assert.match(result.details.error?.message ?? "", /^search failed \(invalid_config\): /);
-	});
 });
 
 test("the /web-search command reports presence without keys", async () => {

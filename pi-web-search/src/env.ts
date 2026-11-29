@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
 
 /** Retrieval credentials only. Pi owns all classifier authentication. */
-export type CredentialProviderId = "exa" | "parallel" | "github" | "brave";
+export type CredentialProviderId = "exa" | "parallel" | "github" | "brave" | "context7";
 
 /**
  * Environment aliases per credential, highest precedence first. Every nonblank
@@ -20,6 +20,7 @@ export const CREDENTIAL_ENV_ALIASES: Record<
 	parallel: ["PARALLEL_API_KEY"],
 	github: ["GITHUB_TOKEN", "GH_TOKEN"],
 	brave: ["BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY"],
+	context7: ["CONTEXT7_API_KEY"],
 };
 
 export const CREDENTIAL_PROVIDER_IDS = Object.keys(
@@ -129,6 +130,10 @@ export function braveApiKey(options?: CredentialResolverOptions): string | undef
 	return resolveCredential("brave", options)?.key;
 }
 
+export function context7ApiKey(options?: CredentialResolverOptions): string | undefined {
+	return resolveCredential("context7", options)?.key;
+}
+
 export function parallelApiKey(
 	options?: CredentialResolverOptions,
 ): string | undefined {
@@ -142,7 +147,7 @@ export function githubToken(
 }
 
 /** Always github.com — never the CLI default host, which may be Enterprise. */
-export const GH_CLI_TOKEN_ARGS = ["auth", "token", "--hostname", "github.com"] as const;
+const GH_CLI_TOKEN_ARGS = ["auth", "token", "--hostname", "github.com"] as const;
 
 let ghCliCache: { value: string | undefined; at: number } | undefined;
 const GH_CLI_CACHE_MS = 30_000;

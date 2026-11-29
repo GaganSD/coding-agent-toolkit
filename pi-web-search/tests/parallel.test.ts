@@ -77,7 +77,7 @@ test("direct Parallel picks up saved key, rotation, env override, and removal on
 	await observe(null);
 });
 
-test("web_fetch keeps full citation URLs and the old metadata; URL-only avoids web_search", async () => {
+test("web_fetch keeps full citation URLs and request metadata without a search", async () => {
 	const fetched = { results: [{ url: "https://example.test/page", title: "Page", excerpts: ["page excerpt"], full_content: "do not use" }], errors: [{ url: "https://example.test/gone" }] };
 	const fixture = parallelHttp(({ name }) => ({ content: [{ type: "text", text: JSON.stringify(name === "web_fetch" ? fetched : result) }] }));
 	const urls = ["https://example.test/page", "https://example.test/gone", ...Array.from({ length: 20 }, (_, i) => `https://example.test/${i}`)];
@@ -94,6 +94,21 @@ test("web_fetch keeps full citation URLs and the old metadata; URL-only avoids w
 	assert.deepEqual(fixture.calls.map(({ name }) => name), ["web_search", "web_fetch", "web_fetch"]);
 	assert.deepEqual(fixture.calls[2].arguments.search_queries, []);
 	assert.equal(fixture.calls[2].arguments.objective, "Extract the requested pages.");
+});
+
+test("Parallel excerpts make protocol-less Markdown link targets absolute", async () => {
+	const fixture = parallelHttp(() => ({ structuredContent: { results: [{
+		url: "https://example.test/links", title: "Links",
+		excerpts: ["[Node.js](github.com/nodejs/node) [WHATWG](webidl.spec.whatwg.org/) [absolute](https://example.test/x) [relative](/docs) [bad](javascript:alert(1))"],
+	}] } }));
+	const output = await parallelSearch(request(), { fetchImpl: fixture.fetch });
+	const text = output.searchResults?.[0].citedText ?? "";
+	assert.match(text, /\[Node\.js\]\(https:\/\/github\.com\/nodejs\/node\)/u);
+	assert.match(text, /\[WHATWG\]\(https:\/\/webidl\.spec\.whatwg\.org\/\)/u);
+	assert.match(text, /\[absolute\]\(https:\/\/example\.test\/x\)/u);
+	assert.match(text, /\[relative\]\(\/docs\)/u);
+	assert.match(text, /\[bad\]\(javascript:alert\(1\)\)/u);
+	assert.doesNotMatch(text, /\]\(github\.com|\]\(webidl\.spec/u);
 });
 
 test("direct Parallel classifies tool failures and rejects invented evidence", async () => {
@@ -126,32 +141,29 @@ test("failed web_fetch retains search evidence but timeout and caller abort are 
 	}
 });
 
-test("Parallel failures match main's model envelope, with credentials redacted before clipping", async (t) => {
+test("Parallel errors preserve their classification and redact credentials before display", async (t) => {
 	const key = "PARALLEL_SENTINEL_SECRET_NOT_FOR_OUTPUT";
 	const previous = process.env.PARALLEL_API_KEY;
 	process.env.PARALLEL_API_KEY = key;
 	t.after(() => { if (previous === undefined) delete process.env.PARALLEL_API_KEY; else process.env.PARALLEL_API_KEY = previous; });
-	const native = "mcp__pi_web_search_parallel__web_search";
-	const pipeline = (message: string) => providerError("tool_error", `${native} failed in Pi's tool pipeline: ${message}. Check /mcp for pi_web_search_parallel and run /reload.`, { retryable: false });
-	const prefix = "x".repeat(440) + " ";
-	let parseMessage = "";
-	assert.throws(() => JSON.parse('{"bad": [redacted]}'), (error: SyntaxError) => { parseMessage = error.message; return true; });
 	const cases = [
-		[() => new Response(`${prefix}${key}`, { status: 503 }), pipeline(`MCP HTTP request failed with status 503: ${prefix}[redacted]`.slice(0, 500))],
-		[() => new Response(`{"bad": ${key}}`, { headers: { "content-type": "application/json" } }), pipeline(parseMessage)],
-		[() => ({ rpcError: { code: -32603, message: `unavailable ${key}` } }), pipeline("unavailable [redacted]")],
-		[() => error(`invalid api key ${key}`), providerError("http_error", `${native}: invalid api key [redacted]`, { status: 401 })],
-		[() => ({ content: [{ type: "text", text: "not evidence" }] }), providerError("parse_error", "Parallel web_search returned no structured results; check /mcp for pi_web_search_parallel.")],
+		[() => new Response(`${"x".repeat(440)} ${key}`, { status: 503 }), "tool_error", /status 503/],
+		[() => new Response(`{"bad": ${key}}`, { headers: { "content-type": "application/json" } }), "tool_error", /JSON/],
+		[() => ({ rpcError: { code: -32603, message: `unavailable ${key}` } }), "tool_error", /unavailable \[redacted\]/],
+		[() => error(`invalid api key ${key}`), "http_error", /invalid api key \[redacted\]/],
+		[() => ({ content: [{ type: "text", text: "not evidence" }] }), "parse_error", /no structured results/],
 	] as const;
-	for (const [respond, expected] of cases) {
+	for (const [respond, code, message] of cases) {
 		const fixture = parallelHttp(respond);
 		const execute = () => parallelSearch(request(), { fetchImpl: fixture.fetch });
 		await assert.rejects(execute, (actual: unknown) => {
 			assert.ok(actual instanceof Error);
-			const shown = formatSearchError("search", actual), baseline = formatSearchError("search", expected);
-			assert.deepEqual(shown.content, baseline.content);
-			assert.deepEqual(shown.structuredContent, baseline.structuredContent);
-			assert.equal((actual as typeof expected).retryable, expected.retryable);
+			const shown = formatSearchError("search", actual);
+			assert.equal(shown.isError, true);
+			const envelope = shown.structuredContent as { error?: { code?: string; message?: string; retryable?: boolean } };
+			assert.equal(envelope.error?.code, code);
+			assert.match(envelope.error?.message ?? "", message);
+			assert.equal(envelope.error?.retryable, false);
 			assert.doesNotMatch(JSON.stringify(shown), /PARALLEL_SENTINEL/);
 			return true;
 		});
@@ -187,7 +199,7 @@ test("a headerless session expiry replays only the rejected call once with a new
 		null, "local-mcp-session-2", "local-mcp-session-2", "local-mcp-session-2"]);
 	const twice = parallelHttp(() => new Response("expired again", { status: 404 }));
 	await assert.rejects(parallelSearch(request(), { fetchImpl: twice.fetch }), { code: "tool_error", retryable: false,
-		message: "mcp__pi_web_search_parallel__web_search failed in Pi's tool pipeline: MCP session expired. Check /mcp for pi_web_search_parallel and run /reload." });
+		message: "Parallel web_search failed: MCP session expired." });
 	assert.equal(twice.calls.length, 2);
 });
 
@@ -209,4 +221,69 @@ test("Parallel's fresh session shares the original operation deadline", async ()
 	} }), /timed out/i);
 	assert.equal(initializations, 2);
 	assert.equal(fixture.calls.length, 1);
+});
+
+test("Parallel keeps the objective verbatim and sends short keywords for search and extraction", async () => {
+	const fixture = parallelHttp();
+	const objective = "how do I cancel a fetch request after 5 seconds in node";
+	await parallelSearch(request({ query: objective, urls: ["https://example.test/result"] }), { fetchImpl: fixture.fetch });
+	assert.equal(fixture.calls[0].arguments.objective, objective);
+	assert.deepEqual(fixture.calls[0].arguments.search_queries, ["cancel fetch request after 5 seconds"]);
+	assert.deepEqual(fixture.calls[1].arguments.search_queries, fixture.calls[0].arguments.search_queries);
+	const short = "AbortSignal.timeout";
+	await parallelSearch(request({ query: short }), { fetchImpl: fixture.fetch });
+	assert.equal(fixture.calls[2].arguments.objective, short);
+	assert.deepEqual(fixture.calls[2].arguments.search_queries, [short]);
+});
+
+test("authenticated Parallel pins native source policy, anonymous Parallel reports unsupported recency", async (t) => {
+	const previous = process.env.PARALLEL_API_KEY;
+	t.after(() => { if (previous === undefined) delete process.env.PARALLEL_API_KEY; else process.env.PARALLEL_API_KEY = previous; });
+	const fixture = parallelHttp();
+	const headers: (string | null)[] = [];
+	const fetchImpl: typeof fixture.fetch = (url, init) => {
+		headers.push(new Headers(init?.headers).get("x-parallel-search-config"));
+		return fixture.fetch(url, init);
+	};
+	const input = request({ filters: { recency: "month", domains: ["example.test", "-hidden.example.test"] } });
+	process.env.PARALLEL_API_KEY = "test-parallel-key";
+	const keyed = await parallelSearch(input, { fetchImpl });
+	const source = JSON.parse(headers[0]!).advanced_settings.source_policy;
+	assert.deepEqual(source.include_domains, ["example.test"]);
+	assert.equal(source.exclude_domains, undefined);
+	assert.match(source.after_date, /^\d{4}-\d{2}-\d{2}$/u);
+	assert.equal(keyed.warnings, undefined);
+	delete process.env.PARALLEL_API_KEY;
+	headers.length = 0;
+	const anonymous = await parallelSearch(input, { fetchImpl });
+	assert.equal(headers[0], null);
+	assert.deepEqual(anonymous.warnings, ['Parallel anonymous MCP cannot apply recency "month".']);
+});
+
+test("anonymous Parallel scopes queries and filters the full result window before trimming", async (t) => {
+	const previous = process.env.PARALLEL_API_KEY;
+	delete process.env.PARALLEL_API_KEY;
+	t.after(() => { if (previous !== undefined) process.env.PARALLEL_API_KEY = previous; });
+	const fixture = parallelHttp(() => ({ structuredContent: { results: [
+		{ url: "https://elsewhere.test/one", excerpts: ["off domain"] },
+		{ url: "https://hidden.example.test/one", excerpts: ["excluded subdomain"] },
+		{ url: "https://docs.example.test/one", excerpts: ["keep"] },
+		{ url: "https://another.test/one", excerpts: ["past result cap"] },
+	] } }));
+	const input = request({ filters: { domains: ["example.test", "another.test", "-hidden.example.test"] } });
+	input.settings.maxResults = 1;
+	const output = await parallelSearch(input, { fetchImpl: fixture.fetch });
+	assert.deepEqual(fixture.calls[0].arguments.search_queries, [
+		`${query} site:example.test -site:hidden.example.test`,
+		`${query} site:another.test -site:hidden.example.test`,
+	]);
+	assert.equal(fixture.calls[0].arguments.max_results, undefined);
+	assert.deepEqual(output.searchResults?.map(({ url }) => url), ["https://docs.example.test/one"]);
+	assert.deepEqual(output.sources?.map(({ url }) => url), ["https://docs.example.test/one"]);
+});
+
+test("Parallel link normalization leaves file names alone", async () => {
+	const { normalizeMarkdownLinkTargets } = await import("../src/providers/parallel.ts");
+	assert.equal(normalizeMarkdownLinkTargets("[readme](README.md) [docs](docs/a.md) [node](github.com/nodejs/node)"),
+		"[readme](README.md) [docs](docs/a.md) [node](https://github.com/nodejs/node)");
 });

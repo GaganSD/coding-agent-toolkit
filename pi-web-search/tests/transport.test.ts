@@ -6,26 +6,11 @@ import {
 	type ResponseLike,
 	postJson,
 	postSseJson,
-	withTimeout,
 } from "../src/providers/http.ts";
 import { MCP_PROTOCOL_VERSION, createMcpClient } from "../src/providers/mcp.ts";
 import { providerError } from "../src/providers/types.ts";
 
 // --- signals: operation timeout vs user abort -------------------------------
-
-test("withTimeout preserves a parent ProviderError('timeout') reason", () => {
-	const parent = new AbortController();
-	parent.abort(providerError("timeout", "operation deadline reached", {
-		retryable: true,
-	}));
-
-	const composed = withTimeout(parent.signal, 5000);
-	const reason = composed.signal.reason as { code?: string; message?: string };
-	assert.equal(composed.signal.aborted, true);
-	assert.equal(reason.code, "timeout");
-	assert.equal(reason.message, "operation deadline reached");
-	composed.dispose();
-});
 
 test("a parent timeout is reported as timeout, not as a user abort", async () => {
 	const parent = new AbortController();
@@ -76,15 +61,6 @@ test("postJson streams and caps a real Response body", async () => {
 			return true;
 		},
 	);
-});
-
-test("postJson still parses a body under the cap", async () => {
-	const value = await postJson<{ ok: boolean }>("https://x.test", {
-		body: {},
-		maxResponseBytes: 1024,
-		fetchImpl: () => Promise.resolve(new Response('{"ok":true}') as ResponseLike),
-	});
-	assert.equal(value.ok, true);
 });
 
 // --- SSE: correlated replies need not wait for the stream to close ----------

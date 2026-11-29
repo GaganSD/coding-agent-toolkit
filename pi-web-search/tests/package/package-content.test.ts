@@ -14,7 +14,10 @@ function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
 		files: [...packageAllowlist],
 		keywords: ["pi-package"],
 		pi: { extensions: ["./src/index.ts"] },
-		dependencies: { "cross-spawn": "7.0.6", "proper-lockfile": "4.1.2" },
+		dependencies: {
+			"@mixmark-io/domino": "2.2.0", "@mozilla/readability": "0.6.0", "cross-spawn": "7.0.6",
+			"proper-lockfile": "4.1.2", turndown: "7.2.5",
+		},
 		peerDependenciesMeta: {
 			"@earendil-works/pi-ai": { optional: true },
 			"@earendil-works/pi-coding-agent": { optional: true },
@@ -32,6 +35,10 @@ function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
 		["package.json", JSON.stringify(manifest)],
 		["README.md", "Package documentation"],
 		["LICENSE", "MIT"],
+		["llms.txt", "# Package index\n"],
+		["docs/efficiency.md", "# Efficiency\n"],
+		["docs/release-validation.md", "# Release validation\n"],
+		["docs/research.md", "# Research\n"],
 		["src/index.ts", 'import { Type } from "@earendil-works/pi-ai";\nexport { value } from "./value.ts";\nexport default function () {}'],
 		["src/value.ts", 'import { readFile } from "node:fs/promises";\nexport const value = 1;\nconst load = () => import("./nested/other.ts");'],
 		["src/nested/other.ts", "export default 2;"],
@@ -45,23 +52,20 @@ function validate(change: (sample: ReturnType<typeof fixture>) => void): void {
 	validatePackageContent(value.manifest, value.files);
 }
 
-test("package-content accepts a complete source-only Pi package without future docs", () => {
+test("package-content accepts a complete source-only Pi package with discovery docs", () => {
 	assert.doesNotThrow(() => validate(() => {}));
 });
 
-test("package-content permits future llms.txt and Markdown/text docs, not generated artifacts or secrets", () => {
-	assert.doesNotThrow(() => validate(({ files }) => {
-		files.set("llms.txt", "# Search\n");
-		files.set("docs/configuration.md", "# Configuration\n");
-	}));
+test("package-content permits Markdown/text docs and rejects unexpected artifacts and secrets", () => {
+	assert.doesNotThrow(() => validate(({ files }) => files.set("docs/configuration.md", "# Configuration\n")));
 	for (const path of ["tests/leak.test.ts", "scripts/test.ts", "node_modules/typebox/index.js", "SPEC.md", "dist/index.js", "src/index.ts.map", "src/generated.d.ts", "src/.env", ".env", "auth.json", "docs/auth.json", "secrets.pem", "docs/node_modules/leak.md", "../README.md", "/README.md", "docs/../../secret.md", "src\\index.ts"]) {
 		assert.equal(isAllowedPackagePath(path), false, path);
 		assert.throws(() => validate(({ files }) => files.set(path, "leak")), /Unexpected package file/);
 	}
 });
 
-test("package-content requires the README, license, and declared TS entrypoint", () => {
-	for (const path of ["package.json", "README.md", "LICENSE", "src/index.ts"]) {
+test("package-content requires the README, license, discovery docs, and declared TS entrypoint", () => {
+	for (const path of ["package.json", "README.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
 		assert.throws(() => validate(({ files }) => files.delete(path)), /Missing required package file/);
 	}
 	assert.throws(() => validate(({ manifest }) => { manifest.pi.extensions = ["./dist/index.js"]; }));
@@ -99,6 +103,7 @@ test("package-content prevents bundling or separately version-resolving host pac
 	assert.throws(() => validate(({ manifest }) => { manifest.peerDependencies["@earendil-works/pi-ai"] = ">=0.99.0"; }), /must be supplied by Pi/);
 	assert.throws(() => validate(({ manifest }) => { manifest.files.push("tests"); }));
 	assert.throws(() => validate(({ manifest }) => { manifest.peerDependenciesMeta.typebox.optional = false; }), /must not install automatically/);
+	assert.doesNotThrow(() => validate(({ manifest }) => { manifest.dependencies!["cross-spawn"] = "99.0.0"; }));
 });
 
 test("package-content rejects install-time lifecycle scripts", () => {

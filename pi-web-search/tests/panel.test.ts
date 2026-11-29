@@ -45,15 +45,14 @@ async function make(row: PanelRow, opts: {
 test("panel uses host keybindings, skips section headers, and fits narrow and tiny terminals", () => isolated(async ({ make }) => {
 	let closed = 0;
 	const panel = await make("results", { keys: bindings({ "tui.select.down": "j", "tui.select.up": "k", "tui.select.cancel": "q" }), done: () => closed++ });
-	assert.match(screen(panel), /Settings 5\/10/);
+	assert.match(screen(panel), /Settings 5\/11/);
 	assert.match(screen(panel), /── Search.*\n.*› Results.*8/s);
 	await panel.handleInput(down);
-	assert.equal(panel.selected, "results");
+	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
-	assert.equal(panel.selected, "exa");
-	assert.match(screen(panel), /── Accounts/);
+	assert.match(screen(panel), /› Exa/);
 	await panel.handleInput("k");
-	assert.equal(panel.selected, "results");
+	assert.match(screen(panel), /› Results/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	const tiny = await make("thorough", { rows: 8 });
 	assert.ok(tiny.render(35).length <= 6);
@@ -62,36 +61,34 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	assert.equal(closed, 1);
 }));
 
-test("two-pane navigation saves choices only on selection, including backup order", () => isolated(async ({ make }) => {
+test("two-pane navigation saves choices only on selection, including backup order", () => isolated(async ({ config, make }) => {
+	const saved = async () => JSON.parse(await readFile(config, "utf8"));
 	const panel = await make("web");
 	await panel.handleInput(right);
-	assert.equal(panel.right, true);
-	assert.equal(panel.settings.web.provider, "exa");
+	await assert.rejects(readFile(config), { code: "ENOENT" });
 	assert.match(screen(panel), /│\s+› Exa\s+current/);
 	assert.doesNotMatch(screen(panel), /› Web search/);
 	assert.match(screen(panel), /↑↓ Move · Enter Choose · ← Back/);
 	await press(panel, down, enter);
-	assert.deepEqual(panel.settings.web, { provider: "parallel", fallback: ["exa"] });
+	assert.deepEqual((await saved()).web, { provider: "parallel", fallback: ["exa"] });
 	await press(panel, left, down, right, down, " ");
-	assert.equal(panel.selected, "fallback");
-	assert.deepEqual(panel.settings.web.fallback, ["exa", "brave"]);
+	assert.deepEqual((await saved()).web.fallback, ["exa", "brave"]);
 	await panel.handleInput("\x1b[1;2A");
-	assert.deepEqual(panel.settings.web.fallback, ["brave", "exa"]);
+	assert.deepEqual((await saved()).web.fallback, ["brave", "exa"]);
 	assert.match(screen(panel), /Skipped until you add a key/);
 	await panel.handleInput("a");
-	assert.equal(panel.selected, "brave");
 	assert.match(screen(panel), /› Add key/);
 
 	const code = await make("code");
 	await press(code, enter, down, enter);
-	assert.equal(code.settings.code.provider, "sourcegraph");
-	await press(code, down, down, enter, " ");
-	assert.deepEqual(code.settings.code.fallback, ["github"]);
+	assert.equal((await saved()).code.provider, "sourcegraph");
+	await press(code, down, down, down, enter, " ");
+	assert.deepEqual((await saved()).code.fallback, ["github"]);
 	await press(code, esc, down, right, up, " ", esc, down, right, down);
-	assert.equal(code.settings.maxResults, 8);
+	assert.equal((await saved()).maxResults, undefined);
 	await code.handleInput(enter);
-	assert.equal(code.settings.researchEnabled, true);
-	assert.equal(code.settings.maxResults, 9);
+	assert.equal((await saved()).research.enabled, true);
+	assert.equal((await saved()).maxResults, 9);
 	assert.match(screen(code), /✓ Saved — applies to the next search/);
 }));
 
@@ -119,7 +116,7 @@ test("pasting a key masks it, validates once, and removal needs two deliberate p
 	assert.match(screen(panel), /\[ EXA_API_KEY \]/);
 	assert.doesNotMatch(screen(panel), /from-shell|Replace|Remove/);
 	for (const key of [enter, del, del]) await panel.handleInput(key);
-	assert.equal(panel.editor, undefined);
+	assert.equal(JSON.parse(await readFile(auth, "utf8")).exa.key, "hidden-key");
 	delete process.env.EXA_API_KEY;
 	await press(panel, down, enter);
 	assert.match(screen(panel), /Press Enter or Space again to remove the Exa key/);
@@ -129,7 +126,8 @@ test("pasting a key masks it, validates once, and removal needs two deliberate p
 	assert.deepEqual(JSON.parse(await readFile(auth, "utf8")), { unrelated: { type: "oauth", access: "keep" } });
 }));
 
-test("classifier picker preserves Multi-source and links to the toggle", () => isolated(async ({ make }) => {
+test("classifier picker preserves Multi-source and links to the toggle", () => isolated(async ({ config, make }) => {
+	const saved = async () => JSON.parse(await readFile(config, "utf8"));
 	const registry = {
 		getModelsOfType: () => [{ provider: "openrouter", id: "~typesafe/jev-latest" }, { provider: "opencode", id: "jev-1.13" }],
 		getAvailableOfType: async () => [{ provider: "opencode", id: "jev-1.13" }],
@@ -139,17 +137,17 @@ test("classifier picker preserves Multi-source and links to the toggle", () => i
 	await panel.handleInput(enter);
 	assert.match(screen(panel, 112), /openrouter\/~typesafe\/jev-latest.*▲ unavailable/);
 	await panel.handleInput(down); await panel.handleInput(down); await panel.handleInput(enter);
-	assert.equal(panel.pin, "openrouter/~typesafe/jev-latest");
-	assert.equal(panel.settings.researchEnabled, false);
+	assert.deepEqual((await saved()).classifier, { enabled: true, provider: "openrouter", model: "~typesafe/jev-latest" });
+	assert.equal((await saved()).research?.enabled ?? false, false);
 	assert.match(screen(panel), /▲ Turn on Multi-source to use it/);
 	assert.match(screen(panel), /▲ Run \/login openrouter to use this/);
 	await press(panel, down, enter);
-	assert.equal(panel.selected, "thorough");
+	assert.match(screen(panel), /Multi-source/);
 	await panel.handleInput(" ");
-	assert.equal(panel.settings.researchEnabled, true);
+	assert.equal((await saved()).research.enabled, true);
 	await press(panel, left, up, up, up, up, right, up, up, enter);
-	assert.equal(panel.pin, undefined);
-	assert.equal(panel.settings.researchEnabled, true);
+	assert.equal((await saved()).classifier.enabled, false);
+	assert.equal((await saved()).research.enabled, true);
 }));
 
 test("malformed config only changes after explicit confirmation of a single property fix", () => isolated(async ({ config, make }) => {
@@ -157,13 +155,12 @@ test("malformed config only changes after explicit confirmation of a single prop
 	await writeFile(config, original);
 	await assert.rejects(saveSearchSetting({ kind: "set", field: "maxResults", value: 9 }), { code: "invalid_config" });
 	const panel = await make("exa");
-	assert.equal(panel.selected, "results");
+	assert.match(screen(panel), /› Results/);
 	assert.match(screen(panel), /✕ web-search\.json line 4: unknown setting "maxResult" — did you mean "maxResults"\?/);
 	await panel.handleInput(right);
 	assert.equal(await readFile(config, "utf8"), original);
 	await panel.handleInput(enter);
 	assert.equal(await readFile(config, "utf8"), original.replace('"maxResult"', '"maxResults"'));
-	assert.equal(panel.settings.maxResults, 12);
 	await writeFile(config, '{\n    "timeoutMs":\n}');
 	const invalid = await make("web");
 	assert.match(screen(invalid), /web-search\.json: invalid JSON/);
@@ -201,14 +198,14 @@ test("secret entry owns printable shortcuts and Escape ignores a late key check"
 	const check = panel.handleInput(enter);
 	assert.match(screen(panel), /Checking/);
 	await panel.handleInput(esc);
-	assert.equal(panel.editor, undefined);
+	assert.doesNotMatch(screen(panel), /Checking/);
 	assert.equal(signal?.aborted, true);
-	await panel.handleInput("j");
-	const replacement = panel.editor;
-	assert.ok(replacement);
+	await press(panel, "j", "new-input");
+	const editing = screen(panel);
+	assert.match(editing, /••••/);
 	complete("accepted");
 	await check;
-	assert.equal(panel.editor, replacement);
+	assert.equal(screen(panel), editing);
 	assert.equal(JSON.parse(await readFile(auth, "utf8")).parallel, undefined);
 }));
 
@@ -226,9 +223,9 @@ test("Escape releases the panel while Parallel's MCP cleanup is still pending", 
 	await cleaning;
 	assert.match(screen(panel), /Checking/);
 	await panel.handleInput(esc);
-	assert.equal(panel.editor, undefined);
+	assert.doesNotMatch(screen(panel), /Checking/);
 	await press(panel, esc, down);
-	assert.equal(panel.selected, "github");
+	assert.match(screen(panel), /› GitHub/);
 	completeCleanup();
 	await check;
 	assert.equal(JSON.parse(await readFile(auth, "utf8")).parallel, undefined);
@@ -244,7 +241,6 @@ test("classifier discovery survives a focus change and ignores catalogs after le
 	const panel = await make("classifier", { registry, done: () => { closed++; } });
 	let discovery = panel.handleInput(enter);
 	await panel.handleInput(esc);
-	assert.equal(panel.classifierLoading, true);
 	await panel.handleInput(down);
 	delivered([{ provider: "late", id: "model" }]);
 	await discovery;
@@ -254,7 +250,6 @@ test("classifier discovery survives a focus change and ignores catalogs after le
 	await panel.handleInput("\x03");
 	assert.equal(closed, 1);
 	await discovery;
-	assert.equal(panel.editor, undefined);
 }));
 
 test("OAuth-managed credentials cannot be replaced or deleted in Accounts", () => isolated(async ({ auth, make }) => {
@@ -264,19 +259,18 @@ test("OAuth-managed credentials cannot be replaced or deleted in Accounts", () =
 	assert.match(screen(panel), /Managed by Pi/);
 	assert.doesNotMatch(screen(panel), /Add key|Replace|Remove|SENTINEL_OAUTH_TOKEN/);
 	for (const key of [enter, del, del]) await panel.handleInput(key);
-	assert.equal(panel.editor, undefined);
 	assert.equal(await readFile(auth, "utf8"), original);
 }));
 
 test("config repair focuses the owning row and never prints a secret typo value", () => isolated(async ({ config, make }) => {
 	await writeFile(config, '{"classifier":{"enable":true}}');
 	const enabled = await make("thorough");
-	assert.equal(enabled.selected, "classifier");
+	assert.match(screen(enabled), /› Classifier/);
 	assert.match(screen(enabled), /Open file/);
 	const original = '{"classifier":{"mode":"SENTINEL_SECRET_VALUE"}}';
 	await writeFile(config, original);
 	const secret = await make("web");
-	assert.equal(secret.selected, "classifier");
+	assert.match(screen(secret), /› Classifier/);
 	assert.doesNotMatch(screen(secret), /SENTINEL_SECRET_VALUE/);
 	assert.match(screen(secret), /<hidden>/);
 	await secret.handleInput(enter);
@@ -340,7 +334,7 @@ test("panel promotions and fallback edits preserve a second writer's changes", (
 	const primary = await make("web");
 	await saveSearchSetting({ kind: "include", family: "web", provider: "brave" });
 	await press(primary, right, down, enter);
-	assert.deepEqual(primary.settings.web, { provider: "parallel", fallback: ["exa", "brave"] });
+	assert.deepEqual(JSON.parse(await readFile(config, "utf8")).web, { provider: "parallel", fallback: ["exa", "brave"] });
 
 	const fallback = await make("fallback");
 	await fallback.handleInput(enter);
@@ -349,7 +343,7 @@ test("panel promotions and fallback edits preserve a second writer's changes", (
 	const promote: SearchSettingEdit = { kind: "promote", family: "web", provider: "exa" };
 	await saveSearchSetting(promote);
 	await fallback.handleInput(" ");
-	assert.deepEqual(fallback.settings.web, { provider: "exa", fallback: ["parallel"] });
+	assert.deepEqual(JSON.parse(await readFile(config, "utf8")).web, { provider: "exa", fallback: ["parallel"] });
 
 	await saveSearchSetting({ kind: "include", family: "web", provider: "brave" });
 	const ordering = await make("fallback");
@@ -357,7 +351,7 @@ test("panel promotions and fallback edits preserve a second writer's changes", (
 	assert.match(screen(ordering), /Shift ↓ Reorder/);
 	await saveSearchSetting({ kind: "remove", family: "web", provider: "brave" });
 	await ordering.handleInput("\x1b[1;2B");
-	assert.deepEqual(ordering.settings.web.fallback, ["parallel"]);
+	assert.deepEqual(JSON.parse(await readFile(config, "utf8")).web.fallback, ["parallel"]);
 	assert.doesNotMatch(screen(ordering), /Saved|Reorder/);
 }));
 
@@ -368,7 +362,6 @@ test("tiny fallback editor always shows the option Space will edit", () => isola
 	assert.match(screen(panel, 60), /› – {2}Brave/);
 	await panel.handleInput(" ");
 	assert.match(screen(panel, 60), /› 2 {2}Brave/);
-	assert.deepEqual(panel.settings.web.fallback, ["parallel", "brave"]);
 }));
 
 test("Open file passes a quoted editor and a separate config argument, without using the shell", () => isolated(async ({ config, make }) => {
@@ -383,12 +376,11 @@ test("Open file passes a quoted editor and a separate config argument, without u
 		const panel = await make("web", { tui: { ...terminal, stop: () => lifecycle.push("stop"), start: () => lifecycle.push("start") } });
 		const editing = panel.handleInput("o");
 		await new Promise<void>((done) => setImmediate(done));
-		assert.equal(panel.busy, true);
 		assert.deepEqual(lifecycle, ["stop"]);
 		await editing;
 		assert.deepEqual(lifecycle, ["stop", "start"]);
 		assert.equal(await readFile(config, "utf8"), "{}");
-		assert.equal(panel.error, undefined);
+		assert.doesNotMatch(screen(panel), /invalid JSON/);
 	} finally {
 		for (const [key, value] of Object.entries(env)) {
 			if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -414,7 +406,7 @@ test("Open file launches an extensionless command through its Windows .cmd shim"
 		const panel = await make("web");
 		await panel.handleInput("o");
 		assert.equal((await readFile(config, "utf8")).trim(), "{}");
-		assert.equal(panel.error, undefined);
+		assert.doesNotMatch(screen(panel), /invalid JSON/);
 	} finally { if (visual === undefined) delete process.env.VISUAL; else process.env.VISUAL = visual; }
 }));
 
@@ -428,12 +420,11 @@ test("a failed editor launch restores and redraws the TUI", () => isolated(async
 		const panel = await make("web", { tui });
 		await panel.handleInput("o");
 		assert.deepEqual(lifecycle, ["stop", "start", "redraw"]);
-		assert.equal(panel.busy, false);
-		assert.match(panel.message?.text ?? "", /Couldn't open/);
+		assert.match(screen(panel), /Couldn't open/);
 	} finally { if (visual === undefined) delete process.env.VISUAL; else process.env.VISUAL = visual; }
 }));
 
-test("tiny classifier editor shows the option Enter will select", () => isolated(async ({ make }) => {
+test("tiny classifier editor shows the option Enter will select", () => isolated(async ({ config, make }) => {
 	const models = [{ provider: "opencode", id: "jev-1.13" }];
 	const registry = { getModelsOfType: () => models, getAvailableOfType: async () => models } as unknown as PanelContext["modelRegistry"];
 	const panel = await make("classifier", { rows: 5, registry });
@@ -443,24 +434,23 @@ test("tiny classifier editor shows the option Enter will select", () => isolated
 	assert.match(screen(panel, 50), /› .*jev/);
 	assert.doesNotMatch(screen(panel, 50), /› None/);
 	await panel.handleInput(enter);
-	assert.match(panel.pin ?? "", /jev/);
+	assert.equal(JSON.parse(await readFile(config, "utf8")).classifier.model, "jev-1.13");
 }));
 
 test("delete confirmation cannot move to another account or remove a changed key", () => isolated(async ({ auth, make }) => {
 	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "old" }, parallel: { type: "api_key", key: "another" } }));
 	const panel = await make("exa");
 	await press(panel, right, down, enter);
-	assert.equal(panel.removing, true);
+	assert.match(screen(panel), /again to remove the Exa key/);
 	await removeApiKey("exa", auth);
 	await press(panel, left, down);
-	assert.equal(panel.selected, "parallel");
-	assert.equal(panel.removing, false);
+	assert.doesNotMatch(screen(panel), /again to remove/);
 	await press(panel, right, down, enter);
-	assert.equal(panel.removing, true);
+	assert.match(screen(panel), /again to remove the Parallel key/);
 	assert.equal(JSON.parse(await readFile(auth, "utf8")).parallel.key, "another");
 	await storeApiKey("parallel", "new", auth);
 	await panel.handleInput(enter);
-	assert.match(panel.message?.text ?? "", /key.*changed/);
+	assert.match(screen(panel), /key.*changed/);
 	assert.equal(JSON.parse(await readFile(auth, "utf8")).parallel.key, "new");
 	await press(panel, enter, enter);
 	assert.deepEqual(JSON.parse(await readFile(auth, "utf8")), {});
@@ -501,7 +491,6 @@ test("cancelling the panel kills the editor and restores the TUI before completi
 		await editing;
 		assert.ok(Date.now() - start < 1600);
 		assert.deepEqual(lifecycle, ["stop", "start", "done"]);
-		assert.equal(panel.message, undefined);
 	} finally { if (visual === undefined) delete process.env.VISUAL; else process.env.VISUAL = visual; }
 }));
 
@@ -511,17 +500,14 @@ test("ranking readiness checks the exact pin on load and after changing it", () 
 	await writeFile(config, JSON.stringify({ research: { enabled: true }, classifier: { enabled: true, provider: retired.provider, model: retired.id } }));
 	let release!: () => void;
 	const delayed = new Promise<void>((done) => { release = done; });
-	const checks: string[] = [];
 	const registry = {
-		findOfType: (_type: string, _provider: string, model: string) => { checks.push(model); return [retired, ready].find((entry) => entry.id === model); },
+		findOfType: (_type: string, _provider: string, model: string) => [retired, ready].find((entry) => entry.id === model),
 		getModelsOfType: () => [retired, ready],
 		getAvailableOfType: async () => { await delayed; return [ready]; },
 		getProviderAuthStatus: () => ({ configured: true }),
 	} as unknown as PanelContext["modelRegistry"];
 	const panel = await make("classifier", { registry });
 	assert.match(screen(panel), /◌ Checking…/);
-	assert.equal(panel.classifierAvailable, undefined);
-	assert.deepEqual(checks, ["jev-retired"]);
 	release();
 	await new Promise<void>((done) => setImmediate(done));
 	assert.match(screen(panel), /Pinned classifier unavailable/);
@@ -529,8 +515,7 @@ test("ranking readiness checks the exact pin on load and after changing it", () 
 	await panel.handleInput(enter);
 	await panel.handleInput(up);
 	await panel.handleInput(enter);
-	assert.equal(panel.pin, "opencode/jev-ready");
-	assert.deepEqual(checks, ["jev-retired", "jev-ready"]);
+	assert.equal(JSON.parse(await readFile(config, "utf8")).classifier.model, "jev-ready");
 	await new Promise<void>((done) => setImmediate(done));
 	assert.match(screen(panel), /● Ready/);
 }));
@@ -571,8 +556,6 @@ test("grouped provider options leave keyless rows quiet and align keyed status g
 		assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	}
 	await panel.handleInput(esc);
-	assert.equal(panel.right, false);
-	assert.equal(panel.selected, "web");
 	assert.match(screen(panel), /› Web search/);
 }));
 
@@ -590,7 +573,7 @@ test("Check key checks the saved literal without changing it, and Escape ignores
 	let pending = panel.handleInput(enter);
 	assert.match(screen(panel), /◌ Checking…/);
 	await panel.handleInput(esc);
-	assert.equal(panel.right, true);
+	assert.match(screen(panel), /› Check key/);
 	assert.equal(signal?.aborted, true);
 	complete("accepted");
 	await pending;
@@ -626,13 +609,11 @@ test("closing the panel while a verified save waits on the auth lock prevents th
 	await withFileLock(await realpath(auth), async () => {
 		pending = panel.handleInput(enter);
 		await new Promise<void>((done) => setImmediate(done));
-		assert.equal(panel.busy, true);
 		await panel.handleInput("\x03");
 		assert.equal(closed, 1);
 	}, 30_000);
 	await pending;
 	assert.equal(JSON.parse(await readFile(auth, "utf8")).exa, undefined);
-	assert.equal(panel.message, undefined);
 }));
 
 test("a single backup has no reorder action or save notification", () => isolated(async ({ config, make }) => {
@@ -641,7 +622,6 @@ test("a single backup has no reorder action or save notification", () => isolate
 	assert.doesNotMatch(screen(panel), /Reorder/);
 	await press(panel, "\x1b[1;2A", "\x1b[1;2B");
 	assert.doesNotMatch(screen(panel), /Saved/);
-	assert.equal(await saveSearchSetting({ kind: "reorder", family: "web", provider: "parallel", delta: 1 }), false);
 	await assert.rejects(readFile(config), { code: "ENOENT" });
 }));
 
@@ -707,12 +687,12 @@ test("wide provider names cannot hide the aligned status glyphs or GitHub's curr
 
 
 test("held keys repeat in the key editor while repeated commands stay blocked", () => isolated(async ({ make }) => {
-	let checked = 0;
-	const panel = await make("parallel", { check: async () => { checked++; return "accepted"; } });
+	const checked: string[] = [];
+	const panel = await make("parallel", { check: async (_id, key) => { checked.push(key); return "accepted"; } });
 	await press(panel, right, enter);
 	for (const chunk of ["a", "\x1b[97;1:2u", "\x1b[97;1:2u", "\x1b[127;1:2u"]) await panel.handleInput(chunk);
-	assert.equal((panel.editor as { value?: string } | undefined)?.value, "aa");
 	await panel.handleInput("\x1b[13;1:2u");
-	assert.equal(checked, 0);
-	assert.ok(panel.editor);
+	assert.deepEqual(checked, []);
+	await panel.handleInput(enter);
+	assert.deepEqual(checked, ["aa"]);
 }));

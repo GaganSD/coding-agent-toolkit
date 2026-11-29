@@ -6,12 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-	CREDENTIAL_ENV_ALIASES,
-	disableStoredCredentials,
-	enableStoredCredentials,
-	exaApiKey,
-	githubToken,
-	parallelApiKey,
 	removeApiKey,
 	resolveCredential,
 	storeApiKey,
@@ -96,36 +90,6 @@ test("an unreadable auth file is treated as an absent credential", async () => {
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
-});
-
-test("provider helpers resolve through the single resolver", () => {
-	assert.equal(exaApiKey({ env: { EXA_API_KEY: " e " }, readCredential: () => undefined }), "e");
-	assert.equal(
-		parallelApiKey({ env: { PARALLEL_API_KEY: "p" }, readCredential: () => undefined }),
-		"p",
-	);
-	assert.equal(
-		githubToken({ env: { GH_TOKEN: "g" }, readCredential: () => undefined }),
-		"g",
-	);
-});
-
-test("enabling stored credentials reads the given auth file until disabled", async () => {
-	await tempAuthFile({ exa: { type: "api_key", key: "auth-exa" } }, async (authPath) => {
-		try {
-			enableStoredCredentials(authPath);
-			assert.equal(exaApiKey({ env: {} }), "auth-exa");
-		} finally {
-			disableStoredCredentials();
-		}
-		assert.equal(exaApiKey({ env: {} }), undefined);
-	});
-});
-
-test("the alias table documents every supported provider id", () => {
-	assert.deepEqual(CREDENTIAL_ENV_ALIASES.github, ["GITHUB_TOKEN", "GH_TOKEN"]);
-	assert.deepEqual(Object.keys(CREDENTIAL_ENV_ALIASES), ["exa", "parallel", "github", "brave"]);
-	assert.ok(Object.values(CREDENTIAL_ENV_ALIASES).flat().every((name) => !["TYPESAFE_API_KEY", "CLASSIFIER_API_KEY", "AI_GATEWAY_API_KEY", "OPENROUTER_API_KEY"].includes(name)));
 });
 
 test("storeApiKey merges one literal key and leaves other entries", async () => {

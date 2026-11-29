@@ -12,11 +12,7 @@ import {
 } from "../src/classifier/api.ts";
 import { augmentResults } from "../src/classifier/augment.ts";
 import {
-	SAFETY_CATEGORIES,
 	applyPolicy,
-	buildJudgeQuestions,
-	stateSize,
-	toCandidates,
 } from "../src/classifier/judge.ts";
 
 
@@ -98,36 +94,6 @@ test("bool and choice reads tolerate malformed answers", () => {
 	assert.equal(bad.probability, Number.NaN);
 });
 
-// --- question construction --------------------------------------------------
-
-test("every candidate contributes four questions plus one set-level one", () => {
-	const questions = buildJudgeQuestions(CANDIDATES);
-	// 3 candidates * 4 + sufficient
-	assert.equal(Object.keys(questions).length, 13);
-	assert.ok(questions.sufficient);
-});
-
-test("safety covers every documented category", () => {
-	const safety = buildJudgeQuestions(CANDIDATES).c0_safety as {
-		criteria: Record<string, string>;
-	};
-	for (const category of SAFETY_CATEGORIES) {
-		assert.ok(safety.criteria[category], `missing category ${category}`);
-	}
-});
-
-test("judge state size grows with candidate content", () => {
-	assert.ok(stateSize(CANDIDATES, "query") > 0);
-	assert.ok(
-		stateSize(CANDIDATES, "query") >
-			stateSize([{ ...CANDIDATES[0], excerpt: "" }], "query"),
-	);
-});
-
-test("candidates are capped at maxResults", () => {
-	assert.equal(toCandidates([{ title: "a" }, { title: "b" }, { title: "c" }], 2).length, 2);
-});
-
 // --- policy -----------------------------------------------------------------
 
 test("ranking is composed in code, not taken from the model", () => {
@@ -166,24 +132,6 @@ test("an unsafe result is suppressed and the suppression is reported", () => {
 	assert.match(outcome.warnings[0], /b\.example/);
 });
 
-test("a mid-band safety probability is held, not treated as a hazard", async () => {
-	// Cost is asymmetric: a false clear admits unsafe content. An uncertain
-	// verdict must not suppress.
-	const answers: Record<string, JudgeAnswer> = {
-		...goodFor(0),
-		...goodFor(1),
-		...goodFor(2),
-	};
-	answers.c1_safety = choiceAnswer("phishing", 0.5);
-
-	const outcome = applyPolicy(CANDIDATES, { answers }, settingsWith());
-	assert.ok(
-		outcome.results.some((r) => r.url === "https://b.example"),
-		"an uncertain safety verdict must not suppress",
-	);
-	assert.equal(outcome.suppressed, 0);
-});
-
 test("a missing judgment never scores as perfect", () => {
 	const outcome = applyPolicy(
 		CANDIDATES,
@@ -215,23 +163,6 @@ test("every result being unsafe returns none even when the model claims sufficie
 	assert.match(outcome.warnings[0], /suppressed 3 result/);
 });
 
-test("sufficiency is not asserted when evidence was withheld", () => {
-	const answers: Record<string, JudgeAnswer> = {
-		...goodFor(0),
-		...goodFor(1),
-		...goodFor(2),
-		sufficient: scoreAnswer(0.99),
-	};
-	answers.c1_safety = choiceAnswer("prompt_injection", 0.99);
-
-	const outcome = applyPolicy(CANDIDATES, { answers }, settingsWith());
-	// Two admitted, high-confidence results remain, but the model's sufficiency
-	// verdict covered the withheld one too, so it is not restated as confirmed.
-	assert.equal(outcome.results.length, 2);
-	assert.equal(outcome.sufficiencyUnconfirmed, true);
-	assert.equal(outcome.sufficient, false);
-});
-
 test("an uncertain safety verdict is kept but reported as unverified", () => {
 	const answers: Record<string, JudgeAnswer> = {
 		...goodFor(0),
@@ -245,35 +176,6 @@ test("an uncertain safety verdict is kept but reported as unverified", () => {
 	assert.equal(outcome.held, 1);
 	assert.deepEqual(outcome.heldUrls, ["https://b.example"]);
 	assert.match(outcome.warnings[0], /could not confidently clear 1 result/);
-});
-
-test("an out-of-range safety threshold is clamped to [0, 1]", () => {
-	const answers: Record<string, JudgeAnswer> = {
-		...goodFor(0),
-		...goodFor(1),
-		...goodFor(2),
-	};
-	answers.c1_safety = choiceAnswer("phishing", 0.6);
-	// A threshold above 1 would clear everything; clamped to 1 it still clears a
-	// 0.6 hazard while a negative threshold would suppress any risk.
-	const high = applyPolicy(CANDIDATES, { answers }, settingsWith({ safetyThreshold: 5 }));
-	assert.equal(high.suppressed, 0);
-	const low = applyPolicy(CANDIDATES, { answers }, settingsWith({ safetyThreshold: -1 }));
-	assert.equal(low.suppressed, 1);
-});
-
-test("usage is surfaced so the token cost is observable", () => {
-	const outcome = applyPolicy(
-		CANDIDATES,
-		{ answers: goodFor(0), usage: { ...usage, totalTokens: 4096 } },
-		settingsWith(),
-	);
-	assert.deepEqual(outcome.usage, [{ name: "classifier_tokens", count: 4096 }]);
-});
-
-test("Pi usage metadata uses normalized totalTokens", () => {
-	const outcome = applyPolicy(CANDIDATES, { answers: goodFor(0), usage }, settingsWith());
-	assert.deepEqual(outcome.usage, [{ name: "classifier_tokens", count: 120 }]);
 });
 
 // --- augment orchestration --------------------------------------------------

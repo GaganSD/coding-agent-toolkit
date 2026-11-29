@@ -5,12 +5,14 @@ import { providerError } from "./providers/types.ts";
 import { formatSearchError } from "./utils.ts";
 
 /** Stored hits listed per ref page; bounded so a listing stays small. */
-export const REF_LIST_PAGE = 10;
+const REF_LIST_PAGE = 10;
 /** Fixed passage window for ref reads; continuation cursors page the rest. */
 export const REF_PASSAGE_CHARS = 4000;
+const FIND_CONTEXT_CHARS = 200;
+const FIND_SKIP_MARKER = "\n\n[… skipped …]\n\n";
 const REF_MAX_INDEX = 256;
 
-export interface SearchReadRefInput { ref: string; find?: string; cursor?: string }
+interface SearchReadRefInput { ref: string; find?: string; cursor?: string }
 
 /** Argument/ref/cursor validation failures are caller errors, not provider failures. */
 const argError = (message: string) => providerError("parse_error", message);
@@ -155,6 +157,71 @@ function listRefEvidence(store: EvidenceStore, owner: string, id: string, cursor
 	return formatResult(text, unparsedRows.length ? { ...details, unparsedRows } : details);
 }
 
+interface FindMatch { index: number; length: number }
+interface FindWindow { start: number; end: number; matches: FindMatch[] }
+interface FindSegment extends FindWindow { text: string }
+
+/** Merge windows that overlap or touch so the same block is never printed twice. */
+function mergeFindWindows(matches: FindMatch[], contextChars: number, text: string): FindWindow[] {
+	const windows: FindWindow[] = [];
+	for (const match of matches) {
+		let start = Math.max(0, match.index - contextChars);
+		let end = Math.min(text.length, match.index + match.length + contextChars);
+		if (start > 0 && /[\uDC00-\uDFFF]/u.test(text[start] ?? "")) start--;
+		if (end < text.length && /[\uDC00-\uDFFF]/u.test(text[end] ?? "")) end++;
+		const previous = windows.at(-1);
+		if (previous && start <= previous.end) {
+			previous.end = Math.max(previous.end, end);
+			previous.matches.push(match);
+		} else {
+			windows.push({ start, end, matches: [match] });
+		}
+	}
+	return windows;
+}
+
+function buildFindSegments(text: string, windows: FindWindow[], maxChars: number): FindSegment[] {
+	const segments: FindSegment[] = [];
+	let used = 0;
+	for (const window of windows) {
+		const separator = segments.length > 0 ? FIND_SKIP_MARKER.length : 0;
+		const available = maxChars - used - separator;
+		if (available <= 0) break;
+		const piece = sliceText(text.slice(window.start, window.end), available);
+		if (!piece) break;
+		segments.push({ start: window.start, end: window.start + piece.length, text: piece, matches: window.matches });
+		used += separator + piece.length;
+		if (piece.length < window.end - window.start) break;
+	}
+	return segments;
+}
+
+/** Count matches inside the emitted prefix, not merely inside a merged window. */
+function findOutcome(segments: FindSegment[], prefixLength: number): { end: number; shown: number } {
+	let consumed = 0;
+	let end = segments[0]?.start ?? 0;
+	let shown = 0;
+	for (let index = 0; index < segments.length; index++) {
+		const segment = segments[index];
+		if (index > 0) {
+			const afterMarker = consumed + FIND_SKIP_MARKER.length;
+			if (afterMarker >= prefixLength) {
+				if (afterMarker === prefixLength) end = segment.start;
+				break;
+			}
+			consumed = afterMarker;
+		}
+		const take = Math.min(segment.text.length, Math.max(0, prefixLength - consumed));
+		if (take <= 0) break;
+		const pieceEnd = segment.start + take;
+		end = pieceEnd;
+		shown += segment.matches.filter((match) => match.index >= segment.start && match.index + match.length <= pieceEnd).length;
+		consumed += take;
+		if (take < segment.text.length) break;
+	}
+	return { end, shown };
+}
+
 function readRefEvidence(store: EvidenceStore, owner: string, id: string, index: number, params: { find?: string; cursor?: string }) {
 	const fullRef = `${id}:${index}`;
 	// Authenticate owner/existence before any cursor check: failures must not
@@ -166,15 +233,17 @@ function readRefEvidence(store: EvidenceStore, owner: string, id: string, index:
 	const text = hit.citedText ?? "";
 	let offset = 0;
 	let matches: number | undefined;
+	let findSegments: FindSegment[] | undefined;
 	if (params.find !== undefined) {
 		if (!params.find.trim()) throw argError("find must be nonblank.");
 		const pattern = literalPattern(params.find);
-		matches = 0;
-		let first = 0;
-		for (const match of text.matchAll(pattern)) { if (matches === 0) first = match.index; matches++; }
+		const found = [...text.matchAll(pattern)].map((match): FindMatch => ({ index: match.index, length: match[0].length }));
+		matches = found.length;
 		if (matches === 0) throw argError(`${JSON.stringify(params.find)} not found in stored excerpt. Stored text is provider-returned evidence, not a full page.`);
-		const contextChars = Math.min(200, Math.floor(Math.max(0, REF_PASSAGE_CHARS - params.find.length) / 2));
-		offset = Math.max(0, first - contextChars);
+		const contextChars = Math.min(FIND_CONTEXT_CHARS, Math.floor(Math.max(0, REF_PASSAGE_CHARS - params.find.length) / 2));
+		const windows = mergeFindWindows(found, contextChars, text);
+		offset = windows[0].start;
+		findSegments = buildFindSegments(text, windows, REF_PASSAGE_CHARS);
 	} else if (params.cursor !== undefined) {
 		const cursorOffset = store.openCursor(fullRef, params.cursor);
 		if (cursorOffset === undefined || cursorOffset > text.length) throw cursorError();
@@ -182,10 +251,16 @@ function readRefEvidence(store: EvidenceStore, owner: string, id: string, index:
 	}
 	if (offset > 0 && /[\uDC00-\uDFFF]/u.test(text[offset] ?? "")) offset--;
 	// Stay below the host line cap too, so truncation cannot hide the next cursor.
-	const window = sliceText(text.slice(offset), REF_PASSAGE_CHARS).split("\n").slice(0, 1000).join("\n");
+	const window = findSegments
+		? findSegments.map(({ text: piece }) => piece).join(FIND_SKIP_MARKER).split("\n").slice(0, 1000).join("\n")
+		: sliceText(text.slice(offset), REF_PASSAGE_CHARS).split("\n").slice(0, 1000).join("\n");
+	const outcome = (passage: string) => findSegments
+		? findOutcome(findSegments, passage.length)
+		: { end: offset + passage.length, shown: matches };
 	let detailUrl = keptUrl(hit.url, REF_URL_CHARS);
 	const buildDetails = (passage: string): WebSearchDetails => {
-		const nextOffset = offset + passage.length;
+		const shown = outcome(passage);
+		const nextOffset = shown.end;
 		const more = nextOffset < text.length;
 		return {
 			ref: fullRef, resultId: id,
@@ -222,16 +297,16 @@ function readRefEvidence(store: EvidenceStore, owner: string, id: string, index:
 		}
 		passage = sliceText(window, lo);
 	}
+	const shown = outcome(passage);
 	let details: WebSearchDetails = { ...buildDetails(passage), ...(hit.source ? { passageSource: hit.source } : {}),
 		...(hit.type === "unparsed" ? { unparsedRows: [0] } : {}) };
-	const nextOffset = offset + passage.length;
-	const more = nextOffset < text.length;
-	const cursor = more ? store.sealCursor(fullRef, nextOffset) : undefined;
+	const more = shown.end < text.length;
+	const cursor = more ? store.sealCursor(fullRef, shown.end) : undefined;
 	if (cursor !== undefined) details = { ...details, cursor };
 	store.refresh(owner, id);
 	// The passage leads so global output limits can only ever cut the citation
 	// line; direct content and structured citedText carry the identical passage.
-	const matchNote = matches === undefined ? "" : `${matches} match(es); `;
+	const matchNote = matches === undefined ? "" : `showing ${shown.shown ?? matches} of ${matches} ${matches === 1 ? "match" : "matches"}; `;
 	const citation = hit.url === undefined ? "(no URL)" : detailUrl ?? URL_OMITTED;
 	const shownText = `${passage}\n\n${matchNote}${read.clipped ? "Local storage limits clipped evidence. " : ""}Provider-returned evidence; not guaranteed to be a full page.${cursor === undefined ? "" : ` ${continuationInstruction(fullRef, cursor)}`}\n\nSource: ${citation}`;
 	return formatResult(shownText, details);

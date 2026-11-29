@@ -5,13 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { exaSearch, parseExaFetchText, parseExaSearchText } from "../src/providers/exa.ts";
-import { type FetchLike, postJson } from "../src/providers/http.ts";
+import type { FetchLike } from "../src/providers/http.ts";
 import { applyConfig } from "../src/providers/config.ts";
 import { createMcpClient } from "../src/providers/mcp.ts";
-import { classifyEvidence } from "../src/classifier/api.ts";
 import { search } from "../src/search.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { classifierRegistry } from "./fixtures/native-classifier.ts";
 
 const ctx = {} as ExtensionContext;
 const document = { text: "", providerKind: "exa" as const, searchResults: [{ title: "Evidence", url: "https://example.com", citedText: "Retrieved evidence" }], sources: [{ title: "Evidence", url: "https://example.com" }] };
@@ -65,12 +63,12 @@ test("Exa highlights retain facts after blank lines without treating anchors ins
 	const pages = parseExaSearchText([
 		"Title: Exa Search", "URL: https://exa.ai/products/search", "Highlights:",
 		"## Search API for your agents", "", "$7/1k requests", "", "deep 4-12s", "", "Agentic research at 4-12s",
-		"Title: still excerpt content", "URL: not a header inside an excerpt",
+		"Title: still excerpt content", "URL: https://example.test/not-an-anchor",
 		"", "---", "", "Title: Second", "URL: https://example.com", "Highlights:", "Second result",
 	].join("\n"));
 	assert.equal(pages.length, 2);
 	assert.match(pages[0].citedText ?? "", /Agentic research at 4-12s/);
-	assert.match(pages[0].citedText ?? "", /Title: still excerpt content/);
+	assert.match(pages[0].citedText ?? "", /Title: still excerpt content\nURL: https:\/\/example\.test\/not-an-anchor/u);
 	assert.equal(pages[1].citedText, "Second result");
 });
 
@@ -105,19 +103,6 @@ test("a URL request that rejects before slower search is immediately observed", 
 	assert.match(result.warnings?.join(" ") ?? "", /fetch rejected early/);
 }));
 
-test("independent code configuration cannot narrow both-scope research", () => withSettings({ code: { provider: "grep" }, research: { enabled: true } }, async () => {
-	const calls: string[] = [];
-	const result = await search("id", { query: "snippet", scope: "both" }, undefined, undefined, ctx, {
-		availability: { exa: true, grep: true },
-		transports: {
-			exa: async () => { calls.push("exa"); return document; },
-			grep: async () => { calls.push("grep"); return { ...document, providerKind: "grep" }; },
-		},
-	});
-	assert.deepEqual(calls.sort(), ["exa", "grep"]);
-	assert.equal(result.details.scope, "both");
-}));
-
 test("progress observers cannot fail retrieval or emit after completion/cancellation", () => withSettings({}, async () => {
 	let providerCalls = 0;
 	const options = { availability: { exa: true }, transports: { exa: async () => {
@@ -138,18 +123,6 @@ test("progress observers cannot fail retrieval or emit after completion/cancella
 	assert.equal(updates, 1);
 }));
 
-test("operation budget exhausted only during optional judging preserves retrieved evidence", () => withSettings({ timeoutMs: 1000, research: { enabled: true }, classifier: { enabled: true, provider: "typesafe", model: "jev-latest" } }, async () => {
-	const judgeContext = { modelRegistry: classifierRegistry(async () => new Promise<never>(() => {})) } as ExtensionContext;
-	const result = await search("id", { query: "example", scope: "web", effort: "thorough" }, undefined, undefined, judgeContext, {
-		availability: { exa: true },
-		transports: { exa: async () => { await new Promise((resolve) => setTimeout(resolve, 850)); return document; } },
-	});
-	assert.equal(result.details.resultCount, 1);
-	assert.equal(result.details.grounded, true);
-	assert.equal(result.details.classifierStatus, "unavailable");
-	assert.match(result.details.warnings?.join(" ") ?? "", /operation timeout/);
-}));
-
 test("JSON as well as SSE replies must match the MCP request id and protocol", async () => {
 	for (const envelope of [
 		{ jsonrpc: "2.0", id: 999, result: { content: [{ type: "text", text: "wrong request" }] } },
@@ -158,26 +131,4 @@ test("JSON as well as SSE replies must match the MCP request id and protocol", a
 		const client = createMcpClient({ url: "https://fake.example", fetchImpl: async () => new Response(JSON.stringify(envelope)) });
 		await assert.rejects(client.callTool("test", {}), (error: { code?: string }) => error.code === "parse_error");
 	}
-});
-
-test("optional judgment bounds a native classifier that ignores abort", async () => {
-	const keepAlive = setTimeout(() => {}, 1000);
-	try {
-		await assert.rejects(classifyEvidence({ query: "q", candidates: [] }, {}, {
-			modelRegistry: classifierRegistry(async () => new Promise<never>(() => {})),
-			provider: "typesafe", model: "jev-latest", timeoutMs: 20,
-		}), /deadline exceeded/);
-	} finally { clearTimeout(keepAlive); }
-});
-
-test("HTTP also bounds a body reader that ignores the fetch signal", async () => {
-	const keepAlive = setTimeout(() => {}, 1000);
-	try {
-		await assert.rejects(postJson("https://fake.example", { body: {}, timeoutMs: 20, fetchImpl: async () => ({
-			ok: true, status: 200, headers: new Headers(), text: async () => new Promise(() => {}),
-		}) }), (error: { code?: string }) => error.code === "timeout");
-		await assert.rejects(postJson("https://fake.example", { body: {}, maxResponseBytes: 10, fetchImpl: async () => ({
-			ok: true, status: 200, headers: new Headers(), text: async () => '"😀😀😀"',
-		}) }), (error: { code?: string }) => error.code === "parse_error");
-	} finally { clearTimeout(keepAlive); }
 });

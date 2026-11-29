@@ -1,6 +1,6 @@
 # Multi-source search and classifier reference
 
-[`search`](../src/search.ts) with `effort: "thorough"` enables opt-in concurrent retrieval, not a long-running research agent. External classifier judgment is a second opt-in, with Jev as the default model. Fast searches never run it. See the [package README](../README.md) for installation, retrieval defaults, credentials, and privacy limits.
+[`search`](../src/search.ts) with `effort: "thorough"` enables opt-in concurrent retrieval, not a long-running research agent. External classifier judgment is a second opt-in, with Jev as the default model. Thorough searches use it when enabled; fast web search may use the separate off-topic fallback check. See the [package README](../README.md) for installation, retrieval defaults, credentials, and privacy limits.
 
 ## Enable multi-source search
 
@@ -16,11 +16,11 @@ Call `search` with a query, scope, and thorough effort:
 { "query": "AbortSignal.timeout", "scope": "both", "effort": "thorough" }
 ```
 
-`web` consults eligible Exa/Parallel sources and Brave when a key is present; Jina is extraction-only and is never a search source; `code` consults eligible grep.app/Sourcegraph/GitHub sources; `both` sends the same query to both families. URL extraction is a separate `search({urls: [...]})` operation and does not fan out. Use identifiers/snippets rather than prose for code or mixed scope. Without retrieval keys, Exa, Parallel native MCP, grep.app, and Sourcegraph remain eligible. Check `/mcp` for native connection status; a same-name `pi_web_search_parallel` entry in `mcp.json` overrides the package server. Pi SDK embeddings must load Pi’s MCP extension and call `bindExtensions()` for native Parallel retrieval; codemode is optional (see the README).
+`web` consults eligible Exa/Parallel sources and Brave when a key is present; Jina is extraction-only and is never a search source; `code` consults eligible grep.app/Sourcegraph/GitHub sources; `both` sends the same query to both families. URL extraction is a separate `search({urls: [...]})` operation and does not fan out. Use identifiers/snippets rather than prose for code or mixed scope. Without retrieval keys, Exa, Parallel, grep.app, and Sourcegraph remain eligible. The extension connects directly to Parallel. View the configured order and account status in `/web-search`.
 
 Thorough retrieval appends family defaults to configured preferences, then runs at most two available transports per family concurrently (at most four for mixed scope). Empty fallback arrays do not exclude providers. Successful responses are merged; citation URLs and exact duplicate URL/passage/type evidence are deduplicated. Different passages, query strings, code anchors, and search-versus-fetch evidence stay distinct. After optional judgment, one global `maxResults` preview limit applies; additional admitted evidence can be read locally with `search({ref: "..."})`. Within a live operation deadline, one failed source becomes a warning if another succeeds. All-source failure, caller cancellation, or a shared deadline expiring during retrieval fails the call, even after a sibling succeeded. Coverage is not agreement analysis or proof of exhaustive search.
 
-The single `search` tool is always registered. Thorough execution checks the current opt-in: disabling it takes effect on the next call. The settings report reads configuration; it is not a provider-health test. Reload after provider-registration changes so native MCP connections match the new configuration.
+The single `search` tool is always registered. Thorough execution checks the current opt-in: disabling it takes effect on the next call. The settings report reads configuration; it is not a provider-health test.
 
 ## Enable external judgment
 
@@ -69,7 +69,7 @@ All fields are optional. This block shows the defaults; it deliberately leaves b
 
 | Field | Behavior |
 | --- | --- |
-| `enabled` | Only literal `true` enables judgment. Other values leave it off. Research must also be enabled and the call must request thorough effort; fast web/code searches never classify. |
+| `enabled` | Only literal `true` enables judgment. Other values leave it off. Research must also be enabled and the call must request thorough effort. The separate `web.fallbackOnOffTopic` check only gates fast web fallback. |
 | `provider` | Exact Pi classifier provider; defaults to `vercel-ai-gateway` only when both provider and model are omitted. Explicit empty/partial pins stay unpinned. |
 | `model` | Exact Pi catalog identifier for that provider; defaults to `typesafe-ai/jev` only when both provider and model are omitted. No alias remapping or runtime model fallback. An incomplete or unavailable explicit pair returns unjudged evidence with a warning. |
 | `weights.answers` | Weight for answer relevance. |
@@ -84,7 +84,7 @@ There is no `classifier.timeoutMs` config field. The classifier has a fixed **8,
 
 ## Pi classifier ownership
 
-This package never sends a classifier HTTP request or resolves classifier credentials. It calls `findOfType("classifier", provider, model)`, checks that exact pair in `getAvailableOfType()`, then `classify()`. The default pair is `vercel-ai-gateway/typesafe-ai/jev`. Explicit pins are exact: there is no gateway ladder or local→cloud fallback. Authenticate in Pi; billing follows the pinned provider. Classifier credentials belong to Pi, not this package. Old `jev` blocks and `classifier.backend` are rejected; there are no compatibility aliases. Missing pin, unavailable model, malformed answers, provider failure, or a classifier deadline leave retrieval unchanged with a warning; caller abort remains fatal. Pi classifier usage is attached to the tool result; nested MCP usage is counted separately.
+This package never sends a classifier HTTP request or resolves classifier credentials. It calls `findOfType("classifier", provider, model)`, checks that exact pair in `getAvailableOfType()`, then `classify()`. The default pair is `vercel-ai-gateway/typesafe-ai/jev`. Explicit pins are exact: there is no gateway ladder or local→cloud fallback. Authenticate in Pi; billing follows the pinned provider. Classifier credentials belong to Pi, not this package. Old `jev` blocks and `classifier.backend` are rejected; there are no compatibility aliases. Missing pin, unavailable model, malformed answers, provider failure, or a classifier deadline leave retrieval unchanged with a warning; caller abort remains fatal. Pi classifier usage is attached to the tool result.
 
 ## Outcomes and limits
 

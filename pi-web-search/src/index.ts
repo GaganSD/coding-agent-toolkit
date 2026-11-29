@@ -1,10 +1,9 @@
 import { VERSION, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { handleWebSearchCommand, WEB_SEARCH_COMMAND, webSearchCompletions } from "./command.ts";
 import { enableStoredCredentials } from "./env.ts";
-import { SearchOutputSchema, type WebSearchDetails } from "./format.ts";
-import { maybeShowWelcome } from "./welcome.ts";
 import { evidenceOwner, evidenceStore } from "./evidence.ts";
 import { clearRetrievalCache } from "./providers/reuse.ts";
+import { SearchOutputSchema, type WebSearchDetails } from "./format.ts";
 import { SearchSchema, search } from "./search.ts";
 import { renderCall, renderResult, type TranscriptState } from "./ui/transcript.ts";
 
@@ -26,7 +25,10 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 	enableStoredCredentials();
 
 	pi.on("session_start", async (event, ctx) => {
-		if (event.reason !== "fork") await maybeShowWelcome(ctx);
+		if (event.reason !== "fork") {
+			const { maybeShowWelcome } = await import("./welcome.ts");
+			await maybeShowWelcome(ctx);
+		}
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
@@ -36,15 +38,13 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 
 	pi.registerTool<typeof SearchSchema, WebSearchDetails, TranscriptState>({
 		name: "search",
+		description: "Search public web/code, fetch URLs, or read stored evidence refs.",
 		label: "Search",
-		description:
-			"Search public web/code, fetch URLs, or read stored evidence refs.",
-		promptSnippet:
-			"Public web/code search, URL reading, and local evidence continuation.",
+		promptSnippet: "Public web/code search, URL reading, and local evidence continuation.",
 		promptGuidelines: [
-			"Supply exactly one of `query`, `urls`, or `ref`; refs read stored evidence without network access.",
-			"Use `scope: \"code\"` for public identifiers/snippets (`repo:` and `language:` filters); use local `rg` for workspace files.",
-			"`effort: \"thorough\"` enables opt-in multi-source retrieval; `scope: \"both\"` implies thorough.",
+			"Supply one of `query`, `urls`, or `ref`; ref reads stay offline.",
+			"Use code scope for public code (repo:, language:, library:); use local rg for workspace files.",
+			"Thorough opts into multi-source retrieval; both implies thorough.",
 		],
 		parameters: SearchSchema,
 		outputSchema: SearchOutputSchema,
