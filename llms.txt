@@ -9,10 +9,14 @@ Packages and mods live at the repository root, not under `packages/`. Pi extensi
 - [Root README](README.md): Pi extensions and Herdr mods at a glance, per-request token cost, benchmarks, installation
 - [npm downloads](https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json): combined monthly npm downloads for all five Pi extensions, with exact count and date range (JSON, refreshed daily)
 - [Slate README](pi-slate/README.md): TUI setup, commands, themes, composer keys
-- [Ask README](pi-ask/README.md): `ask_user` contract, commands, TUI-only behavior
-- [Automode README](pi-automode/README.md): permission gate, commands, rules, verified launcher, classifier review
-- [Subagents README](pi-subagents/README.md): delegation contract and benchmarks
-- [Web Search README](pi-web-search/README.md): tools, native Parallel MCP, optional Pi-hosted Jev classifier, config, credentials, limits
+- [Ask README](pi-ask/README.md): `ask_user` contract and commands
+- [Ask reference](pi-ask/docs/reference.md): background queue, expiry, skip and cancel, journal, config
+- [Automode README](pi-automode/README.md): permission gate, commands, decision models, verified launcher
+- [Automode docs](pi-automode/docs/rules.md): rules and pattern syntax, plus decision models and settings in the same folder
+- [Subagents README](pi-subagents/README.md): delegation overview and benchmarks
+- [Subagents reference](pi-subagents/docs/reference.md): templates, models, workspaces, navigation, usage
+- [Web Search README](pi-web-search/README.md): search tool, sources, benchmarks, ranking, data handling
+- [Web Search configuration](pi-web-search/docs/configuration.md): config, credentials, providers, limits, data handling
 - [Web Search research](pi-web-search/docs/research.md): opt-in multi_search and Jev
 
 ## Pi extensions
@@ -27,7 +31,8 @@ Packages and mods live at the repository root, not under `packages/`. Pi extensi
 ## Herdr mods
 
 - [Insights installation](herdr-insights/INSTALL.md): agent installation steps and completion criteria
-- [Insights README](herdr-insights/README.md): installation, settings, privacy, development, uninstallation
+- [Insights README](herdr-insights/README.md): installation, use, privacy
+- [Insights Codex accounting](docs/herdr-insights-codex-accounting.md): how Codex usage is counted and known limits
 - [Insights recipe](herdr-insights/RECIPE.md): native mod specification, architecture, rebuild requirements
 - [Insights manifest](herdr-insights/package.json): local install and uninstall scripts; not published on npm
 - [Insights development](docs/herdr-insights-development.md): tests and opt-in native release validation

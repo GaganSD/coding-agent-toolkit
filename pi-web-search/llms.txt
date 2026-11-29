@@ -6,7 +6,8 @@ This file is a navigation index for agents, not an API specification. Paths are 
 
 ## Documentation
 
-- [Package README](README.md): install, unified schema, defaults, optional setup, config, and code-search notes.
+- [Package README](README.md): install, schema, sources, benchmarks, ranking.
+- [Configuration](docs/configuration.md): config, credentials, providers, limits, data handling.
 - [Efficiency and continuation](docs/efficiency.md): URL-only fetch, local evidence refs, preview budgets, reuse/cooldowns, and context benchmarks.
 - [Multi-source search and Jev](docs/research.md): judgment settings, exact Pi classifier pin, and fail-open behavior.
 
