@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0
+
 - Read HTML, text, and public GitHub pages directly, with an optional Jina Reader fallback. PDFs are unsupported.
 - Search up to three queries per call with web recency and domain filters; previews select query-relevant passages.
 - Add Context7 versioned documentation and optional off-topic fallback for fast web search.
