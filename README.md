@@ -19,7 +19,7 @@ All extensions need Pi Coding Agent `>=1.0.0`. Each one lists how many tokens it
 
 Minimal terminal UI for Pi Coding Agent, with split sidebars, media previews and near-native performance.
 
-**0 tokens** added to every request.
+_(0 tokens overhead)_
 
 ```bash
 pi install npm:pi-slate
@@ -46,7 +46,7 @@ Scrolling a 3,000-message session with every Slate surface on, both at rest and 
 
 Tiny subagent harness with over 80% less token overhead, built to stay token-efficient with newer LLMs.
 
-**1,123 tokens** added to every request.
+_(1,123 tokens overhead)_
 
 ```bash
 pi install npm:@gagansd/pi-subagents
@@ -68,7 +68,7 @@ Benchmarked with the most popular subagent package, `pi-subagents`, on five mult
 
 Cited web and code search that works without API keys, with optional result ranking.
 
-**383 tokens** added to every request.
+_(383 tokens overhead)_
 
 ```bash
 pi install npm:@gagansd/pi-web-search
@@ -92,7 +92,7 @@ Compared with the most popular web access package, `npm:pi-web-access`, on the s
 
 An interactive TUI tool that lets the agent ask you before it decides.
 
-**519 tokens** added to every request.
+_(519 tokens overhead)_
 
 ```bash
 pi install npm:@gagansd/pi-ask
@@ -106,7 +106,7 @@ pi install npm:@gagansd/pi-ask
 
 Permission gate for Pi Coding Agent: command/path rules, optional thresholded safety review, local approvals, and protected-path blocks using SystemOne models and deterministic rules.
 
-**0 tokens** added to every request.
+_(0 tokens overhead)_
 
 ```bash
 pi install npm:@gagansd/pi-automode
