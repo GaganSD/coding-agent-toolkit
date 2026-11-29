@@ -2,10 +2,6 @@
 
 <p align="center">Tiny subagent harness for Pi Coding Agent with over 80% less token overhead.</p>
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/@gagansd/pi-subagents"><img src="https://img.shields.io/npm/v/@gagansd/pi-subagents.svg" alt="npm version" /></a>
-  <a href="https://github.com/GaganSD/coding-agent-toolkit/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
-</p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/docs/images/subagents-flow.svg?sanitize=true" alt="pi-subagents flow: the agent starts one run of 1 to 4 tasks. Each task runs as a sub-agent in inspect mode (read-only) or edit mode (shell and write). The agent wakes once with all reports. You can open, steer, reply to, or stop any sub-agent with /subagents." width="800" /></p>
 
