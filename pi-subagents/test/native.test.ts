@@ -335,9 +335,20 @@ test("real SDK: unconfirmed startup cleanup blocks launches, even after extensio
   t.mock.method(AgentSession.prototype, "dispose", function (this: AgentSession) {
     dispose.call(this); throw new Error("Startup disposal unconfirmed");
   });
+  const fence = Symbol.for("@gagansd/pi-subagents/cleanup-unknown");
+  const previousFence = Object.getOwnPropertyDescriptor(globalThis, fence);
   const previousDir = process.env.PI_CODING_AGENT_DIR;
+  const shutdowns: (() => Promise<void>)[] = [];
+  t.after(async () => {
+    const results = await Promise.allSettled(shutdowns.map(shutdown => shutdown()));
+    if (previousFence) Object.defineProperty(globalThis, fence, previousFence);
+    else Reflect.deleteProperty(globalThis, fence);
+    if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousDir;
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  });
+  Reflect.deleteProperty(globalThis, fence);
   process.env.PI_CODING_AGENT_DIR = f.agentDir;
-  t.after(() => { if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousDir; });
   const ctx = { cwd: f.cwd, mode: "tui", isProjectTrusted: () => true, modelRegistry: new ModelRegistry(f.runtime),
     scopedModels: [], sessionManager: SessionManager.inMemory(f.cwd), ui: { setWidget() {} },
   } as unknown as ExtensionToolContext;
@@ -351,7 +362,7 @@ test("real SDK: unconfirmed startup cleanup blocks launches, even after extensio
       getThinkingLevel: () => "off", appendEntry() {}, sendMessage: (msg: { content: string }) => notices.push(msg.content),
     } as unknown as ExtensionAPI);
     const shutdown = hooks.get("session_shutdown")!;
-    t.after(shutdown);
+    shutdowns.push(shutdown);
     return { shutdown, execute: (input: unknown) => tool.execute("fixture", input, undefined, undefined, ctx) };
   }
   const first = load(register);
