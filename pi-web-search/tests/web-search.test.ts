@@ -9,7 +9,7 @@ import type {
 	AgentToolResult,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import type { WebSearchDetails } from "../src/format.ts";
+import { SearchOutputSchema, type WebSearchDetails } from "../src/format.ts";
 import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 import type { SearchTransport } from "../src/providers/index.ts";
 import { type StreamResult, providerError } from "../src/providers/types.ts";
@@ -67,6 +67,10 @@ async function assertToolError(
 	assert.equal(result.isError, true);
 	assert.ok(result.details.error);
 	assert.equal(check(result.details.error), true);
+	assert.equal(Check(SearchOutputSchema, result.structuredContent), true);
+	const data = result.structuredContent as { status: string; error?: WebSearchDetails["error"] };
+	assert.equal(data.status, "error");
+	assert.deepEqual(data.error, JSON.parse(JSON.stringify(result.details.error)));
 }
 
 function recordingTransport(

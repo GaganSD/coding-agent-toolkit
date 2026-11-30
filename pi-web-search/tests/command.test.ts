@@ -7,50 +7,18 @@ import type { WebSearchPanel } from "../src/ui/panel.ts";
 import { bindings, plainTheme, terminal } from "./fixtures/panel.ts";
 
 import {
-	parseWebSearchArgs,
-	webSearchCompletions,
-	WEB_SEARCH_USAGE,
-} from "../src/command.ts";
-import {
 	disableStoredCredentials,
 	enableStoredCredentials,
 } from "../src/env.ts";
 import webSearchExtension from "../src/index.ts";
 import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 
-test("parseWebSearchArgs routes menu, provider, classifier, and compat pins", () => {
-	assert.deepEqual(parseWebSearchArgs(""), { kind: "menu" });
-	assert.deepEqual(parseWebSearchArgs("status"), { kind: "status" });
-	assert.deepEqual(parseWebSearchArgs("provider"), { kind: "provider" });
-	assert.deepEqual(parseWebSearchArgs("provider exa"), { kind: "provider", id: "exa" });
-	assert.deepEqual(parseWebSearchArgs("provider github remove"), { kind: "usage" });
-	assert.deepEqual(parseWebSearchArgs("classifier"), { kind: "classifier", action: "pick" });
-	assert.deepEqual(parseWebSearchArgs("classifier none"), { kind: "classifier", action: "off" });
-	assert.deepEqual(parseWebSearchArgs("classifier typesafe/jev-latest"), {
-		kind: "classifier",
-		action: { provider: "typesafe", id: "jev-latest" },
-	});
-	assert.deepEqual(parseWebSearchArgs("off"), { kind: "classifier", action: "off" });
-	assert.deepEqual(parseWebSearchArgs("openrouter/~typesafe/jev-latest"), { kind: "usage" });
-	assert.deepEqual(parseWebSearchArgs("accidentally-pasted-secret"), { kind: "usage" });
-	assert.deepEqual(parseWebSearchArgs("provider exa sk-secret"), { kind: "usage" });
-	assert.deepEqual(parseWebSearchArgs("abcd efgh"), { kind: "usage" });
-});
-
-test("completions cover the new command surface", () => {
-	assert.deepEqual(webSearchCompletions("").map((item) => item.value), [
-		"status", "provider", "classifier", "on", "off",
-	]);
-	assert.deepEqual(webSearchCompletions("pro").map((item) => item.value), ["provider"]);
-	assert.deepEqual(webSearchCompletions("provider ").map((item) => item.value), [
-		"exa", "parallel", "grep", "sourcegraph", "github", "brave", "context7",
-	]);
-	assert.deepEqual(webSearchCompletions("provider github ").map((item) => item.value), []);
-	assert.deepEqual(webSearchCompletions("classifier ").map((item) => item.value), ["none"]);
-});
-
-interface Harness {
+interface Command {
 	handler: (args: string, ctx: CommandCtx) => Promise<void>;
+	getArgumentCompletions: (prefix: string) => Array<{ value: string }>;
+}
+
+interface Harness extends Command {
 	messages: Array<{ customType: string; content: string }>;
 	dir: string;
 }
@@ -82,21 +50,19 @@ async function withCommand(
 	process.env.PI_CODING_AGENT_DIR = dir;
 	await writeFile(join(dir, "auth.json"), JSON.stringify(storedAuth));
 	const messages: Harness["messages"] = [];
-	const commands: Array<{ name: string; handler: Harness["handler"] }> = [];
+	const commands: Array<{ name: string } & Command> = [];
 	webSearchExtension({
 		on: () => () => {},
 		registerMcpServer: () => {},
 		sendMessage: (message: Harness["messages"][number]) => messages.push(message),
 		registerTool: () => {},
-		registerCommand: (name: string, options: { handler: Harness["handler"] }) => {
-			commands.push({ name, handler: options.handler });
-		},
+		registerCommand: (name: string, options: Command) => { commands.push({ name, ...options }); },
 	} as never);
 	enableStoredCredentials(join(dir, "auth.json"));
 	try {
 		const command = commands.find((entry) => entry.name === "web-search");
 		assert.ok(command);
-		await run({ handler: command.handler, messages, dir });
+		await run({ ...command, messages, dir });
 	} finally {
 		disableStoredCredentials();
 		if (previous === undefined) delete process.env[CONFIG_PATH_ENV_VAR];
@@ -107,6 +73,15 @@ async function withCommand(
 	}
 }
 
+test("the registered command completes subcommands and provider names, not key arguments", () => withCommand(async ({ getArgumentCompletions }) => {
+	const values = (prefix: string) => getArgumentCompletions(prefix).map(({ value }) => value);
+	assert.deepEqual(values(""), ["status", "provider", "classifier", "on", "off"]);
+	assert.deepEqual(values("pro"), ["provider"]);
+	assert.deepEqual(values("provider "), ["exa", "parallel", "grep", "sourcegraph", "github", "brave", "context7"]);
+	assert.deepEqual(values("provider github "), []);
+	assert.deepEqual(values("classifier "), ["none"]);
+}));
+
 test("one custom panel opens Accounts first, then Search, and honors subcommand focus", async () => {
 	await withCommand(async ({ handler }) => {
 		const focused: string[] = [];
@@ -114,13 +89,14 @@ test("one custom panel opens Accounts first, then Search, and honors subcommand 
 			theme: plainTheme, notify: () => assert.fail("unexpected notification"),
 			custom: async (factory) => {
 				const panel = factory(terminal, plainTheme, bindings(), () => {});
-				focused.push(panel.selected);
-				assert.match(panel.render(88).join("\n"), /Settings [0-9]+\/11/);
+				const marked = /^│\s+› (Web search|Code search|Exa|Parallel|Classifier)\b/m.exec(panel.render(88).join("\n"));
+				assert.ok(marked, "the focused setting is visible");
+				focused.push(marked[1]);
 				await panel.handleInput("\x1b");
 			},
 		} };
-		for (const args of ["", "", "provider parallel", "provider grep", "classifier"]) await handler(args, ctx);
-		assert.deepEqual(focused, ["exa", "web", "parallel", "code", "classifier"]);
+		for (const args of ["", "", "provider", "provider exa", "provider parallel", "provider grep", "classifier"]) await handler(args, ctx);
+		assert.deepEqual(focused, ["Exa", "Web search", "Exa", "Exa", "Parallel", "Code search", "Classifier"]);
 	});
 });
 
@@ -132,20 +108,22 @@ test("a remove argument is usage and does not change auth.json", async () => {
 		});
 		const auth = JSON.parse(await readFile(join(dir, "auth.json"), "utf8"));
 		assert.deepEqual(auth.parallel, { type: "api_key", key: "keep-parallel" });
-		assert.equal(messages[0]?.content, WEB_SEARCH_USAGE);
+		assert.match(messages[0]?.content ?? "", /^Usage: \/web-search/);
 	}, { parallel: { type: "api_key", key: "keep-parallel" } });
 });
 
-test("a pasted key after provider is usage, not storage", async () => {
+test("a pasted key is neither echoed nor stored as a command argument", async () => {
 	await withCommand(async ({ handler, dir }) => {
-		let report = "";
-		await handler("provider exa pasted-secret", {
-			mode: "tui", hasUI: true,
-			ui: { notify: (message) => { report = message; } },
-		});
-		assert.equal(report, WEB_SEARCH_USAGE);
-		assert.doesNotMatch(report, /pasted-secret/);
-		assert.deepEqual(JSON.parse(await readFile(join(dir, "auth.json"), "utf8")), {});
+		for (const args of ["pasted-secret", "provider exa pasted-secret"]) {
+			let report = "";
+			await handler(args, {
+				mode: "tui", hasUI: true,
+				ui: { notify: (message) => { report = message; } },
+			});
+			assert.match(report, /^Usage: \/web-search/);
+			assert.doesNotMatch(report, /pasted-secret/);
+			assert.deepEqual(JSON.parse(await readFile(join(dir, "auth.json"), "utf8")), {});
+		}
 	});
 });
 
@@ -180,14 +158,16 @@ test("pinning a classifier without credentials keeps Thorough off and gives the 
 });
 
 test("enabling Thorough shows login for the default classifier selected by the command", async () => {
-	await withCommand(async ({ handler }) => {
+	await withCommand(async ({ handler, dir }) => {
 		let report = "", checked = "";
 		await handler("on", {
 			mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } },
 			modelRegistry: { getAvailableOfType: async () => [], getProviderAuthStatus: (provider: string) => { checked = provider; return { configured: false }; } },
 		});
-		assert.ok(checked);
-		assert.ok(report.includes(`▲ Run /login ${checked} to use this`));
+		const config = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
+		assert.equal(config.research.enabled, true);
+		assert.equal(checked, "vercel-ai-gateway");
+		assert.match(report, /▲ Run \/login vercel-ai-gateway to use this/);
 		assert.doesNotMatch(report, /Turn on Multi-source/);
 	});
 });

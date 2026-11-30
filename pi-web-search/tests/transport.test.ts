@@ -48,19 +48,20 @@ test("postJson rejects a response body over the byte cap", async () => {
 	);
 });
 
-test("postJson streams and caps a real Response body", async () => {
-	const big = "x".repeat(64);
-	await assert.rejects(
-		postJson("https://x.test", {
-			body: {},
-			maxResponseBytes: 16,
-			fetchImpl: () => Promise.resolve(new Response(big) as ResponseLike),
-		}),
-		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "parse_error");
-			return true;
+test("postJson caps streamed bytes and cancels an oversized body before EOF", async () => {
+	let cancelled = false;
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			// The JSON fits the character limit but exceeds it in UTF-8 bytes.
+			controller.enqueue(new TextEncoder().encode(JSON.stringify("é".repeat(12))));
 		},
-	);
+		cancel() { cancelled = true; },
+	});
+	await assert.rejects(postJson("https://x.test", {
+		body: {}, maxResponseBytes: 16, timeoutMs: 500,
+		fetchImpl: async () => new Response(body),
+	}), { code: "parse_error", message: /byte response cap/ });
+	assert.equal(cancelled, true);
 });
 
 // --- SSE: correlated replies need not wait for the stream to close ----------
@@ -183,7 +184,8 @@ test("postSseJson waits for a full frame rather than accepting partial SSE data"
 	assert.equal(cancelled, true);
 });
 
-test("postSseJson handles comments, malformed frames and multiline or bare JSON replies", async () => {
+test("postSseJson skips keepalives and malformed frames, then accepts multiline or bare JSON", async () => {
+	// Some upstream servers omit the data: prefix on otherwise valid frames.
 	for (const reply of [
 		'event: message\ndata: {"id":7,\ndata: "result":{}}\n\n',
 		'event: message\n{"id":7,"result":{}}\n\n',
@@ -305,24 +307,7 @@ async function initializedClient(
 	return client;
 }
 
-test("mcp correlates the reply id and tolerates a trailing notification", async () => {
-	const { fetchImpl } = mcpFetch(({ method }) => {
-		if (method === "initialize") return INIT_FRAME;
-		if (method === "notifications/initialized") return "";
-		// tools/call: a progress notification follows the real reply.
-		return frame({ jsonrpc: "2.0", method: "notifications/progress", params: {} }) +
-			frame({
-				jsonrpc: "2.0",
-				id: 2,
-				result: { content: [{ type: "text", text: "the answer" }] },
-			});
-	});
-
-	const client = await initializedClient(fetchImpl);
-	assert.equal(await client.callTool("t", {}), "the answer");
-});
-
-test("mcp preserves tool replies and RPC errors on open SSE streams", async () => {
+test("mcp selects matching replies and errors over unrelated frames on open SSE streams", async () => {
 	for (const reply of [
 		{ result: { content: [{ type: "text", text: "the answer" }] } },
 		{ error: { code: -32603, message: "internal error" } },
@@ -335,7 +320,11 @@ test("mcp preserves tool replies and RPC errors on open SSE streams", async () =
 			fetchImpl: (url, init) => {
 				const request = JSON.parse(init.body ?? "{}") as { method?: string; id?: number };
 				return request.method === "tools/call"
-					? Promise.resolve(openSseResponse([frame({ jsonrpc: "2.0", id: request.id, ...reply })], () => {
+					? Promise.resolve(openSseResponse([
+						frame({ jsonrpc: "2.0", id: 999, result: { content: [{ type: "text", text: "wrong answer" }] } }) +
+						frame({ jsonrpc: "2.0", id: request.id, ...reply }) +
+						frame({ jsonrpc: "2.0", method: "notifications/progress", params: {} }),
+					], () => {
 						cancelled = true;
 						return new Promise(() => {});
 					}))
@@ -373,18 +362,16 @@ test("mcp fails as parse_error when no reply matches the request id", async () =
 	});
 });
 
-test("mcp rejects a null result as parse_error", async () => {
-	const { fetchImpl } = mcpFetch(({ method }) => {
-		if (method === "initialize") return INIT_FRAME;
-		if (method === "notifications/initialized") return "";
-		return frame({ jsonrpc: "2.0", id: 2, result: null });
-	});
-
-	const client = await initializedClient(fetchImpl);
-	await assert.rejects(client.callTool("t", {}), (error: unknown) => {
-		assert.equal((error as { code: string }).code, "parse_error");
-		return true;
-	});
+test("mcp rejects missing, null and non-object tool results", async () => {
+	for (const result of [undefined, null, 42]) {
+		const { fetchImpl } = mcpFetch(({ method }) => {
+			if (method === "initialize") return INIT_FRAME;
+			if (method === "notifications/initialized") return "";
+			return frame({ jsonrpc: "2.0", id: 2, result });
+		});
+		const client = await initializedClient(fetchImpl);
+		await assert.rejects(client.callTool("t", {}), { code: "parse_error" });
+	}
 });
 
 test("mcp retains a structured-only tool result", async () => {

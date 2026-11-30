@@ -30,10 +30,9 @@ const METADATA_MAX_CHARS = 1_000;
 const METADATA_TOTAL_CHARS = 16_000;
 const WARNINGS_TOTAL_CHARS = 8_000;
 
-/** Heading text of each rendered section, exported so tests can assert on them. */
-export const RESULTS_HEADING = "## Results";
-export const SOURCES_HEADING = "## Sources";
-export const WARNINGS_HEADING = "## Warnings";
+const RESULTS_HEADING = "## Results";
+const SOURCES_HEADING = "## Sources";
+const WARNINGS_HEADING = "## Warnings";
 
 const ProviderSchema = Type.Union([
 	Type.Literal("exa"), Type.Literal("parallel"), Type.Literal("grep"), Type.Literal("sourcegraph"),

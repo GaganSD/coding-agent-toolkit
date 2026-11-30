@@ -6,12 +6,11 @@ import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { CREDENTIAL_ENV_ALIASES, disableStoredCredentials, enableStoredCredentials, removeApiKey, storeApiKey } from "../src/env.ts";
 import { resolveSettings, saveSearchSetting, type SearchSettingEdit } from "../src/providers/config.ts";
-import { checkApiKey, PROVIDER_AUTH, type KeyCheck } from "../src/ui/accounts.ts";
+import { checkApiKey, type KeyCheck } from "../src/ui/accounts.ts";
 import { editorInvocation, WebSearchPanel, type PanelContext, type PanelRow } from "../src/ui/panel.ts";
 import { bindings, plainTheme, terminal } from "./fixtures/panel.ts";
 import { parallelHttp } from "./fixtures/parallel-http.ts";
 import { withFileLock } from "../src/file-write.ts";
-import { providerName } from "../src/ui/provider-names.ts";
 
 const [up, down, right, enter, esc, del, left] = ["\x1b[A", "\x1b[B", "\x1b[C", "\r", "\x1b", "\x1b[3~", "\x1b[D"];
 const screen = (panel: WebSearchPanel, width = 88) => panel.render(width).join("\n");
@@ -540,18 +539,9 @@ test("grouped provider options leave keyless rows quiet and align keyed status g
 	assert.match(pane().join("\n"), /── Keyless.*\n.*› Exa.*current.*\n.*Parallel.*\n.*── Needs a key.*\n.*Brave.*○ No key/s);
 	assert.doesNotMatch(pane().find((line) => line.includes("Parallel"))!, /●|○|works without a key/i);
 	assert.equal(column(pane().find((line) => line.includes("› Exa"))!, "Exa"), column(pane().find((line) => line.includes("● Ready"))!, "●"));
-	// Simulate a second keyed web provider without changing production routing.
-	const prior = PROVIDER_AUTH.parallel;
-	PROVIDER_AUTH.parallel = "required";
-	try {
-		const connected = pane().find((line) => line.includes("Parallel"))!;
-		const missing = pane().find((line) => line.includes("Brave"))!;
-		assert.match(connected, /● Connected/);
-		assert.equal(column(connected, "●"), column(missing, "○"));
-		await panel.handleInput(down);
-		assert.match(pane().join("\n"), /› Parallel/);
-		assert.doesNotMatch(pane().join("\n"), /› ──/);
-	} finally { PROVIDER_AUTH.parallel = prior; }
+	await press(panel, down, down);
+	assert.match(pane().join("\n"), /› Brave.*○ No key/);
+	assert.doesNotMatch(pane().join("\n"), /› ──/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) {
 		assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	}
@@ -658,30 +648,16 @@ test("focus changes do not move content in any right pane, including classifier 
 	assert.match(screen(single, 50), /› Backup/);
 }));
 
-test("wide provider names cannot hide the aligned status glyphs or GitHub's current marker", () => isolated(async ({ auth, config, make }) => {
-	await writeFile(auth, '{"parallel":{"type":"api_key","key":"fixture"},"github":{"type":"api_key","key":"fixture"}}');
+test("the current GitHub option keeps its status and marker in narrow and wide layouts", () => isolated(async ({ auth, config, make }) => {
 	await writeFile(config, '{"code":{"provider":"github"}}');
-	const original = providerName.exa, authKind = PROVIDER_AUTH.parallel;
-	providerName.exa = "界".repeat(24);
-	PROVIDER_AUTH.parallel = "required";
-	try {
+	for (const [key, status] of [[undefined, "○ No key"], ["fixture-github", "● Connected"]] as const) {
+		await writeFile(auth, JSON.stringify(key ? { github: { type: "api_key", key } } : {}));
 		for (const [width, rows] of [[100, 30], [70, 20], [50, 6]]) {
-			const panel = await make("web", { rows });
-			await press(panel, right, down);
-			const lines = () => panel.render(width).map((line) => width >= 68 ? line.split("│")[2] ?? "" : line);
-			const connected = lines().find((line) => /Parallel.*● Connected/.test(line))!;
-			assert.ok(connected, `Missing connected status at ${width}×${rows}`);
-			await panel.handleInput(down);
-			const missing = lines().find((line) => /Brave.*○ No key/.test(line))!;
-			assert.ok(missing, `Missing no-key status at ${width}×${rows}`);
-			assert.equal(visibleWidth(connected.slice(0, connected.indexOf("●"))), visibleWidth(missing.slice(0, missing.indexOf("○"))));
-			const code = await make("code", { rows });
-			await code.handleInput(right);
-			assert.match(screen(code, width), /› GitHub\s+● Connected\s+current/u);
+			const panel = await make("code", { rows });
+			await panel.handleInput(right);
+			assert.match(screen(panel, width), new RegExp(`› GitHub\\s+${status}\\s+current`, "u"), `${width}×${rows}`);
+			assert.doesNotMatch(screen(panel, width), /fixture-github/);
 		}
-	} finally {
-		providerName.exa = original;
-		PROVIDER_AUTH.parallel = authKind;
 	}
 }));
 

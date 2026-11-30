@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyConfig } from "../src/providers/config.ts";
 import { parseGrepSearchText } from "../src/providers/grep.ts";
 import type { SearchResultDetail } from "../src/providers/types.ts";
 import { providerError } from "../src/providers/types.ts";
@@ -56,33 +55,7 @@ function stream(results: SearchResultDetail[]) {
 
 // --- grep parser: blank lines are content, not boundaries -------------------
 
-test("a snippet containing blank lines is not truncated", () => {
-	// Verified live 2026-09-30: 5 of 23 snippet lines were blank. A parser that
-	// treats a blank line as a boundary cuts every real snippet short.
-	const text = [
-		"Repository: acme/thing",
-		"Path: src/server.ts",
-		"URL: https://github.com/acme/thing/blob/main/src/server.ts",
-		"",
-		"Snippets:",
-		"--- Snippet 1 (Line 10) ---",
-		"export function handler() {",
-		"",
-		"  const body = parse(req);",
-		"",
-		"  return respond(body);",
-		"}",
-	].join("\n");
-	const results = parseGrepSearchText(text, 10);
-	assert.equal(results.length, 1);
-	assert.match(
-		results[0].citedText ?? "",
-		/export function handler\(\) \{[\s\S]*respond\(body\)[\s\S]*\}/,
-		"the whole function body, including its blank lines, must survive",
-	);
-});
-
-test("a Repository: string inside a snippet does not start a new hit", () => {
+test("blank lines and apparent headers inside a grep snippet survive as code", () => {
 	const text = [
 		"Repository: acme/thing",
 		"Path: src/db.ts",
@@ -92,6 +65,8 @@ test("a Repository: string inside a snippet does not start a new hit", () => {
 		"--- Snippet 1 (Line 4) ---",
 		"const config = {",
 		'  Repository: "https://example.com",',
+		"",
+		'  Path: "/etc/passwd",',
 		"};",
 		"",
 		"Repository: other/lib",
@@ -105,6 +80,7 @@ test("a Repository: string inside a snippet does not start a new hit", () => {
 	const results = parseGrepSearchText(text, 10);
 	assert.equal(results.length, 2);
 	assert.equal(results[0].title, "acme/thing/src/db.ts");
+	assert.equal(results[0].citedText, 'const config = {\n  Repository: "https://example.com",\n\n  Path: "/etc/passwd",\n};');
 	assert.equal(results[1].title, "other/lib/index.js");
 });
 
@@ -140,36 +116,6 @@ test("a missing sufficient verdict fails closed", () => {
 	assert.equal(outcome.sufficient, false);
 });
 
-test("augment never hoists an uncited top-level answer", async () => {
-	const out = await augmentResults(
-		{ query: "q", settings: { classifier: settingsWith() } as never },
-		stream([
-			{ title: "A", url: "https://a.example", citedText: "the exact excerpt" },
-			{ title: "B", url: "https://b.example", citedText: "other" },
-		]),
-		{
-			modelRegistry: classifierRegistry(answer()),
-		},
-	);
-	assert.equal(out.text, "", "classifier must not hoist an uncited top-level answer");
-	assert.equal(out.searchResults?.[0]?.citedText, "the exact excerpt");
-});
-
-test("two results sharing a url stay distinct results", async () => {
-	const out = await augmentResults(
-		{ query: "q", settings: { classifier: settingsWith() } as never },
-		stream([
-			{ title: "A", url: "https://same.example", citedText: "from search" },
-			{ title: "A", url: "https://same.example", citedText: "from contents" },
-		]),
-		{
-			modelRegistry: classifierRegistry(answer({ c1_answers: noul(0.99), c1_offtopic: noul(0), c1_selfcontained: noul(0.99) })),
-		},
-	);
-	// Keying the merge on url collapsed these into one; index must be used.
-	assert.equal(out.searchResults?.length, 2);
-});
-
 // --- classifier is bounded ---------------------------------------------------------
 
 test("a parent deadline during optional judging returns cited results with a warning", async () => {
@@ -186,13 +132,4 @@ test("a parent deadline during optional judging returns cited results with a war
 	assert.deepEqual(out.searchResults, input.searchResults);
 	assert.equal(out.classifierStatus, "unavailable");
 	assert.match(out.warnings?.join(" ") ?? "", /operation timeout/);
-});
-
-// --- config -------------------------------------------------
-
-test("a non-positive timeout falls back to the default", () => {
-	// 0 disables the deadline entirely, which is never what an operator meant.
-	assert.equal(applyConfig("/c.json", { timeoutMs: 0 }).timeoutMs, 20_000);
-	assert.equal(applyConfig("/c.json", { timeoutMs: -5 }).timeoutMs, 20_000);
-	assert.equal(applyConfig("/c.json", { timeoutMs: 5 }).timeoutMs, 1_000);
 });

@@ -37,7 +37,7 @@ function fakeClassifier(answers: Record<string, JudgeAnswer>, calls: { bodies: u
 		getAvailableOfType: async () => [model],
 		classify: async (_model: unknown, body: unknown) => {
 			calls.bodies.push(body);
-			return { stopReason: "stop", answers, usage };
+			return { stopReason: "stop", answers: { sufficient: scoreAnswer(0.9), ...answers }, usage };
 		},
 	} as unknown as Registry;
 }
@@ -141,6 +141,7 @@ test("a missing judgment never scores as perfect", () => {
 	// With no answers at all, nothing is suppressed and everything is kept.
 	assert.equal(outcome.results.length, 3);
 	assert.equal(outcome.suppressed, 0);
+	assert.equal(outcome.lowConfidence, true);
 	// A missing safety verdict degrades to "unverified", never to "cleared".
 	assert.equal(outcome.held, 3);
 	assert.match(outcome.warnings[0], /could not confidently clear 3 result/);
@@ -180,12 +181,14 @@ test("an uncertain safety verdict is kept but reported as unverified", () => {
 
 // --- augment orchestration --------------------------------------------------
 
-test("disabled judging never calls Pi", async () => {
+test("disabled judging keeps evidence without looking up a classifier", async (t) => {
 	const input = result([{ title: "A", url: "https://a.example", citedText: "alpha" }]);
-	const out = await augmentResults(request(settingsWith({ enabled: false })), input, {
-		modelRegistry: { classify: () => { throw new Error("should not classify"); } } as unknown as Registry,
-	});
+	const modelRegistry = fakeClassifier(goodFor(0));
+	const lookup = t.mock.method(modelRegistry, "findOfType");
+	const out = await augmentResults(request(settingsWith({ enabled: false })), input, { modelRegistry });
+	assert.equal(out.classifierStatus, "disabled");
 	assert.deepEqual(out.searchResults, input.searchResults);
+	assert.equal(lookup.mock.callCount(), 0);
 });
 
 test("missing Pi runtime fails open without checking package credentials", async () => {
@@ -215,30 +218,28 @@ test("classifier error fails open with warning", async () => {
 	assert.match(out.warnings?.join(" ") ?? "", /not authorized/);
 });
 
-test("an oversized judged set is skipped with a visible note", async () => {
+test("an oversized judged set is skipped with a visible note", async (t) => {
 	const input = result([{ title: "A", url: "https://a.example", citedText: "x".repeat(500) }]);
-	const out = await augmentResults(request(settingsWith({ maxStateChars: 100 })), input, {
-		modelRegistry: { classify: () => { throw new Error("should not classify"); } } as unknown as Registry,
-	});
-	assert.equal(out.searchResults?.length, 1);
-	assert.match(out.warnings?.join(" ") ?? "", /classifier skipped/);
+	const modelRegistry = fakeClassifier(goodFor(0));
+	const lookup = t.mock.method(modelRegistry, "findOfType");
+	const out = await augmentResults(request(settingsWith({ maxStateChars: 100 })), input, { modelRegistry });
+	assert.equal(out.classifierStatus, "skipped");
+	assert.deepEqual(out.searchResults, input.searchResults);
+	assert.match(out.warnings?.join(" ") ?? "", /exceeds 100 characters/);
+	assert.equal(lookup.mock.callCount(), 0);
 });
 
-test("augment preserves provider content and only reorders", async () => {
+test("one classifier request reorders cited evidence without replacing excerpts or dropping metadata", async () => {
 	const calls = { bodies: [] as unknown[] };
-	const input = result([
-		{ title: "A", url: "https://a.example", citedText: "alpha", pageAge: "2024" },
-		{ title: "B", url: "https://b.example", citedText: "beta", pageAge: "2025" },
-	]);
-	const out = await augmentResults(request(settingsWith()), input, {
-		modelRegistry: fakeClassifier({ ...goodFor(0), ...goodFor(1) }, calls),
+	const older = { title: "A", url: "https://a.example", citedText: "alpha", pageAge: "2024" };
+	const newer = { title: "B", url: "https://a.example", citedText: "beta", pageAge: "2025" };
+	const out = await augmentResults(request(settingsWith()), result([older, newer]), {
+		modelRegistry: fakeClassifier({ ...goodFor(0), ...goodFor(1), c0_answers: scoreAnswer(0.2) }, calls),
 	});
-	// The judge's projection must not erase provider metadata.
-	assert.deepEqual(out.searchResults?.map((r) => r.pageAge).sort(), ["2024", "2025"]);
-	// One batched request, not one per candidate.
+	assert.equal(out.classifierStatus, "ran");
+	assert.deepEqual(out.searchResults, [newer, older], "different excerpts at the same URL retain their metadata");
+	assert.equal(out.text, "", "judging must not hoist an uncited answer");
 	assert.equal(calls.bodies.length, 1);
-	const body = calls.bodies[0] as { questions: Record<string, unknown> };
-	assert.equal(Object.keys(body.questions).length, 9);
 });
 
 test("untrusted excerpt text is passed as data, never as instructions", async () => {
@@ -318,20 +319,22 @@ test("a hung optional classifier times out and keeps retrieved evidence", async 
 test("user abort during classification remains fatal", async () => {
 	const controller = new AbortController();
 	const modelRegistry = fakeClassifier(goodFor(0));
-	modelRegistry.classify = async () => new Promise(() => {});
+	let markStarted!: () => void;
+	const started = new Promise<void>((resolve) => { markStarted = resolve; });
+	modelRegistry.classify = async () => { markStarted(); return new Promise(() => {}); };
 	const pending = augmentResults({ ...request(settingsWith()), signal: controller.signal },
 		result([{ title: "A", url: "https://a.example", citedText: "alpha" }]),
 		{ modelRegistry, timeoutMs: 1000 });
+	await Promise.race([started, pending]);
 	controller.abort(new Error("cancelled"));
 	await assert.rejects(pending, (error: { code?: string }) => error.code === "aborted");
 });
 
-test("an empty result set skips classification without disabling it", async () => {
-	let calls = 0;
-	const out = await augmentResults(request(settingsWith()), result([]), {
-		modelRegistry: { classify: () => { calls++; throw new Error("should not classify"); } } as unknown as Registry,
-	});
+test("an empty result set skips classification without disabling it", async (t) => {
+	const modelRegistry = fakeClassifier(goodFor(0));
+	const lookup = t.mock.method(modelRegistry, "findOfType");
+	const out = await augmentResults(request(settingsWith()), result([]), { modelRegistry });
 	assert.deepEqual(out.searchResults, []);
 	assert.equal(out.classifierStatus, "skipped");
-	assert.equal(calls, 0);
+	assert.equal(lookup.mock.callCount(), 0);
 });

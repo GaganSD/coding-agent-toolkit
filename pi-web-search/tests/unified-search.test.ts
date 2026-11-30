@@ -203,7 +203,7 @@ test("off-topic fallback honors the classifier state cap", () => withSettings({
 	assert.equal(calls, 0);
 }));
 
-test("off-topic classifier timeout preserves retrieved evidence and prevents fallback", async () => {
+test("an off-topic classifier's own timeout returns no verdict with a warning", async () => {
 	const owner = relevanceContext(() => new Promise<number>(() => {}));
 	const assessment = await assessOffTopic("query", document("exa"), 1000, {
 		...pinnedClassifier, modelRegistry: owner.modelRegistry, timeoutMs: 20,
@@ -274,22 +274,26 @@ test("unified search rejects absent, multiple, unknown, and inappropriate select
 	assert.equal(requests, 0);
 });
 
-test("fast code query stays in the code family", async () => {
-	await withSettings({}, async () => {
-		let webCalls = 0;
+test("fast code queries use the default code chain even when only web is configured", () => withSettings({
+	web: { provider: "exa", fallback: [] },
+}, async () => {
+	let webCalls = 0;
+	for (const grepHasResults of [true, false]) {
 		const result = await search("call", { query: "AbortSignal.timeout", scope: "code" }, undefined, undefined, ctx, {
-			availability: { grep: true, exa: true },
+			availability: { grep: true, sourcegraph: false, github: true, exa: true },
 			transports: {
 				exa: async () => { webCalls++; return document("exa"); },
-				grep: async () => document("grep", "https://github.test/file"),
+				grep: async () => grepHasResults ? document("grep", "https://github.test/file") : { providerKind: "grep", text: "", searchResults: [] },
+				github: async () => document("github", "https://github.test/fallback"),
 			},
 		});
 		assert.equal(result.isError, false);
 		assert.equal(result.details.scope, "code");
-		assert.equal(result.details.provider, "grep");
-		assert.equal(webCalls, 0);
-	});
-});
+		assert.deepEqual(result.details.attempted, grepHasResults ? ["grep"] : ["grep", "github"]);
+		assert.equal(result.details.provider, grepHasResults ? "grep" : "github");
+	}
+	assert.equal(webCalls, 0);
+}));
 
 test("thorough query is gated by research.enabled before any transport runs", async () => {
 	await withSettings({ research: { enabled: false } }, async () => {
@@ -418,14 +422,18 @@ test("fast web search continues after a successful empty response and names ever
 	});
 });
 
-test("BM25 previews select the matching passage and keep a winning provider highlight", async () => {
+test("query previews select relevant evidence and prefer a matching highlight, not invented text", async () => {
 	const unrelated = "A group of archivists compiled the records. ".repeat(8).trim();
-	const answer = "AbortSignal timeout cancels a network request once the delay expires.";
-	const highlight = "AbortSignal timeout cancels network requests.";
+	const highlight = "AbortSignal timeout cancels a network request.";
+	const answer = `${highlight} The delay is specified in milliseconds.`;
+	const text = [unrelated, unrelated, answer].join("\n\n");
 	const owner = { sessionManager: { getSessionId: () => "preview-fixture" } } as ExtensionContext;
 	await withSettings({}, async () => {
-		for (const upstreamHighlight of [undefined, highlight]) {
-			const text = [unrelated, unrelated, upstreamHighlight ?? answer].join("\n\n");
+		for (const [upstreamHighlight, expected] of [
+			[undefined, answer],
+			[highlight, highlight],
+			["AbortSignal timeout is fictional.", answer],
+		] as const) {
 			const result = await search("call", { query: "AbortSignal timeout" }, undefined, undefined, owner, {
 				transports: { exa: async () => ({
 					...document("exa"),
@@ -434,7 +442,7 @@ test("BM25 previews select the matching passage and keep a winning provider high
 			});
 			const shown = (result.structuredContent as WebSearchDetails).searchResults?.[0];
 			assert.ok(shown?.ref);
-			assert.equal(shown.citedText, upstreamHighlight ?? answer);
+			assert.equal(shown.citedText, expected);
 			const read = await search("read", { ref: shown.ref }, undefined, undefined, owner);
 			assert.equal(read.isError, false);
 			assert.match(textOf(read), /A group of archivists/);

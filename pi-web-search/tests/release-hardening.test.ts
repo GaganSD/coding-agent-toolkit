@@ -64,9 +64,12 @@ test("welcome state creation preserves existing files and concurrent sessions", 
 	await Promise.all(Array.from({ length: 24 }, () => markWelcomeSeen(marker)));
 	assert.equal(await hasSeenWelcome(marker), true);
 	assert.equal(await readFile(configPath, "utf8"), config);
-	// Even a caller that supplies an occupied path must not truncate it.
+	// Neither an existing config nor a malformed marker can be truncated.
 	await markWelcomeSeen(configPath);
 	assert.equal(await readFile(configPath, "utf8"), config);
+	await writeFile(marker, "broken state");
+	await markWelcomeSeen(marker);
+	assert.equal(await readFile(marker, "utf8"), "broken state");
 });
 
 test("welcome state does not follow an existing symlink", async (t) => {

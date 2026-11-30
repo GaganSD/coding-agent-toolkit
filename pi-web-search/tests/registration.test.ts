@@ -197,10 +197,16 @@ test("setup selects an explicit provider, preserves tuning/search settings, and 
 			assert.match(report, /✓ Saved — applies to the next search\n▲ Turn on Multi-source to use it/);
 			assert.doesNotMatch(report, /existing-harness-secret/);
 		}
-		await commands[0].handler("off", { hasUI: false, ui: { notify: () => { throw new Error("headless"); } } });
-		const saved = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
-		assert.equal(saved.classifier.enabled, false);
-		assert.equal(saved.research, undefined);
+		const headless = { hasUI: false, ui: { notify: () => { throw new Error("headless"); } } };
+		for (const args of ["classifier none", "off"]) {
+			await commands[0].handler("classifier typesafe/jev-latest", headless);
+			const enabled = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
+			assert.equal(enabled.classifier.enabled, true);
+			await commands[0].handler(args, headless);
+			const saved = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
+			assert.equal(saved.classifier.enabled, false);
+			assert.equal(saved.research, undefined);
+		}
 		assert.equal(await readFile(join(dir, "auth.json"), "utf8"), authBefore);
 		assert.deepEqual((await readdir(dir)).sort(), ["auth.json", "web-search.json"]);
 	}, auth);
