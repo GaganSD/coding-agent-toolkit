@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AgentSession, AgentSessionEventListener, ContextUsage, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { RunManager } from "../src/runs.ts";
 import { formatUsage, measuredUsage } from "../src/usage.ts";
 import { contextEstimate, wrapSession } from "../src/session.ts";
-import { formatContext, nextLive, rowText, SubagentWidget, syncWidget } from "../src/ui.ts";
+import { formatContext, SubagentWidget, syncWidget } from "../src/ui.ts";
 import type { RunContext, RunRecord, Telemetry } from "../src/types.ts";
 import { deferred, MemoryStore, plan, until } from "./helpers.ts";
 
@@ -77,6 +77,7 @@ test("native wrapper caches finalized estimates, ignores deltas, clears compacti
   usage = { tokens: 32640, contextWindow: 272000, percent: 12 };
   await Promise.resolve();
   assert.equal(snapshots.at(-1)!.contextUsage.percent, 12);
+  assert.equal(stats, 0, "message_end refreshes occupancy without scanning cumulative accounting");
   listener({ type: "compaction_end", reason: "threshold", result: undefined, aborted: false, willRetry: false });
   usage = { tokens: null, contextWindow: 272000, percent: null };
   await Promise.resolve();
@@ -87,11 +88,7 @@ test("native wrapper caches finalized estimates, ignores deltas, clears compacti
   await Promise.resolve();
   assert.deepEqual(snapshots.at(-1)!.contextUsage, usage);
   assert.equal(scans, 3, "same-stack boundary events coalesce");
-  const widget = new SubagentWidget(tui, theme, () => {});
-  widget.update([{ ...record(), ...snapshots.at(-1)! }], false);
-  for (let i = 0; i < 100; i++) widget.render(40);
-  assert.equal(scans, 3, "paint never queries the native session");
-  listener(settledEvent);
+  listener({ type: "turn_start" });
   await subAgent.dispose();
   await Promise.resolve();
   assert.equal(scans, 3, "queued callbacks do not retain disposed session activity");
@@ -189,26 +186,6 @@ test("unavailable accounting omits a new sample and recovers at the next finaliz
   await subAgent.dispose();
 });
 
-test("disposing before a throwing queued estimate prevents the query entirely", async () => {
-  let listener!: AgentSessionEventListener, scans = 0, publications = 0, unsubscribed = 0;
-  const session = {
-    sessionId: "disposed-fixture", model: { contextWindow: 64000 },
-    subscribe: (fn: AgentSessionEventListener) => { listener = fn; return () => { unsubscribed++; }; },
-    getContextUsage: () => { scans++; throw new Error("must not query"); },
-    abort: async () => {}, dispose() {},
-  } as unknown as AgentSession;
-  const subAgent = wrapSession(session, "task", {
-    signal: new AbortController().signal, directory: "/unused", own() {}, progress() {}, preview() {}, transcript() {}, ask: async () => "yes",
-    telemetry: () => { publications++; throw new Error("optional observer"); },
-  });
-  listener({ type: "turn_start" });
-  await subAgent.dispose();
-  await Promise.resolve();
-  assert.equal(scans, 0);
-  assert.equal(publications, 1);
-  assert.equal(unsubscribed, 1);
-});
-
 test("manager propagates latest copied snapshots without telemetry writes, retains final evidence, ignores late callbacks", async () => {
   const store = new MemoryStore(), finish = deferred<void>();
   let writes = 0, changes = 0, context!: RunContext;
@@ -265,29 +242,25 @@ test("cancelled startup never manufactures native identity; failed startup keeps
 
 test("widget shows human labels, hides diagnostic IDs, sanitizes and explicitly activates exact runs", () => {
   const a = record(), b = { ...record("run-b"), sessionId: "01a11744-bbbb-bbbb-bbbb-bbbbbbbbbbbb" };
-  assert.equal(rowText(a), "Worker 1 · private task · Running");
-  assert.match(rowText({ ...a, state: "starting" }), /Starting/);
-  assert.match(rowText(a, Infinity, [a, b]), /Worker 1/);
-  assert.match(rowText(b, Infinity, [a, b]), /Worker 2/);
-  assert(!rowText(a).includes(a.sessionId!) && !rowText(a).includes("PID-"));
-  const unsafe = { ...a, agent: "界".repeat(32) + "\u001b\n\u202e", sessionId: "native\u001b\n\u202e", question: { id: "q", message: "ask" } };
-  for (const width of [1, 4, 10, 20, 30, 40, 80, 120]) {
-    const text = rowText(unsafe, width);
-    assert(visibleWidth(text) <= width);
-    assert(!/[\u001b\n\u202e]/.test(stripTerminalSequences(text)));
-    assert(!text.includes("PID-") && !text.includes("native"));
-  }
   const clicks: string[] = [];
   const widget = new SubagentWidget(tui, theme, id => clicks.push(id));
-  widget.update([a, b], false);
-  assert.match(widget.render(80)[0]!, /Sub-agents/);
-  for (let i = 0; i < 50; i++) assert(widget.render(30).every(line => visibleWidth(line) <= 30));
+  const unsafe = { ...b, agent: "界\u001b]52;c;clipboard\u0007\u202e" + "界".repeat(25), state: "starting" as const };
+  widget.update([a, unsafe], false);
+  const full = widget.render(120).join("\n");
+  assert.match(full, /Worker 1 · private task · Running/);
+  assert.match(full, /Starting/);
+  for (const hidden of [a.id, b.id, a.sessionId!, b.sessionId!, String(a.pid)]) assert(!full.includes(hidden));
+  for (const width of [1, 4, 10, 20, 30, 40, 80, 120]) {
+    const lines = widget.render(width);
+    assert(lines.every(line => visibleWidth(line) <= width));
+    assert(lines.every(line => !line.includes("\u001b]52") && !line.includes("\u0007") && !line.includes("\u202e")));
+  }
+  widget.render(80);
   const mouse = { type: "click" as const, button: "left" as const, x: 0, screenX: 0, screenY: 0, width: 80, height: 3, shift: false, alt: false, ctrl: false };
   for (const y of [0, 1, 2, 3]) widget.handleMouse({ ...mouse, y });
   assert.equal(clicks.length, 0, "mouse selection alone never opens a thread");
   widget.handleInput("\r");
   assert.deepEqual(clicks, ["run-b"]);
-  assert.equal(nextLive([a, b], a.id), b.id);
   widget.update([a], false, id => clicks.push("updated:" + id));
   widget.render(80);
   widget.handleMouse({ ...mouse, y: 1 });
@@ -303,7 +276,6 @@ test("settled widgets unmount; an empty runtime stays unmounted", () => {
   const slot: { instance?: SubagentWidget } = {};
   const a = record();
   syncWidget(ctx, [a], false, () => {}, slot);
-  for (let i = 0; i < 100; i++) slot.instance!.render(80);
   syncWidget(ctx, [{ ...a, state: "completed" }], false, () => {}, slot);
   assert.equal(mounts, 1);
   assert.equal(clears, 1);

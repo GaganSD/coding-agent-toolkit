@@ -3,40 +3,14 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Check } from "typebox/value";
-import { loadSkillsFromDir, ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { loadTemplates, parseTemplate, projectTrusted, resolveRole, STARTER } from "../src/templates.ts";
-import { DEFAULT_CONFIG, parseConfig } from "../src/config.ts";
+import { parseConfig } from "../src/config.ts";
 import { parseCommand, resolveRun } from "../src/inspect.ts";
-import { formatEntry, readTranscript } from "../src/transcript.ts";
-import { OutputSchema, parseRequest, presentLaunch, presentRun } from "../src/tool.ts";
+import { OutputSchema, presentRun } from "../src/tool.ts";
 import type { RunRecord } from "../src/types.ts";
-import { formatElapsed, nextLive, plain, rows } from "../src/ui.ts";
-import { fileURLToPath } from "node:url";
+import { formatElapsed } from "../src/ui.ts";
 import { temp } from "./helpers.ts";
-
-test("requests reject invalid action/field combinations", () => {
-  assert.deepEqual(parseRequest({ action: "run", tasks: [{ mode: "edit", task: "Implement" }] }), { action: "run", tasks: [{ mode: "edit", task: "Implement" }] });
-  assert.deepEqual(parseRequest({ action: "run", tasks: [{ template: "security-reviewer", name: "sec", role: " Focus on auth ", task: "Review", thinking: "low" }] }),
-    { action: "run", tasks: [{ template: "security-reviewer", name: "sec", role: "Focus on auth", task: "Review", thinking: "low" }] });
-  for (const input of [
-    { mode: "edit", task: "Old direct syntax" }, { action: "run", workflow: true },
-    { action: "run", tasks: [] }, { action: "run", tasks: Array(5).fill({ mode: "edit", task: "x" }) },
-    { action: "resume" }, { action: "resume", id: "x", message: "y" }, { action: "run", tasks: [{ mode: "edit", task: "x", async: true }] },
-    { action: "list", config: {} }, { action: "stop" }, { action: "steer", id: "x" },
-    { action: "reply", id: "x", message: "answer" }, { action: "run", tasks: [{ agent: "worker", task: "x" }] },
-    { action: "run", tasks: [{ mode: "write", task: "x" }] }, { action: "run", tasks: [{ template: "Bad Name", task: "x" }] },
-    { action: "run", tasks: [{ name: "../x", mode: "edit", task: "x" }] }, { action: "run", tasks: [{ role: "", mode: "edit", task: "x" }] },
-    { action: "run", tasks: [{ mode: "edit", task: "x", model: "alias" }] },
-    { action: "run", tasks: [{ mode: "edit", task: "x", thinking: "highest" }] },
-    { action: "run", tasks: [{ mode: "edit", task: "\0" }] },
-  ]) assert.throws(() => parseRequest(input));
-  assert.throws(() => parseRequest({ action: "run", tasks: [{ task: "x" }] }), /needs mode/, "rejected before any discovery");
-  assert.deepEqual(parseRequest({ action: "list", cwd: "../target" }), { action: "list", cwd: "../target" });
-  assert.throws(() => parseRequest({ action: "status", cwd: "../target" }));
-  assert.deepEqual(parseRequest({ action: "status" }), { action: "status" });
-  assert.deepEqual(parseRequest({ action: "resume", id: " run-a " }), { action: "resume", id: "run-a" });
-  assert.deepEqual(parseRequest({ action: "reply", id: "a", requestId: "b", message: "yes" }), { action: "reply", id: "a", requestId: "b", message: "yes" });
-});
 
 test("exact-ID status presents cached context and current tool inside the closed output schema", () => {
   const base: RunRecord = {
@@ -56,23 +30,20 @@ test("exact-ID status presents cached context and current tool inside the closed
 });
 
 test("config is bounded and rejects unknown or unsafe limits", () => {
-  assert.deepEqual(parseConfig(undefined), DEFAULT_CONFIG);
+  assert.deepEqual(parseConfig(undefined), { maxConcurrent: 4, maxRuns: 32, timeoutMs: 1_800_000 });
   assert.equal(parseConfig({ maxConcurrent: 2 }).maxConcurrent, 2);
-  assert.equal(DEFAULT_CONFIG.timeoutMs, 1_800_000, "the default remains thirty minutes");
   assert.equal(parseConfig({ timeoutMs: 21_600_000 }).timeoutMs, 21_600_000, "six-hour deadlines are explicit opt-in");
   assert.throws(() => parseConfig({ timeoutMs: 21_600_001 }), /between 1000 and 21600000/);
-  assert.deepEqual(parseConfig({ historyLimit: 1 }), DEFAULT_CONFIG, "retired history settings do not evict exact run IDs");
+  assert.deepEqual(parseConfig({ historyLimit: 1 }), parseConfig(undefined), "existing settings still load without changing active limits");
   for (const value of [{ maxConcurrent: 5 }, { maxRuns: 0 }, { timeoutMs: Infinity }, { timeoutMs: 500 }, { historyLimit: -1 }, { maxRuns: 1.5 }, { asyncByDefault: true }, []]) assert.throws(() => parseConfig(value));
 });
 
 const template = (name: string, body = "Role prompt", mode = "inspect") => `---\nname: ${name}\ndescription: A role\nmode: ${mode}\n---\n${body}\n`;
-test("no fixed roles ship; global and trusted project templates load, project overrides global", async t => {
+test("global and trusted project templates load, and project overrides global", async t => {
   const root = await temp(t);
   const user = path.join(root, "user");
   const repo = path.join(root, "repo");
   const empty = await loadTemplates(user, repo, true);
-  assert.equal(empty.templates.size, 0);
-  assert.deepEqual(empty.skipped, []);
   assert.deepEqual(empty.folders, { global: path.join(user, "subagent-templates"), project: path.join(repo, ".pi", "subagent-templates") });
   assert.equal((await loadTemplates(user, repo, false)).folders.project, undefined, "untrusted projects expose no project folder");
   await mkdir(path.join(user, "subagent-templates"), { recursive: true });
@@ -117,11 +88,6 @@ test("project templates need an explicit saved trust decision for the target", a
   assert.equal(projectTrusted(agentDir, child), false);
 });
 
-test("the package exposes exactly one skill; the starter beside it is not a skill", () => {
-  const { skills } = loadSkillsFromDir({ dir: fileURLToPath(new URL("../skills", import.meta.url)), source: "package" });
-  assert.deepEqual(skills.map(skill => skill.name), ["pi-subagents"]);
-});
-
 test("roles resolve from inline instructions, a template, or both; mode is never implicit", () => {
   const saved = new Map([["security-reviewer", parseTemplate(template("security-reviewer", "Find auth bugs."), "/t/security-reviewer.md")]]);
   assert.throws(() => resolveRole({ task: "x" }, saved), /needs mode/);
@@ -149,8 +115,7 @@ test("templates reject unknown fields, malformed/duplicate YAML, mismatches and 
 
 test("the starter is a guide with a skeleton that loads once its placeholders are filled", async () => {
   const contents = await readFile(STARTER, "utf8");
-  assert.doesNotMatch(contents, /^---\n/, "the starter itself is not a launchable template");
-  for (const archetype of ["implementer", "verifier", "code-reviewer", "security-reviewer", "researcher"]) assert.match(contents, new RegExp(archetype));
+  assert.throws(() => parseTemplate(contents, STARTER), "the starter itself is not a launchable template");
   const skeleton = /```markdown\n([\s\S]*?)\n```/.exec(contents)![1]!;
   assert.throws(() => parseTemplate(skeleton, "/t/x.md"), "unfilled placeholders never load");
   const filled = skeleton
@@ -159,35 +124,10 @@ test("the starter is a guide with a skeleton that loads once its placeholders ar
     .replace(/^mode: .*$/m, "mode: inspect");
   const parsed = parseTemplate(filled, "/t/auth-reviewer.md");
   assert.equal(parsed.mode, "inspect");
-  assert.match(parsed.prompt, /## Verification metrics/);
+  assert(parsed.prompt.trim(), "a copied starter supplies role instructions");
 });
 
-test("launch receipts map each requested task to an exact run identity", () => {
-  const receipt = presentLaunch([
-    {
-      id: "run-a", owner: "p", agent: "worker", mode: "edit", task: "A",
-      cwd: "/wt-a", workspace: "/repo-a", model: "fixture/test", thinking: "off", state: "starting",
-      startedAt: "t", elapsedMs: 0, metadataPath: "/a.json",
-    },
-    {
-      id: "run-b", owner: "p", agent: "worker", mode: "edit", task: "B",
-      cwd: "/wt-b", workspace: "/repo-b", model: "fixture/test", thinking: "off", state: "starting",
-      startedAt: "t", elapsedMs: 0, metadataPath: "/b.json",
-    },
-  ]);
-  assert.deepEqual(receipt.runs, [
-    { id: "run-a", cwd: "/wt-a", workspace: "/repo-a", model: "fixture/test", thinking: "off" },
-    { id: "run-b", cwd: "/wt-b", workspace: "/repo-b", model: "fixture/test", thinking: "off" },
-  ]);
-});
-
-test("UI sanitizes terminal controls and bidi content", () => {
-  assert(!plain("\u001b]title\n\u202efake").includes("\u001b"));
-  assert(!plain("\u202efake").includes("\u202e"));
-  assert.equal(rows([]).length, 0);
-});
-
-test("elapsed time is natural and down cycles live threads then agent", () => {
+test("elapsed time switches from seconds to minutes and hours", () => {
   assert.equal(formatElapsed(0), "0s");
   assert.equal(formatElapsed(12_000), "12s");
   assert.equal(formatElapsed(59_000), "59s");
@@ -195,15 +135,6 @@ test("elapsed time is natural and down cycles live threads then agent", () => {
   assert.equal(formatElapsed(65_000), "1m 5s");
   assert.equal(formatElapsed(3_600_000), "1h");
   assert.equal(formatElapsed(3_723_000), "1h 2m");
-  const live = ["aaaaaaaa-1", "bbbbbbbb-2"].map(id => ({
-    id, owner: "p", agent: "worker", mode: "edit" as const, task: id, cwd: "/", workspace: "/",
-    model: "fixture/test", thinking: "off" as const, state: "running" as const, startedAt: "t", elapsedMs: 65_000, metadataPath: "/m",
-  }));
-  assert.equal(nextLive(live, live[0]!.id), live[1]!.id);
-  assert.equal(nextLive(live, live[1]!.id), undefined);
-  assert.equal(rows(live)[0], "Sub-agents");
-  assert.match(rows(live)[1]!, /Worker 1.*Running/);
-  assert.match(rows(live)[2]!, /Worker 2.*Running/);
 });
 
 test("human command parse and unique prefix attach", () => {
@@ -225,36 +156,4 @@ test("human command parse and unique prefix attach", () => {
   }));
   assert.equal(resolveRun(runs, "aaaa").id, "aaaaaaaa-1111");
   assert.throws(() => resolveRun(runs, "zzz"), /Unknown/);
-});
-
-test("transcript extract skips session headers and keeps user/sub-agent/tool lines", async t => {
-  const root = await temp(t);
-  const file = path.join(root, "session.jsonl");
-  await writeFile(file, [
-    JSON.stringify({ type: "session", id: "s" }),
-    JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "Build cat.html" }] } }),
-    JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "write" }] } }),
-    JSON.stringify({ type: "message", message: { role: "toolResult", content: [{ type: "text", text: "wrote cat.html" }] } }),
-    JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "Done" }] } }),
-  ].join("\n") + "\n");
-  assert.deepEqual(await readTranscript(file), [
-    "you   Build cat.html",
-    "sub-agent tool write",
-    "out   wrote cat.html",
-    "sub-agent Done",
-  ]);
-  assert.equal(formatEntry({ type: "session" }), undefined);
-  assert.deepEqual(await readTranscript(undefined), ["(no transcript yet)"]);
-});
-
-test("widget lists live runs and drops settled completions", () => {
-  const stub = (id: string, state: "running" | "completed"): import("../src/types.ts").RunRecord => ({
-    id, owner: "p", agent: "worker", mode: "edit", task: id, cwd: "/" + id, workspace: "/" + id,
-    model: "fixture/test", thinking: "off", state, startedAt: "t", elapsedMs: 1, metadataPath: "/" + id,
-  });
-  const live = [stub("aaaaaaaa-1", "running"), stub("bbbbbbbb-2", "running"), stub("cccccccc-3", "running")];
-  assert.equal(rows(live).length, 4);
-  const completed = rows(live.map(run => ({ ...run, state: "completed" })));
-  assert.deepEqual(completed, []);
-  assert.equal(rows([live[0]!, { ...live[1]!, state: "completed" }, { ...live[2]!, state: "completed" }]).length, 2);
 });

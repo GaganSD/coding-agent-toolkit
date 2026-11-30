@@ -13,7 +13,6 @@ test("display snapshots preserve exact owner/id and state without exporting auth
   assert.deepEqual(snapshot.tasks.map(task => task.state), ["running", "waiting", "cleanup_unknown"]);
   assert.equal(snapshot.tasks[0]!.id, "running"); assert.equal(snapshot.tasks[0]!.pid, 42);
   assert.equal(snapshot.tasks[0]!.startedAt, Date.parse("2026-10-09T12:00:00.000Z"));
-  assert.deepEqual(backgroundTaskSnapshot("owner", [run("failed")]).tasks, []);
   assert.match(snapshot.tasks[0]!.detail, /PID is shared/);
   const json = JSON.stringify(snapshot);
   for (const privateText of ["PRIVATE QUESTION", "metadataPath", "/private/run.json", "question", '"owner":', "workspace"]) assert(!json.includes(privateText));
@@ -43,11 +42,12 @@ test("task labels are bounded, a blank snapshot clears only this owner's source"
   assert.deepEqual(backgroundTaskSnapshot("owner", []), { version: 1, source: "pi-subagents", sessionId: "owner", totals: { runs: 0, measuredRuns: 0 }, tasks: [] });
 });
 
-test("a large failed history cannot displace live or uncertain runs or exceed the receiver's bound", () => {
-  const history = Array.from({ length: 100 }, (_, i) => ({ ...run("failed"), id: `failed-${i}`, startedAt: new Date(1000 * i).toISOString() }));
-  const records = [...history, run("running"), run("waiting_for_agent"), run("cleanup_unknown")];
-  const tasks = backgroundTaskSnapshot("owner", records).tasks;
-  assert.equal(tasks.length, 3);
-  for (const id of ["running", "waiting_for_agent", "cleanup_unknown"]) assert(tasks.some(task => task.id === id));
-  assert(!tasks.some(task => task.id.startsWith("failed-"))); assert.equal(records[0]!.id, "failed-0", "manager records are not mutated");
+test("dashboard capacity applies to live and uncertain runs, not their failed history", () => {
+  const history = Array.from({ length: 100 }, (_, i) => ({ ...run("failed"), id: `failed-${i}` }));
+  const live = Array.from({ length: 70 }, (_, i) => ({ ...run("running"), id: `live-${i}` }));
+  const snapshot = backgroundTaskSnapshot("owner", [...history, run("cleanup_unknown"), ...live]);
+  assert.equal(snapshot.tasks.length, 64, "limit matches the dashboard's per-source capacity");
+  assert.equal(snapshot.tasks.filter(task => task.state === "cleanup_unknown").length, 1);
+  assert.equal(snapshot.tasks.filter(task => task.state === "running").length, 63);
+  assert.equal(snapshot.totals.runs, 171, "the display cap does not hide accounting coverage");
 });

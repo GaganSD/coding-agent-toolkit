@@ -4,7 +4,7 @@ import { Check } from "typebox/value";
 import { normalizeContext, type Model } from "@earendil-works/pi-ai";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import { DESCRIPTION, OutputSchema, Parameters, parseRequest, presentNotice, presentRun, presentFinished, presentSummary } from "../src/tool.ts";
-import { THINKING_LEVELS, type RunRecord } from "../src/types.ts";
+import type { RunRecord } from "../src/types.ts";
 
 test("accounting is additive, closed and host-only across all run presentations", () => {
   const run = { id: "r", agent: "worker", task: "task", state: "completed", elapsedMs: 1234,
@@ -30,7 +30,7 @@ const valid = [
   { action: "run", tasks: Array(4).fill(task) },
   { action: "run", tasks: [{ task: "Review", template: "security-reviewer" }] },
   { action: "run", tasks: [{ task: "Review", mode: "inspect", role: "Check auth paths", name: "auth-reviewer" }] },
-  ...THINKING_LEVELS.map(thinking => ({ action: "run", tasks: [{ ...task, cwd: "../worktree", model: "fixture/test", thinking }] })),
+  ...["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(thinking => ({ action: "run", tasks: [{ ...task, cwd: "../worktree", model: "fixture/test", thinking }] })),
   { action: "list" }, { action: "list", cwd: "../target" },
   { action: "status" }, { action: "status", id: "run-id" },
   { action: "stop", id: "run-id" },
@@ -79,20 +79,6 @@ const invalid: unknown[] = [
   { action: "reply", id: "run-id", requestId: "q", message: "Yes", tasks: [task] },
 ];
 
-test("input parameters retain an object root and eight closed action branches; output stays a union", () => {
-  const schema = JSON.parse(JSON.stringify(Parameters));
-  assert.equal(schema.type, "object");
-  assert.equal(schema.anyOf.length, 8);
-  assert.deepEqual(schema.anyOf.map((branch: { properties: { action: { const: string } } }) => branch.properties.action.const),
-    ["run", "list", "status", "stop", "resume", "steer", "followUp", "reply"]);
-  assert(schema.anyOf.every((branch: { type: string; additionalProperties: boolean }) => branch.type === "object" && branch.additionalProperties === false));
-  assert.equal(schema.anyOf[0].properties.tasks.items.additionalProperties, false);
-  assert.equal(JSON.parse(JSON.stringify(OutputSchema)).type, undefined);
-  assert(Check(OutputSchema, { templates: [], folders: { global: "/g" }, starter: "/s.md" }), "template list output");
-  assert(!Check(OutputSchema, []), "the retired profile array is not an output shape");
-  assert(Check(OutputSchema, { id: "r", state: "waiting_for_agent" }));
-});
-
 test("schema and runtime guards agree on all actions, optional fields, bounds and closed field combinations", () => {
   for (const input of valid) {
     assert(Check(Parameters, input), JSON.stringify(input));
@@ -119,6 +105,9 @@ test("schema and runtime guards agree on all actions, optional fields, bounds an
   assert.throws(() => parseRequest({ action: "run", tasks: [{ task: "x" }] }), /needs mode/);
   assert.throws(() => parseRequest({ action: "run", tasks: [{ ...task, model: "fixture/test:high" }] }));
   assert.deepEqual(parseRequest({ action: "list", cwd: " ../target " }), { action: "list", cwd: "../target" });
+  assert.deepEqual(parseRequest({ action: "resume", id: " run-a " }), { action: "resume", id: "run-a" });
+  assert.deepEqual(parseRequest({ action: "run", tasks: [{ ...task, role: " Focus on auth " }] }),
+    { action: "run", tasks: [{ ...task, role: "Focus on auth" }] });
 });
 
 test("actual OpenAI-completions serialization preserves object-root union in onPayload and HTTP body", async () => {
@@ -155,10 +144,12 @@ test("actual OpenAI-completions serialization preserves object-root union in onP
   assert.equal(requests, 1);
   assert.deepEqual(body, payload);
   // Narrow unknown transport data without relying on installed adapter internals.
-  const wire = body as { tools: { type: string; function: { name: string; parameters: unknown; strict?: boolean } }[] };
+  const wire = body as { tools: { type: string; function: { name: string; parameters: { type?: string }; strict?: boolean } }[] };
   assert.equal(wire.tools.length, 1);
   assert.equal(wire.tools[0]!.type, "function");
   assert.equal(wire.tools[0]!.function.name, "subagent");
   assert.equal(wire.tools[0]!.function.strict, false, "root action union falls back to non-strict despite strict-mode support");
-  assert.deepEqual(wire.tools[0]!.function.parameters, JSON.parse(JSON.stringify(Parameters)));
+  const parameters = wire.tools[0]!.function.parameters;
+  assert.equal(parameters.type, "object", "provider requires an object root");
+  assert.deepEqual(parameters, JSON.parse(JSON.stringify(Parameters)), "transport preserves the validated request shapes");
 });

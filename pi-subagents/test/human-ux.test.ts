@@ -26,7 +26,7 @@ function terminal() {
   const screen = { rows: 24, columns: 80 };
   return { terminal: screen, resize(rows: number) { screen.rows = rows; }, requestRender() {},
     setFocus(next: Component & Partial<Focusable>) { if (focused) focused.focused = false; focused = next; next.focused = true; }, getFocusedComponent: () => focused ?? null,
-  } as unknown as TUI & { resize(rows: number): void };
+  } as unknown as TUI & { resize(rows: number): void; getFocusedComponent(): Component | null };
 }
 function harness(initial = record()) {
   let current = initial;
@@ -49,61 +49,50 @@ function type(view: InspectView, text: string) { for (const character of text) v
 function action(view: InspectView, index: number) { view.handleInput("\t"); view.handleInput("\t"); for (let i = 0; i < index; i++) view.handleInput("\x1b[C"); view.handleInput("\r"); }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
-test("overlay creation leaves focus to the host and restores an unknown custom editor", async () => {
+test("the package's full-viewport overlay leaves focus to Pi and restores the original editor", async () => {
   const tty = { columns: 80, rows: 24, write() {}, start() {}, stop() {}, hideCursor() {}, showCursor() {} } as unknown as Terminal;
   const tui = new TuiAltScreen(tty);
   const editor = { focused: false, render: () => ["custom editor"], invalidate() {} };
   tui.setLayoutRoot(editor); tui.setFocus(editor);
   const h = harness();
-  const ctx = { ui: { async custom(factory: (tui: TUI, theme: Theme, keys: unknown, done: () => void) => InspectView) {
-    // Same ordering as Pi showExtensionCustom: factory first, then showOverlay.
-    const view = factory(tui, theme, undefined, () => tui.hideOverlay());
-    assert.equal(editor.focused, true, "factory must not replace the overlay restore target");
-    tui.showOverlay(view, { width: "100%", maxHeight: "100%" });
-    assert.equal(view.focused, true);
-    view.handleInput("\x1b");
-    assert.equal(editor.focused, true, "SDK must restore the original custom editor");
-  } } } as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext;
+  const ctx = { ui: {
+    setWidget() { assert.fail("threads must not use a host widget slot"); },
+    async custom(factory: (tui: TUI, theme: Theme, keys: unknown, done: () => void) => InspectView,
+      options: { overlay?: boolean; overlayOptions: Parameters<TUI["showOverlay"]>[1] }) {
+      assert.equal(options.overlay, true);
+      assert.equal(options.overlayOptions?.width, "100%");
+      assert.equal(options.overlayOptions?.maxHeight, "100%");
+      // Same ordering as Pi showExtensionCustom: factory first, then showOverlay.
+      const view = factory(tui, theme, undefined, () => tui.hideOverlay());
+      assert.equal(editor.focused, true, "factory must not replace the overlay restore target");
+      tui.showOverlay(view, options.overlayOptions);
+      assert.equal(view.focused, true);
+      view.handleInput("\x1b");
+      assert.equal(editor.focused, true, "SDK must restore the original custom editor");
+    },
+  } } as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext;
   await attach(ctx, record().id, h.actions);
   assert.equal(h.listeners, 0);
 });
 
-test("stable human identities drop settled completions from the roster", () => {
-  const state = new HumanState(), a = record("a"), b = record("b");
-  state.remember([a, b]);
-  assert.match(state.title(a), /^Worker 1/); assert.match(state.title(b), /^Worker 2/);
-  const done = { ...a, state: "completed" as const, endedAt: new Date(1).toISOString() };
-  assert.equal(state.visible([done, b]).length, 1);
-  assert.equal(state.visible([done, b])[0]?.id, b.id);
-  state.markRead(done); assert.equal(state.recent([done, b]).length, 1);
-  state.selected = a.id; assert.equal(state.visible([done, b]).length, 1);
-  state.open = a.id; assert.equal(state.visible([done, b]).length, 1);
-  assert.match(state.title(b), /^Worker 2/, "settling a sibling never renumbers the remaining worker");
-});
-
-test("lazy notify/draw registration keeps ordinals stable without per-progress remember calls", () => {
-  const state = new HumanState();
-  const a = record("a"), b = record("b"), c = { ...record("c"), state: "completed" as const };
-  // A fast result can notify before the throttled first draw. notify remembers the whole registry.
-  state.remember([a, b, c]);
-  assert.match(state.title(c), /^Worker 3/);
-  assert.match(state.title(a), /^Worker 1/);
-  assert.match(state.title(b), /^Worker 2/);
-  // A subsequent draw excludes c from the roster but never renumbers its siblings.
-  assert.deepEqual(state.visible([a, b, c]).map(run => state.name(run)), ["Worker 1", "Worker 2"]);
-  assert.match(state.title(c), /^Worker 3/);
-  const fresh = new HumanState();
-  assert.match(fresh.name(a), /^Worker 1$/, "name alone can register an ordinal");
-});
-
-test("settling the selected live row moves selection to a remaining worker", () => {
+test("settling the selected row selects the remaining worker without renumbering it", () => {
   const opened: string[] = [];
-  const a = record("a"), b = record("b");
-  const widget = new SubagentWidget(terminal(), theme, id => opened.push(id));
+  const a = record("a"), b = record("b"), tui = terminal();
+  const editor = { render: () => ["main editor"], invalidate() {}, focused: false };
+  tui.setFocus(editor);
+  const widget = new SubagentWidget(tui, theme, id => opened.push(id));
   widget.update([a, b], false); widget.focusRoster("a");
-  widget.update([{ ...a, state: "completed", endedAt: new Date(1).toISOString() }, b], false);
+  assert.match(widget.render(80).join("\n"), /Worker 1/);
+  const done = { ...a, state: "completed" as const, endedAt: new Date(1).toISOString() };
+  widget.update([done, b], false);
+  const remaining = widget.render(80).join("\n");
+  assert.doesNotMatch(remaining, /Worker 1/);
+  assert.match(remaining, /Worker 2/);
   widget.handleInput("\r");
   assert.deepEqual(opened, ["b"]);
+  widget.update([done, { ...b, state: "completed" }], false);
+  assert.equal(tui.getFocusedComponent(), editor, "settling the last row returns focus to the editor");
+  assert.doesNotMatch(widget.render(80).join("\n"), /Worker/);
 });
 
 test("Down focuses and selects without activating; Enter and Space activate exact IDs; typing returns intact to editor", () => {
@@ -148,16 +137,6 @@ test("idle roster stays bounded and lists only live rows", () => {
   widget.focusRoster(focusedId);
   widget.update([...unread, { ...live[1]!, state: "completed", endedAt: new Date(100).toISOString() }, live[0]!, live[2]!, live[3]!], false);
   assert.equal(widget.state.selected, focusedId, "completion must not reorder the focused selection");
-});
-
-test("a settled-only roster has no rows to activate", () => {
-  const state = new HumanState(), done = { ...record("done", "completed"), endedAt: new Date(1).toISOString() };
-  state.markRead(done);
-  const opened: string[] = [], widget = new SubagentWidget(terminal(), theme, id => opened.push(id), state);
-  widget.update([done], false); widget.focusRoster();
-  widget.handleInput("\r"); assert.equal(opened.length, 0);
-  widget.handleInput("\x1b[B"); widget.handleInput(" "); assert.equal(opened.length, 0);
-  assert.doesNotMatch(widget.render(80).join("\n"), /Finished|Recent|Worker/);
 });
 
 test("thread Space/arrows edit, Tab changes focus, Esc returns; per-run drafts survive switching", () => {
@@ -353,31 +332,6 @@ test("invalidate re-renders cached markdown with the new theme", async t => {
   view.dispose();
 });
 
-test("threads open as this package's own full-viewport overlay and never borrow a host widget slot", async () => {
-  const h = harness();
-  let overlay = 0, widgets = 0;
-  const notices: string[] = [];
-  const tui = terminal();
-  const ctx = {
-    ui: {
-      setWidget() { widgets++; },
-      async custom(factory: (tui: TUI, theme: Theme, keys: unknown, done: () => void) => InspectView, options: { overlay?: boolean }) {
-        overlay++;
-        assert.equal(options.overlay, true);
-        const view = factory(tui, theme, undefined, () => {});
-        assert.doesNotMatch(view.render(80).join("\n"), /sidebar not preserved/);
-        view.dispose();
-      },
-      notify(message: string) { notices.push(message); },
-    },
-  } as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext;
-  await attach(ctx, record().id, h.actions, new HumanState());
-  assert.equal(overlay, 1);
-  assert.equal(widgets, 0, "no thread-host widget is mounted");
-  assert.deepEqual(notices, []);
-  assert.equal(h.listeners, 0);
-});
-
 test("constructing or failing to open a thread does not mark a completed worker read", async () => {
   const done = { ...record("done", "completed"), endedAt: new Date(1).toISOString() };
   const constructed = harness(done);
@@ -396,16 +350,10 @@ test("constructing or failing to open a thread does not mark a completed worker 
   const unread = new HumanState();
   const ctx = {
     ui: {
-      setWidget(_key: string, factory?: (tui: TUI, theme: Theme) => { dispose(): void }) {
-        if (!factory) throw new Error("unset failed");
-        factory(tui, theme);
-        throw new Error("setWidget failed after factory");
-      },
       async custom() { throw new Error("overlay failed"); },
-      notify() {},
     },
   } as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext;
-  await assert.rejects(attach(ctx, done.id, failed.actions, unread));
+  await assert.rejects(attach(ctx, done.id, failed.actions, unread), /overlay failed/);
   assert.equal(unread.unread(done), true);
   assert.equal(failed.listeners, 0);
 });
@@ -432,12 +380,17 @@ test("restoring an existing latest-page reading position never adds the whole fr
   const dir = await mkdtemp(path.join(tmpdir(), "subagent-scroll-")); t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "thread.jsonl");
   await writeFile(file, JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n") }] } }) + "\n");
-  const run = { ...record(), sessionPath: file }, h = harness(run), state = new HumanState(); state.draft(run).scroll = 20;
+  const run = { ...record(), sessionPath: file }, h = harness(run), state = new HumanState();
   const view = new InspectView(terminal(), theme, run.id, h.actions, () => {}, state); t.after(() => view.dispose());
-  await until(() => view.render(80).join("\n").includes("line 59"));
-  assert.equal(state.draft(run).scroll, 20);
-  for (let i = 0; i < 100; i++) view.handleInput("\x1b[5~");
-  assert(state.draft(run).scroll < 100, "scrolling clamps at the actual top");
+  await until(() => view.render(80).join("\n").includes("line 79"));
+  view.handleInput("\x1b[5~");
+  const reading = view.render(80).join("\n");
+  assert(!reading.includes("line 79"));
+  view.dispose();
+  const reopened = new InspectView(terminal(), theme, run.id, h.actions, () => {}, state); t.after(() => reopened.dispose());
+  await until(() => reopened.render(80).join("\n") === reading);
+  for (let i = 0; i < 100; i++) reopened.handleInput("\x1b[5~");
+  assert.match(reopened.render(80).join("\n"), /line 0\b/, "scrolling clamps at the actual top");
 });
 
 test("configured cursorDown pages the roster instead of bouncing back to the editor", t => {
@@ -464,7 +417,11 @@ test("thread header shows live tool activity; truncated action clicks hit the pa
   assert.match(view.render(80).join("\n"), /bash/);
   const lines = view.render(22);
   const actionsRow = lines.findIndex(line => line.includes("[Back]"));
-  view.handleMouse({ type: "click", button: "left", x: 50, y: actionsRow, screenX: 50, screenY: actionsRow, width: 22, height: 24, shift: false, alt: false, ctrl: false, clickCount: 1 });
+  assert(actionsRow >= 0);
+  const click = { type: "click" as const, button: "left" as const, y: actionsRow, screenY: actionsRow,
+    width: 22, height: 24, shift: false, alt: false, ctrl: false, clickCount: 1 };
+  view.handleMouse({ ...click, x: 50, screenX: 50 });
   assert.equal(closed, 0, "a click past the truncated actions row must not activate a clipped button");
-  view.dispose();
+  view.handleMouse({ ...click, x: 1, screenX: 1 });
+  assert.equal(closed, 1, "a visible button is still clickable after truncation");
 });

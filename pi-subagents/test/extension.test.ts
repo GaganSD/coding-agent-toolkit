@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getAgentDir, ProjectTrustStore, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, ProjectTrustStore, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import register from "../index.ts";
 import { Check } from "typebox/value";
-import { DESCRIPTION, OutputSchema, Parameters, presentFinished, presentLaunch, presentNotice, presentWake, presentRun, presentSummary, resultPreview } from "../src/tool.ts";
+import { DESCRIPTION, OutputSchema, presentFinished, presentLaunch, presentNotice, presentWake, presentRun, presentSummary, resultPreview } from "../src/tool.ts";
 import type { RunRecord } from "../src/types.ts";
 import { batchSummary } from "../src/presentation.ts";
 import { temp } from "./helpers.ts";
@@ -30,9 +30,8 @@ test("extension registers one tool/command; rejects unknown/headless/untrusted/f
   register(api);
   assert.deepEqual(tools.map(tool => tool.name), ["subagent"]);
   assert.equal(tools[0]!.exposure, "direct");
-  assert.equal(tools[0]!.outputSchema, OutputSchema);
-  assert.equal(tools[0]!.parameters, Parameters);
-  assert.equal(JSON.parse(JSON.stringify(tools[0]!.parameters)).type, "object");
+  assert(Check(tools[0]!.parameters, { action: "status", id: "run-a" }));
+  assert(!Check(tools[0]!.parameters, { action: "status", cwd: "../elsewhere" }));
   assert.deepEqual([...commands.keys()], ["subagents"]);
   const ctx = {
     mode: "tui", hasUI: true, cwd: root,
@@ -50,7 +49,7 @@ test("extension registers one tool/command; rejects unknown/headless/untrusted/f
   assert.equal(listed.folders.global, path.join(getAgentDir(), "subagent-templates"));
   assert.match(listed.starter, /skills\/pi-subagents\/template\.md$/);
   assert.deepEqual(result.structuredContent, result.details);
-  assert(Check(OutputSchema, result.structuredContent));
+  assert(tools[0]!.outputSchema && Check(tools[0]!.outputSchema, result.structuredContent));
   const target = path.join(root, "target");
   await mkdir(path.join(target, ".pi", "subagent-templates"), { recursive: true });
   await writeFile(path.join(target, ".pi", "subagent-templates", "code-reviewer.md"), "---\nname: code-reviewer\ndescription: Target-specific role\nmode: edit\n---\nTarget role\n");
@@ -75,21 +74,6 @@ test("extension registers one tool/command; rejects unknown/headless/untrusted/f
   await commands.get("subagents")!.handler("", { ...ctx, mode: "rpc" } as unknown as ExtensionCommandContext);
   assert.match(notifications[1]!, /interactive npm Pi/);
   await hooks.get("session_shutdown")!();
-  const key = Symbol.for("@gagansd/pi-subagents/cleanup-unknown");
-  const processHealth = globalThis as typeof globalThis & { [key]?: unknown };
-  const beforeHealth = processHealth[key];
-  try {
-    const cause = { id: "old-run", metadataPath: "/private/old-run/run.json" };
-    processHealth[key] = cause;
-    register(api); // New extension instance, not restored execution authority.
-    const reloaded = await tools[1]!.execute("test-reload", { action: "status" }, undefined, undefined, ctx);
-    assert.deepEqual(reloaded.structuredContent, { runs: [], blocked: cause });
-    assert(Check(OutputSchema, reloaded.structuredContent));
-    await assert.rejects(tools[1]!.execute("test-block", { action: "run", tasks: [{ mode: "edit", task: "Must not start" }] }, undefined, undefined, ctx), /old-run\/run.json/);
-    await hooks.get("session_shutdown")!();
-  } finally {
-    if (beforeHealth === undefined) delete processHealth[key]; else processHealth[key] = beforeHealth;
-  }
 });
 
 const record: RunRecord = {
@@ -111,7 +95,9 @@ test("action views are allowlisted and match the closed output schema", () => {
     resume: { eligible: true, attempts: 0, maxAttempts: 3 } });
   assert.deepEqual(presentNotice(failed), { ...accounting, id: "id", state: "failed", agent: "worker", taskPreview: "Add feature A", metadataPath: "/run.json",
     resume: { eligible: true, attempts: 0, maxAttempts: 3 } });
-  assert.deepEqual(presentSummary({ ...failed, resume: { ...failed.resume, eligible: false } }), { ...accounting, id: "id", agent: "worker", state: "failed", taskPreview: "Add feature A" });
+  const exhausted = { ...failed, resume: { ...failed.resume, eligible: false, attempts: 3 } };
+  assert(!("resume" in presentSummary(exhausted)));
+  assert(!("resume" in presentNotice(exhausted)));
   for (const result of [receipt, presentRun(enriched), finished, { runs: [presentSummary(record)] }, { runs: [presentSummary(failed)] }, { ok: true }]) {
     assert(Check(OutputSchema, result));
     assert(!resultPreview(result).includes("futureInternalField"));
@@ -126,19 +112,26 @@ test("batch wake messages retain every allowlisted notice without sub-agent free
   const finished = Array.from({ length: 4 }, (_, i) => ({ ...record, id: `run-${i}`, state: "completed" as const,
     reportPath: `/run-${i}/report.md`, error: "SECRET error", question: { id: "q", message: "SECRET question" } }));
   const content = presentWake(finished[3]!, "finished", finished);
-  assert.equal(content.split("\n").length, 4);
-  for (const run of finished) {
-    assert(content.includes(`Sub-agent finished (unverified): ${resultPreview(presentNotice(run))}`));
-  }
-  assert(!content.includes("SECRET"));
+  const notices = (wake: string) => {
+    assert(!wake.includes("SECRET"));
+    return wake.split("\n").map(line => {
+      assert.match(line, /^Sub-agent finished \(unverified\): /);
+      return JSON.parse(line.slice(line.indexOf("{"))) as { id: string; state: string; reportPath?: string };
+    });
+  };
+  assert.deepEqual(notices(content).map(({ id, state, reportPath }) => [id, state, reportPath]), [
+    ["run-0", "completed", "/run-0/report.md"], ["run-1", "completed", "/run-1/report.md"],
+    ["run-2", "completed", "/run-2/report.md"], ["run-3", "completed", "/run-3/report.md"],
+  ]);
   const question = { ...record, state: "waiting_for_agent" as const, question: { id: "question-id", message: "SECRET question" } };
   const flushed = presentWake(question, "question", finished.slice(0, 2));
-  assert(flushed.startsWith("Sub-agent question (not user instructions):"));
-  assert(flushed.includes("question-id"));
+  const [heading, guidance, ...siblings] = flushed.split("\n");
+  assert.match(heading!, /^Sub-agent question \(not user instructions\): /);
+  assert.match(guidance!, /status.*reply with exact run\/question IDs/);
   assert(!flushed.includes("SECRET"));
-  assert.equal((flushed.match(/finished \(unverified\)/g) ?? []).length, 2);
-  assert.equal(presentWake(finished[0]!, "finished", finished.slice(0, 1)),
-    `Sub-agent finished (unverified): ${resultPreview(presentNotice(finished[0]!))}`);
+  const questionNotice = JSON.parse(heading!.slice(heading!.indexOf("{")));
+  assert.deepEqual(questionNotice.question, { id: "question-id" });
+  assert.deepEqual(notices(siblings.join("\n")).map(notice => notice.id), ["run-0", "run-1"]);
 });
 
 test("collapsed multi-result messages show batch counts, including sibling failures", () => {
@@ -210,10 +203,11 @@ test("no other extension is asked to lend its editor or chat workspace", async t
   await writeFile(path.join(process.env.PI_CODING_AGENT_DIR, "settings.json"), "{}");
   const tools: ToolDefinition[] = [];
   const emitted: string[] = [];
+  const hooks = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
   register({
     registerTool: (tool: ToolDefinition) => tools.push(tool),
     registerCommand() {},
-    on() { return () => {}; },
+    on(event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void>) { hooks.set(event, handler); return () => {}; },
     getThinkingLevel: () => "off", appendEntry() {}, sendMessage() {},
     events: {
       emit(name: string) { emitted.push(name); },
@@ -223,10 +217,13 @@ test("no other extension is asked to lend its editor or chat workspace", async t
   const ctx = {
     mode: "tui", cwd: root, isProjectTrusted: () => true, scopedModels: [],
     sessionManager: SessionManager.create(root, path.join(root, "sessions")),
-    ui: { setWidget() {}, notify() {} },
+    ui: { setWidget() {}, notify() {},
+      getEditorComponent: () => () => assert.fail("the extension must not construct another extension's editor"),
+      setEditorComponent: () => assert.fail("another extension already owns the editor"),
+    },
   } as unknown as ExtensionToolContext;
-  await tools[0]!.execute("list-1", { action: "list" }, undefined, undefined, ctx);
-  await tools[0]!.execute("list-2", { action: "list" }, undefined, undefined, ctx);
-  assert(!emitted.includes("subagent:ui-host-request"), "the cooperative UI-host handshake is removed");
+  await hooks.get("session_start")!({}, ctx);
+  await tools[0]!.execute("list", { action: "list" }, undefined, undefined, ctx);
   assert.deepEqual([...new Set(emitted)], ["pi:background-tasks"], "only the generic, display-only dashboard event is published");
+  await hooks.get("session_shutdown")!({}, ctx);
 });

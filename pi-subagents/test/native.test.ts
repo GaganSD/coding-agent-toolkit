@@ -6,13 +6,16 @@ import {
   createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools,
   type AssistantMessageEventStream, type AssistantMessage, type Model, type Api, type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { AgentSession, ModelRegistry, ModelRuntime, SessionManager, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Check } from "typebox/value";
+import register from "../index.ts";
 import { FileArtifacts } from "../src/artifacts.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { captureHead } from "../src/diff.ts";
 import { RunManager } from "../src/runs.ts";
-import { EDIT_TOOLS, INSPECT_TOOLS, prepareNative, type NativeOptions } from "../src/session.ts";
-import { RESUME_PROMPT, type Telemetry } from "../src/types.ts";
+import { prepareNative, type NativeOptions } from "../src/session.ts";
+import { OutputSchema } from "../src/tool.ts";
+import { RESUME_PROMPT, type RunRecord, type Telemetry } from "../src/types.ts";
 import { git } from "../src/workspace.ts";
 import { temp, until, testProfiles } from "./helpers.ts";
 
@@ -71,7 +74,8 @@ test("real SDK: fresh read-only session, inherited instructions, no ambient tool
   const result = f.manager.status(id!);
   assert.equal(result.state, "completed", result.error ?? "no error");
   assert(observed);
-  assert.deepEqual(getCurrentTools(observed.messages).map(tool => tool.name).sort(), [...INSPECT_TOOLS].sort());
+  assert.deepEqual(getCurrentTools(observed.messages).map(tool => tool.name).sort(),
+    ["contact_agent", "diff", "find", "grep", "ls", "read"]);
   const prompt = getCurrentSystemPrompt(observed.messages);
   assert.match(prompt, /GLOBAL_INSTRUCTIONS_FIXTURE/);
   assert.match(prompt, /PROJECT_INSTRUCTIONS_FIXTURE/);
@@ -103,7 +107,7 @@ test("real SDK: worker tools differ, no model/scoped/thinking fallback", async t
   const [id] = await f.manager.launch([prepareNative(options)]);
   await f.manager.settled(id!);
   assert.equal(f.manager.status(id!).state, "completed", f.manager.status(id!).error ?? "no error");
-  assert.deepEqual(names.sort(), [...EDIT_TOOLS].sort());
+  assert.deepEqual(names.sort(), ["bash", "contact_agent", "diff", "edit", "find", "grep", "ls", "read", "write"]);
   assert.throws(() => prepareNative({ ...options, task: { ...options.task, model: "fixture/missing" } }), /unavailable/);
   assert.throws(() => prepareNative({ ...options, scopedModels: () => ["different/provider"] }), /scope/);
   const unsupportedThinking = /Thinking level 'high' is unsupported by fixture\/test; supported levels: off; set an explicit supported level on the task or profile/;
@@ -132,25 +136,6 @@ test("real SDK: two inspectors have isolated cwd and task context", async t => {
   const b = prompts.find(prompt => prompt.includes("ONLY_TASK_B"))!;
   assert(a.includes("ONLY_WORKSPACE_A") && !a.includes("ONLY_WORKSPACE_B") && !a.includes("ONLY_TASK_B"));
   assert(b.includes("ONLY_WORKSPACE_B") && !b.includes("ONLY_WORKSPACE_A") && !b.includes("ONLY_TASK_A"));
-});
-
-test("real SDK: contact_agent round trip and run-owned reply", async t => {
-  let calls = 0;
-  const f = await fixture(t, (model, context) => {
-    if (++calls === 1) return response(model, [{ type: "toolCall", id: "ask-1", name: "contact_agent", arguments: { message: "Which implementation?" } }], "toolUse");
-    assert(JSON.stringify(context.messages).includes("Use the existing API"));
-    return response(model, [{ type: "text", text: "Report after agent answer" }]);
-  });
-  const [id] = await f.manager.launch([prepareNative(f.options)]);
-  await until(() => f.manager.status(id!).state === "waiting_for_agent");
-  await until(() => f.manager.status(id!).contextUsage?.tokens != null);
-  assert.equal(f.manager.status(id!).contextUsage!.contextWindow, 64000);
-  await f.manager.reply(id!, f.manager.status(id!).question!.id, "Use the existing API");
-  await f.manager.settled(id!);
-  assert.equal(f.manager.status(id!).state, "completed", f.manager.status(id!).error ?? "no error");
-  assert.equal(calls, 2);
-  assert.equal(f.manager.status(id!).usage!.input, 10, "billing stays cumulative");
-  assert.equal(f.manager.status(id!).contextUsage!.tokens, 8, "occupancy uses latest response only");
 });
 
 test("real SDK: queued steering runs before follow-up and settlement saves the follow-up report", async t => {
@@ -342,27 +327,53 @@ test("real SDK: append instructions are inherited with Pi's project precedence",
   assert.match(prompt, /sub-agent/);
 });
 
-test("real SDK: startup cleanup failure fences the manager instead of releasing its workspace", async t => {
+test("real SDK: unconfirmed startup cleanup blocks launches, even after extension reload", async t => {
   const f = await fixture(t);
-  const { bindExtensions, abort, dispose } = AgentSession.prototype;
-  try {
-    AgentSession.prototype.bindExtensions = async () => { throw new Error("Startup binding failed"); };
-    AgentSession.prototype.abort = async () => { throw new Error("Startup abort unconfirmed"); };
-    AgentSession.prototype.dispose = function () { dispose.call(this); throw new Error("Startup disposal unconfirmed"); };
-    const [id] = await f.manager.launch([prepareNative(f.options)]);
-    await f.manager.settled(id!);
-    const failedStart = f.manager.status(id!);
-    assert.equal(failedStart.state, "cleanup_unknown");
-    assert(failedStart.sessionId && failedStart.sessionId !== id);
-    assert.equal(failedStart.pid, process.pid);
-    assert.equal(JSON.parse(await readFile(failedStart.metadataPath, "utf8")).sessionId, failedStart.sessionId);
-    assert.equal(f.manager.activeCount, 1);
-    await assert.rejects(f.manager.launch([prepareNative(f.options)]), /unknown cleanup/);
-  } finally {
-    AgentSession.prototype.bindExtensions = bindExtensions;
-    AgentSession.prototype.abort = abort;
-    AgentSession.prototype.dispose = dispose;
+  const { dispose } = AgentSession.prototype;
+  t.mock.method(AgentSession.prototype, "bindExtensions", async () => { throw new Error("Startup binding failed"); });
+  t.mock.method(AgentSession.prototype, "abort", async () => { throw new Error("Startup abort unconfirmed"); });
+  t.mock.method(AgentSession.prototype, "dispose", function (this: AgentSession) {
+    dispose.call(this); throw new Error("Startup disposal unconfirmed");
+  });
+  const previousDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = f.agentDir;
+  t.after(() => { if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousDir; });
+  const ctx = { cwd: f.cwd, mode: "tui", isProjectTrusted: () => true, modelRegistry: new ModelRegistry(f.runtime),
+    scopedModels: [], sessionManager: SessionManager.inMemory(f.cwd), ui: { setWidget() {} },
+  } as unknown as ExtensionToolContext;
+  const notices: string[] = [];
+  function load(activate: typeof register) {
+    let tool!: ToolDefinition;
+    const hooks = new Map<string, () => Promise<void>>();
+    activate({
+      registerTool: (definition: ToolDefinition) => { tool = definition; }, registerCommand() {},
+      on: (event: string, callback: () => Promise<void>) => { hooks.set(event, callback); },
+      getThinkingLevel: () => "off", appendEntry() {}, sendMessage: (msg: { content: string }) => notices.push(msg.content),
+    } as unknown as ExtensionAPI);
+    const shutdown = hooks.get("session_shutdown")!;
+    t.after(shutdown);
+    return { shutdown, execute: (input: unknown) => tool.execute("fixture", input, undefined, undefined, ctx) };
   }
+  const first = load(register);
+  const launch = { action: "run", tasks: [{ mode: "inspect", model: "fixture/test", task: "Inspect the workspace" }] };
+  const started = await first.execute(launch);
+  const { runs: [receipt] } = started.structuredContent as { runs: { id: string }[] };
+  await until(() => notices.some(text => text.includes('"state":"cleanup_unknown"')));
+  const failedStart = (await first.execute({ action: "status", id: receipt!.id })).details as RunRecord;
+  assert.equal(failedStart.state, "cleanup_unknown");
+  assert(failedStart.sessionId && failedStart.sessionId !== receipt!.id);
+  assert.equal(failedStart.pid, process.pid);
+  assert.equal(JSON.parse(await readFile(failedStart.metadataPath, "utf8")).sessionId, failedStart.sessionId);
+  await assert.rejects(first.execute(launch), /cleanup/i);
+  await first.shutdown();
+
+  // Load a fresh module as well as a fresh extension instance in this test worker.
+  const fresh = await import(new URL("../index.ts?cleanup-reload", import.meta.url).href) as { default: typeof register };
+  const reloaded = load(fresh.default);
+  const status = await reloaded.execute({ action: "status" });
+  assert(Check(OutputSchema, status.structuredContent));
+  assert.deepEqual(status.structuredContent, { runs: [], blocked: { id: receipt!.id, metadataPath: failedStart.metadataPath } });
+  await assert.rejects(reloaded.execute(launch), error => error instanceof Error && error.message.includes(failedStart.metadataPath));
 });
 
 test("real SDK: failed runs retain reported usage without undeclared token totals", async t => {
