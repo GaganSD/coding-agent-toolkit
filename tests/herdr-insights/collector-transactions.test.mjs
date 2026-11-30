@@ -691,9 +691,6 @@ test("two concatenated zstd frames both contribute rows", async () => {
   const { store, first } = await scanArchive([firstFrame, secondFrame]);
   assert.equal(first.stats.errors, 0);
   assert.equal(first.stats.filesRead, 1);
-  const [entry] = Object.values(store.files);
-  assert.equal(entry.state.zstdError, undefined);
-  assert.equal(entry.rows.length, 2, "both frames were decoded");
   const rows = snapshotRows(store);
   assert.deepEqual(
     rows.map((row) => row.model).sort(),

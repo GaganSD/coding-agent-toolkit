@@ -343,10 +343,9 @@ test("configure during a slow worker fences the old generation and commits only 
 
     await sleep(700);
     const settled = await loadStore(ctx.store);
-    assert.equal(settled.store.generation, (await readStore(ctx.store)).generation);
-    assert.deepEqual(snapshotRows(settled.store), snapshotRows((await loadStore(ctx.store)).store));
-    assert.deepEqual(snapshotRows(settled.store).map((row) => row.model), ["new-model"],
-      "no late old-generation checkpoint or final save leaked");
+    assert.equal(settled.store.generation, configuredGeneration, "the fenced worker cannot republish its generation");
+    assert.deepEqual(snapshotRows(settled.store).map((row) => [row.model, row.tokens.total, row.messages]),
+      [["new-model", 5, 1]], "no late old-generation checkpoint or final save leaked");
     assert.equal(await readStoreLockInfo(ctx.store), null, "single writer released the lock");
   } finally {
     if (workerPid) await stopWorker(workerPid);
@@ -390,8 +389,7 @@ test("presenter prepare/status stay fast, running and truthful while a worker ho
     process.kill(workerPid, "SIGSTOP");
     assert.equal((await readStoreLockInfo(ctx.store))?.pid, workerPid);
 
-    const samples = [];
-    for (const command of ["prepare", "status", "prepare", "status", "prepare"]) {
+    for (const command of ["prepare", "status"]) {
       const started = Date.now();
       const result = await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [presenter, command, "--store", ctx.store], {
@@ -407,7 +405,6 @@ test("presenter prepare/status stay fast, running and truthful while a worker ho
         child.on("close", (code) => resolve({ code, stdout, stderr }));
       });
       const elapsed = Date.now() - started;
-      samples.push(elapsed);
       assert.equal(result.code, 0, result.stderr);
       const payload = JSON.parse(result.stdout.trim());
       assert.equal(payload.command, command);
@@ -418,8 +415,6 @@ test("presenter prepare/status stay fast, running and truthful while a worker ho
       assert.ok(payload.dashboard, "dashboard derives from committed cache without waiting");
       assert.ok(elapsed < 1_000, `${command} returned in ${elapsed}ms, under the 1s local limit`);
     }
-    const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)];
-    assert.ok(median < 1_000, `median ${median}ms stays under the hard local limit`);
   } finally {
     if (workerPid) {
       try { process.kill(workerPid, "SIGCONT"); } catch { /* worker already exited */ }

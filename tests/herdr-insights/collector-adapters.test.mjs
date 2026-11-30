@@ -381,40 +381,6 @@ test("Codex modern adapter: token_usage_record wins over token_count, exact task
   assert.equal(snapshot.stats.errors, 0);
 });
 
-test("Codex legacy adapter: cumulative totals become deltas, repeats and resets are safe", async () => {
-  const context = await env();
-  await placeFixture(
-    context,
-    ".codex/sessions/legacy/rollout-legacy.jsonl",
-    "codex-legacy.jsonl",
-  );
-  const snapshot = await configure(context, [
-    {
-      id: "codex",
-      label: "Codex",
-      adapter: "codex",
-      enabled: true,
-      roots: ["~/.codex/sessions"],
-    },
-  ]);
-  assert.equal(snapshot.rows.length, 1);
-  const row = snapshot.rows[0];
-  assert.equal(row.model, "legacy-model");
-  assert.equal(row.provider, "openai");
-  assert.deepEqual(row.tokens, {
-    input: 340,
-    output: 55,
-    cacheRead: 110,
-    cacheWrite: 0,
-    reasoning: 0,
-    total: 505,
-  });
-  assert.equal(row.messages, 4);
-  assert.equal(row.activeMs, 1000);
-  assert.equal(row.longestTaskMs, 1000);
-  assert.equal(snapshot.stats.errors, 0);
-});
-
 test("Codex mixed adapter: legacy prefix, twin, model changes, suffix, and reset count once", async () => {
   const context = await env();
   await placeFixture(

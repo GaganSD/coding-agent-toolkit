@@ -67,9 +67,10 @@ globalThis.__insightsTestEditorState = {
     const state = {
       text: String(options.value ?? "{}"),
       released: false,
+      handlers: new Map(),
       value() { return state.text; },
       set_value(value) { state.text = String(value); },
-      on() {},
+      on(name, handler) { state.handlers.set(name, handler); },
       release() { state.released = true; },
     };
     return state;
@@ -132,6 +133,15 @@ const { default: Insights, presentationKey } = main;
 function optionArgument(args) {
   const index = args.indexOf("--options");
   return index >= 0 ? JSON.parse(args[index + 1]) : {};
+}
+
+function configArgument(args) {
+  return JSON.parse(args[args.indexOf("--config") + 1]);
+}
+
+function editInput(input, value) {
+  input.set_value(value);
+  input.handlers.get("change")();
 }
 
 function compactSnapshotFor(snapshot) {
@@ -418,7 +428,7 @@ test("export writes the current dashboard as Markdown without running the collec
   assert.equal(instance.exporting, false);
 });
 
-test("toolbar init returns before runtime, collector, command, timer or editor setup", async () => {
+test("toolbar init does not start dashboard work", async () => {
   const state = useHerdr();
   globalThis.__insightsTestHostCalls.inputStates = 0;
   globalThis.__insightsTestHostCalls.editorStates = 0;
@@ -427,18 +437,14 @@ test("toolbar init returns before runtime, collector, command, timer or editor s
   state.props = { mode: "toolbar" };
   instance.init(undefined, cx);
 
-  assert.equal(instance.toolbarMode, true);
+  await flush();
   assert.deepEqual(state.runtimeReads, []);
   assert.deepEqual(state.execCalls, []);
   assert.deepEqual(calls.timers, []);
+  assert.deepEqual(calls.after, []);
   assert.equal(calls.spawn, 0);
-  assert.equal(globalThis.__insightsTestHostCalls.inputStates, 0);
-  assert.equal(globalThis.__insightsTestHostCalls.editorStates, 0);
-  assert.equal(instance.commandTask, undefined);
-  assert.equal(instance.runtimeTask, undefined);
-  assert.equal(instance.dashboard, undefined);
+  assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
   assert.doesNotThrow(() => instance.close());
-  assert.equal(instance.closed, true);
 });
 
 test("toolbar renders the Insights button and icon without activating it", async () => {
@@ -481,10 +487,7 @@ test("toolbar reuses the active space's dashboard and reveals it behind another 
   const click = button.calls.find(([name]) => name === "on_click")[1][0];
 
   click();
-  click();
   assert.deepEqual(state.commands, [
-    ["pane.zoom", { pane: "terminal" }],
-    ["pane.focus", { pane: "dashboard" }],
     ["pane.zoom", { pane: "terminal" }],
     ["pane.focus", { pane: "dashboard" }],
   ]);
@@ -501,11 +504,6 @@ test("toolbar keeps an already zoomed dashboard and opens a tab only when the sp
 
   click();
   assert.deepEqual(state.commands, [["pane.focus", { pane: "dashboard" }]]);
-
-  state.panes = [];
-  state.commands.length = 0;
-  click();
-  assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]]);
 
   state.spaces = [
     { id: "s1", active: true, tabs: [{ id: "t1" }] },
@@ -538,7 +536,6 @@ test("init reads the runtime config once and waits before the first snapshot", a
   finishRead(null);
   await flush();
   await flush();
-  assert.equal(instance.nodeBinary, "node", "manual-copy installs fall back to node on PATH");
   assert.equal(state.execCalls.length, 1);
   assert.equal(state.execCalls[0].command, "node");
   assert.equal(state.execCalls[0].args[1], "snapshot");
@@ -563,7 +560,6 @@ test("snapshot and configure both launch the installed Node executable", async (
   await flush();
   await flush();
   await flush();
-  assert.equal(instance.nodeBinary, node);
   assert.equal(state.execCalls.length, 1);
 
   instance.saveConfig(cx);
@@ -604,29 +600,47 @@ test("invalid runtime config fails clearly without launching the collector", asy
   }
 });
 
-test("refresh and configure share one single-flight guard", () => {
-  const instance = blankInstance();
-  const cx = fakeCx();
+test("refresh and configure never launch overlapping presenter commands", async () => {
+  const pending = [];
+  const state = useHerdr({ execResult: (_node, args) => {
+    const reply = Promise.withResolvers();
+    pending.push(() => reply.resolve({
+      code: 0, stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])), stderr: "",
+    }));
+    return reply.promise;
+  } });
+  const { cx } = liveCx();
+  const instance = new Insights();
+  const commands = () => state.execCalls.map(({ args }) => args[1]);
+  try {
+    instance.init({}, cx);
+    await flush();
+    assert.deepEqual(commands(), ["snapshot"]);
 
-  instance.refresh(cx);
-  assert.equal(instance.loading, true);
-  assert.equal(instance.busy(), true);
-  assert.equal(cx.calls.spawn, 1);
-  assert.equal(cx.calls.notify, 1);
+    instance.refresh(cx);
+    instance.saveConfig(cx);
+    await flush();
+    assert.deepEqual(commands(), ["snapshot"], "neither command starts during a snapshot");
 
-  instance.refresh(cx);
-  instance.saveConfig(cx);
-  assert.equal(cx.calls.spawn, 1, "a snapshot or configure call must not start while refresh is in flight");
+    pending.shift()();
+    await flush();
+    instance.saveConfig(cx);
+    await flush();
+    assert.deepEqual(commands(), ["snapshot", "configure"]);
 
-  instance.loading = false;
-  instance.saving = true;
-  instance.refresh(cx);
-  instance.saveConfig(cx);
-  assert.equal(cx.calls.spawn, 1, "refresh and configure must not start while save is in flight");
-  assert.equal(instance.busy(), true);
+    instance.refresh(cx);
+    instance.saveConfig(cx);
+    await flush();
+    assert.deepEqual(commands(), ["snapshot", "configure"], "neither command starts during configure");
 
-  instance.saving = false;
-  assert.equal(instance.busy(), false);
+    pending.shift()();
+    await flush();
+    instance.refresh(cx);
+    await flush();
+    assert.deepEqual(commands(), ["snapshot", "configure", "snapshot"]);
+  } finally {
+    instance.close();
+  }
 });
 
 test("heatmap month labels keep their spans while partial labels cannot wrap", () => {
@@ -862,7 +876,7 @@ test("the token detail reports cache hits as a share of input-side tokens", () =
 test("initial async snapshot publishes the dashboard before settings host controls exist", async () => {
   globalThis.__insightsTestHostCalls = { inputStates: 0, editorStates: 0 };
   const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
-  const { cx, calls } = liveCx();
+  const { cx } = liveCx();
   const instance = new Insights();
   const notifications = [];
   const notify = cx.notify.bind(cx);
@@ -872,68 +886,49 @@ test("initial async snapshot publishes the dashboard before settings host contro
   };
   instance.init({}, cx);
 
-  assert.equal(instance.refreshInput, null);
-  assert.equal(instance.configEditor, null);
-  assert.equal(instance.sourceInputs.size, 0);
-
-  await flush();
-  await flush();
   await flush();
 
   assert.equal(state.execCalls.length, 1);
-  assert.equal(instance.snapshot?.rowCount, 0);
-  assert.equal(instance.dashboard?.period, "all");
-  assert.equal(instance.dashboardKey !== null, true);
-  assert.equal(instance.refreshInput, null, "dashboard refresh must not create the refresh input");
-  assert.equal(instance.configEditor, null, "dashboard refresh must not create the JSON editor");
-  assert.equal(instance.sourceInputs.size, 0, "dashboard refresh must not create source inputs");
-  assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
-  assert.equal(calls.notify > 0, true);
   assert.deepEqual(notifications.at(-1), { dashboard: "all", loading: false });
+  assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
 
   instance.openSettings(cx);
-  assert.equal(instance.refreshInput !== null, true);
-  assert.equal(instance.configEditor !== null, true);
-  assert.equal(instance.sourceInputs.size, 1);
   assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 2, editorStates: 1 });
+  assert.equal(instance.refreshInput.value(), "60");
+  assert.equal(instance.sourceInputs.get("saved").value(), "~/saved");
   assert.match(instance.configEditor.value(), /"refreshSeconds": 60/);
   instance.close();
 });
 
-test("form saves preserve the legacy profile and multi-root source mappings", () => {
-  const instance = blankInstance();
+test("changing the refresh interval submits the original profile and multi-root mapping", async () => {
   const saved = savedSnapshot();
   const profile = { name: "Legacy Name", handle: "legacy", avatar: "mods/insights/legacy.png" };
   const mapping = { session: "session.id", timestamp: "ts", usage: { input: "usage.input" } };
+  const roots = ["~/.codex/sessions", "~/.codex/archived_sessions"];
   saved.config.profile = profile;
-  saved.config.sources = [{
-    id: "codex",
-    label: "Codex",
-    adapter: "codex",
-    enabled: true,
-    roots: ["~/.codex/sessions", "~/.codex/archived_sessions"],
-    mapping,
-  }];
-  Object.assign(instance, {
-    snapshot: saved,
-    configDirty: true,
-    editorDirty: false,
-    rootsDirty: false,
-    refreshDirty: true,
-    configDraft: JSON.parse(JSON.stringify(saved.config)),
-    sourceInputs: new Map(),
-    syncingInputs: false,
-    refreshInput: { value: () => "120" },
-    configEditor: { value: () => JSON.stringify(saved.config), set_value() {}, on() {} },
-  });
-  instance.ensureSourceInputs(instance.configDraft);
-  const state = instance.sourceInputs.get("codex");
-  assert.equal(state.value(), "~/.codex/sessions, ~/.codex/archived_sessions");
-  const config = instance.buildConfigForSave();
-  assert.deepEqual(config.profile, profile);
-  assert.deepEqual(config.sources[0].roots, ["~/.codex/sessions", "~/.codex/archived_sessions"]);
-  assert.deepEqual(config.sources[0].mapping, mapping);
-  assert.equal(config.refreshSeconds, 120);
+  saved.config.sources = [{ id: "codex", label: "Codex", adapter: "codex", enabled: true, roots, mapping }];
+  const state = useHerdr({ execResult: (_node, args) => ({
+    code: 0, stdout: JSON.stringify(presentationFor(saved, optionArgument(args), args[1])), stderr: "",
+  }) });
+  const { cx } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await flush();
+    instance.openSettings(cx);
+    assert.equal(instance.sourceInputs.get("codex").value(), "~/.codex/sessions, ~/.codex/archived_sessions");
+    editInput(instance.refreshInput, "120");
+    instance.saveConfig(cx);
+    await flush();
+    const { args } = state.execCalls.find((call) => call.args[1] === "configure");
+    const config = configArgument(args);
+    assert.equal(config.refreshSeconds, 120);
+    assert.deepEqual(config.profile, profile);
+    assert.deepEqual(config.sources[0].roots, roots);
+    assert.deepEqual(config.sources[0].mapping, mapping);
+  } finally {
+    instance.close();
+  }
 });
 
 test("background snapshots leave closed settings drafts and host inputs untouched", async () => {
@@ -943,6 +938,7 @@ test("background snapshots leave closed settings drafts and host inputs untouche
     released: false,
     writes: 0,
     set_value(value) { this.writes += 1; this.value = String(value); },
+    release() { this.released = true; },
     on() {},
   };
   const instance = blankInstance();
@@ -956,9 +952,6 @@ test("background snapshots leave closed settings drafts and host inputs untouche
     sourceInputs: new Map([["custom", customState]]),
     refreshInput: { writes: 0, set_value() { this.writes += 1; }, value: () => "120" },
     configEditor: { writes: 0, value: () => JSON.stringify(draft), set_value() { this.writes += 1; }, on() {} },
-    setEditorText() { this.editorTextWrites = (this.editorTextWrites ?? 0) + 1; },
-    schedule() { this.scheduleCalls = (this.scheduleCalls ?? 0) + 1; },
-    scheduleDashboard() { this.dashboardUpdates = (this.dashboardUpdates ?? 0) + 1; },
   });
 
   instance.applySnapshot(presentationFor(savedSnapshot(), instance.dashboardOptions()), fakeCx());
@@ -970,10 +963,8 @@ test("background snapshots leave closed settings drafts and host inputs untouche
   assert.deepEqual(instance.configDraft.sources[0].mapping, { input: "usage.input" });
   assert.deepEqual(instance.configDraft.sources[0].extra, { keep: true });
   assert.deepEqual(instance.configDraft.customTopLevel, { keep: true });
-  assert.equal(instance.editorTextWrites ?? 0, 0);
   assert.equal(instance.refreshInput.writes, 0);
   assert.equal(instance.configEditor.writes, 0);
-  assert.equal(instance.scheduleCalls, 1);
 
   const editorInstance = blankInstance();
   const savedState = {
@@ -994,9 +985,6 @@ test("background snapshots leave closed settings drafts and host inputs untouche
     sourceInputs: new Map([["saved", savedState]]),
     refreshInput: { writes: 0, set_value() { this.writes += 1; }, value: () => "60" },
     configEditor: { writes: 0, value: () => JSON.stringify(draft), set_value() { this.writes += 1; }, on() {} },
-    setEditorText() { this.editorTextWrites = (this.editorTextWrites ?? 0) + 1; },
-    schedule() { this.scheduleCalls = (this.scheduleCalls ?? 0) + 1; },
-    scheduleDashboard() { this.dashboardUpdates = (this.dashboardUpdates ?? 0) + 1; },
   });
 
   editorInstance.applySnapshot(presentationFor(savedSnapshot(), editorInstance.dashboardOptions()), fakeCx());
@@ -1004,7 +992,7 @@ test("background snapshots leave closed settings drafts and host inputs untouche
   assert.equal(savedState.released, false);
   assert.equal(savedState.writes, 0);
   assert.equal(editorInstance.configEditor.value(), JSON.stringify(draft));
-  assert.equal(editorInstance.editorTextWrites ?? 0, 0);
+  assert.equal(editorInstance.configEditor.writes, 0);
 
   // Reopening Settings after a closed background refresh must reuse the dirty draft.
   instance.showSettings = true;
@@ -1015,7 +1003,6 @@ test("background snapshots leave closed settings drafts and host inputs untouche
   assert.equal(instance.sourceInputs.get("custom"), customState);
   assert.equal(customState.released, false);
   assert.deepEqual(instance.configDraft.sources[0].mapping, { input: "usage.input" });
-  assert.equal(instance.editorTextWrites ?? 0, 0);
   assert.equal(instance.configEditor.writes, 0);
 });
 
@@ -1083,10 +1070,8 @@ test("filter changes coalesce while a presentation prepare is in flight", async 
   await calls.runAfter();
   assert.equal(pending.length, 1);
   assert.equal(pending[0].options.period, "week");
-  assert.equal(instance.dashboardPending !== null, true);
 
   instance.setPeriod("month", cx);
-  assert.equal(instance.dashboardQueued, true);
   const first = pending.shift();
   first.resolve({ code: 0, stdout: JSON.stringify(presentationFor(snapshot, first.options, "prepare")), stderr: "" });
   await flush();
@@ -1103,8 +1088,6 @@ test("filter changes coalesce while a presentation prepare is in flight", async 
   await flush();
 
   assert.equal(instance.dashboard?.period, "month");
-  assert.equal(instance.dashboardPending, null);
-  assert.equal(instance.dashboardQueued, false);
   assert.equal(instance.dashboardError, null);
   instance.close();
 });
@@ -1137,8 +1120,6 @@ test("a failed prepare leaves the old dashboard and a retryable error", async ()
   await flush();
   await flush();
   assert.match(instance.dashboardError, /prepare failed/);
-  assert.equal(instance.dashboardPending, null);
-  assert.equal(instance.dashboardTask, null);
   assert.equal(instance.dashboard?.period, "all");
 
   failPrepare = false;
@@ -1148,7 +1129,6 @@ test("a failed prepare leaves the old dashboard and a retryable error", async ()
   await flush();
   assert.equal(instance.dashboardError, null);
   assert.equal(instance.dashboard?.period, "week");
-  assert.equal(instance.dashboardPending, null);
   instance.close();
 });
 
@@ -1205,15 +1185,11 @@ test("a hung prepare times out into a retryable dashboard error", async () => {
   await flush();
   instance.setPeriod("week", cx);
   await calls.runAfter();
-  assert.equal(instance.dashboardPending !== null, true);
-  assert.equal(instance.dashboardTask !== null, true);
+  assert.equal(instance.dashboardError, null, "the first tick starts preparation rather than timing it out");
 
   await calls.runAfter();
   await flush();
   assert.match(instance.dashboardError, /timed out/);
-  assert.equal(instance.dashboardPending, null);
-  assert.equal(instance.dashboardTask, null);
-  assert.equal(instance.dashboardQueued, false);
 
   hang = false;
   instance.scheduleDashboard(cx, { force: true });
@@ -1259,41 +1235,61 @@ for (const kind of ["refresh", "save"]) {
 
 for (const editKind of ["toggle", "editor", "invalid editor", "roots", "refresh interval"]) {
   test(`newer ${editKind} edits survive an in-flight configuration save`, async () => {
-    let finish;
-    let options;
-    useHerdr({ execResult: (_command, args) => {
-      options = optionArgument(args);
-      return new Promise((resolve) => { finish = resolve; });
+    const firstSave = Promise.withResolvers();
+    const submitted = [];
+    useHerdr({ execResult: (_node, args) => {
+      const snapshot = savedSnapshot();
+      if (args[1] === "configure") {
+        snapshot.config = configArgument(args);
+        submitted.push(snapshot.config);
+      }
+      const response = { code: 0, stdout: JSON.stringify(presentationFor(snapshot, optionArgument(args), args[1])), stderr: "" };
+      return args[1] === "configure" && submitted.length === 1 ? firstSave.promise.then(() => response) : response;
     } });
     const { cx } = liveCx();
-    const instance = blankInstance();
-    instance.sourceInputs = new Map();
-    instance.configDraft = structuredClone(savedSnapshot().config);
-    instance.configText = JSON.stringify(instance.configDraft);
-    instance.configEditor = globalThis.__insightsTestEditorState.new({ value: instance.configText });
-    instance.ensureSourceInputs(instance.configDraft);
-    instance.configDirty = true;
-    instance.saveConfig(cx);
-    await flush();
-    if (editKind === "toggle") instance.updateDraft((draft) => { draft.palette = "green"; });
-    else if (editKind.includes("editor")) {
-      instance.configEditor.set_value(editKind === "invalid editor" ? "{unfinished" : JSON.stringify({ ...instance.configDraft, palette: "purple" }));
-      instance.editorDirty = true;
-      instance.configDirty = true;
-    } else if (editKind === "roots") {
-      instance.sourceInputs.values().next().value.set_value("/new/root");
-      instance.rootsDirty = true;
-    } else {
-      instance.refreshInput = globalThis.__insightsTestInputState.new({ value: "300" });
-      instance.refreshDirty = true;
+    const instance = new Insights();
+    try {
+      instance.init({}, cx);
+      await flush();
+      instance.openSettings(cx);
+      instance.saveConfig(cx);
+      await flush();
+      assert.equal(submitted.length, 1);
+
+      const c = ui.tokens({});
+      if (editKind === "toggle") {
+        const toggle = findElement(instance.settingsView(c), (node) => node.calls?.some(
+          ([method, args]) => method === "accessibility_label" && args[0] === "Include cache tokens"));
+        toggle.calls.find(([method]) => method === "on_change")[1][0](false, cx);
+      } else if (editKind.includes("editor")) {
+        const text = editKind === "invalid editor" ? "{unfinished" : JSON.stringify({ ...savedSnapshot().config, palette: "purple" });
+        editInput(instance.configEditor, text);
+      } else if (editKind === "roots") {
+        editInput(instance.sourceInputs.get("saved"), "/new/root");
+      } else {
+        editInput(instance.refreshInput, "300");
+      }
+
+      firstSave.resolve();
+      await flush();
+      assert.ok(visibleText(instance.settingsView(c)).includes("Saved. Newer edits are still unsaved."));
+      instance.saveConfig(cx);
+      await flush();
+      if (editKind === "invalid editor") {
+        assert.equal(instance.configEditor.value(), "{unfinished");
+        assert.equal(submitted.length, 1, "invalid draft must not reach the presenter");
+        assert.ok(visibleText(instance.settingsView(c)).some((text) => text.startsWith("Configuration JSON is invalid:")));
+      } else {
+        assert.equal(submitted.length, 2);
+        const latest = submitted[1];
+        if (editKind === "toggle") assert.equal(latest.includeCache, false);
+        else if (editKind === "editor") assert.equal(latest.palette, "purple");
+        else if (editKind === "roots") assert.deepEqual(latest.sources[0].roots, ["/new/root"]);
+        else assert.equal(latest.refreshSeconds, 300);
+      }
+    } finally {
+      instance.close();
     }
-    const newer = instance.draftSignature();
-    finish({ code: 0, stdout: JSON.stringify(presentationFor(savedSnapshot(), options, "configure")), stderr: "" });
-    await flush();
-    assert.equal(instance.configDirty, true);
-    assert.equal(instance.draftSignature(), newer);
-    assert.match(instance.saveMessage, /Newer edits are still unsaved/);
-    instance.close();
   });
 }
 

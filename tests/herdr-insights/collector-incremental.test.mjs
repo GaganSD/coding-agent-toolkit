@@ -295,7 +295,7 @@ test("truncation and inode replacement reset the file contribution instead of du
   assert.equal(inodeReset.stats.errors, 0);
 });
 
-test("Codex legacy cumulative state survives restarts and appends use only the delta", async () => {
+test("Codex legacy totals handle repeats and resets, then resume from the saved baseline", async () => {
   const context = await env();
   const file = await placeFixture(
     context,
@@ -311,8 +311,22 @@ test("Codex legacy cumulative state survives restarts and appends use only the d
       roots: ["~/.codex/sessions"],
     },
   ]);
-  assert.equal(first.rows[0].tokens.total, 505);
-  assert.equal(first.rows[0].messages, 4);
+  assert.equal(first.stats.errors, 0);
+  assert.equal(first.rows.length, 1);
+  const [legacy] = first.rows;
+  assert.equal(legacy.model, "legacy-model");
+  assert.equal(legacy.provider, "openai");
+  assert.deepEqual(legacy.tokens, {
+    input: 340,
+    output: 55,
+    cacheRead: 110,
+    cacheWrite: 0,
+    reasoning: 0,
+    total: 505,
+  });
+  assert.equal(legacy.messages, 4);
+  assert.equal(legacy.activeMs, 1000);
+  assert.equal(legacy.longestTaskMs, 1000);
 
   const appended = [
     JSON.stringify({
@@ -346,14 +360,16 @@ test("Codex legacy cumulative state survives restarts and appends use only the d
   await appendFile(file, appended);
   const second = await snapshot(context);
   assert.equal(second.stats.errors, 0);
+  assert.equal(second.stats.bytesRead, Buffer.byteLength(appended));
+  assert.equal(second.rows.length, 1);
   const row = second.rows[0];
   assert.deepEqual(row.tokens, {
-    input: 340 + 40,
-    output: 55 + 5,
-    cacheRead: 110 + 10,
+    input: 380,
+    output: 60,
+    cacheRead: 120,
     cacheWrite: 0,
     reasoning: 0,
-    total: 505 + 55,
+    total: 560,
   });
   assert.equal(row.messages, 5);
   assert.equal(row.activeMs, 3000);

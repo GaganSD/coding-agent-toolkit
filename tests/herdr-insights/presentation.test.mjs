@@ -142,14 +142,12 @@ test("presenter rejects missing arguments and invalid options without output", a
 });
 
 test("presentation validation requires compact metadata and a dashboard slot", () => {
+  const empty = { kind: "insights-presentation", version: 1, snapshot: { config: {}, rowCount: 0 }, dashboard: null };
+  assert.equal(isPresentation(empty), true, "a null dashboard is a valid response");
+  assert.equal(isPresentation({ ...empty, dashboard: undefined }), false, "omitting the dashboard is not valid");
+  assert.equal(isPresentation({ ...empty, snapshot: undefined }), false, "the snapshot metadata is required");
+  assert.equal(isPresentation({ ...empty, snapshot: { config: {} } }), false, "the compact row count is required");
   assert.equal(isPresentation(null), false);
-  assert.equal(isPresentation({ kind: "insights-presentation", version: 1 }), false);
-  assert.equal(isPresentation({
-    kind: "insights-presentation",
-    version: 1,
-    snapshot: { config: {}, rowCount: 1 },
-    dashboard: null,
-  }), true);
 });
 
 test("presenter configure and snapshot wrap the collector in one exec", async (t) => {
