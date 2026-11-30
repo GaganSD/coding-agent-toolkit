@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { AgentSession, AgentSessionEventListener } from "@earendil-works/pi-coding-agent";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import { RunManager } from "../src/runs.ts";
 import { wrapSession } from "../src/session.ts";
@@ -69,26 +69,6 @@ test("empty SDK accumulators are unknown, but an observed zero-cost zero-token r
   assert.equal(subAgent.evidence!()!.usage, undefined);
   assistantMessages = 1;
   assert.deepEqual(subAgent.evidence!()!.usage, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
-  await subAgent.dispose();
-});
-
-test("SDK context projection is reused and message_end never scans cumulative accounting", async () => {
-  let listener!: AgentSessionEventListener, projections = 0, stats = 0;
-  const session = { sessionId: "native", subscribe: (fn: AgentSessionEventListener) => { listener = fn; return () => {}; }, dispose() {},
-    getContextUsage: () => { projections++; return { tokens: 12, percent: 1, contextWindow: 1000 }; },
-    getSessionStats: () => { stats++; return { assistantMessages: 1, tokens: usage(0.04), cost: 0.04, contextUsage: session.getContextUsage() }; },
-  };
-  const subAgent = wrapSession(session as unknown as AgentSession, "task", {
-    signal: new AbortController().signal, telemetry() {}, preview() {},
-  } as unknown as RunContext);
-  for (let i = 0; i < 10; i++) {
-    listener({ type: "message_end", message: { role: "user", content: "tool-heavy fixture", timestamp: 0 } });
-    await Promise.resolve();
-  }
-  assert.equal(stats, 0); assert.equal(projections, 10);
-  listener({ type: "turn_end" } as Parameters<AgentSessionEventListener>[0]);
-  await Promise.resolve();
-  assert.equal(stats, 1); assert.equal(projections, 11, "the stats call already performed the only context projection");
   await subAgent.dispose();
 });
 

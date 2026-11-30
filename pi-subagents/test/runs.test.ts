@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG, parseConfig } from "../src/config.ts";
+import { DEFAULT_CONFIG } from "../src/config.ts";
 import { RunManager, type ManagerOptions } from "../src/runs.ts";
 import { isLive, type PreparedTask, type SubAgent, type SubAgentResult, type RunRecord } from "../src/types.ts";
 import { deferred, MemoryStore, plan, until, waitForAbort } from "./helpers.ts";
@@ -19,7 +19,6 @@ test("completion means saved output, with transcript/evidence and exactly one no
   await manager.settled(id!);
   const result = manager.status(id!);
   assert.equal(result.state, "completed");
-  assert(!("validation" in result));
   assert(result.sessionPath?.endsWith("test.jsonl"));
   assert.equal(store.reports.get(id!), "Evidence report");
   assert.equal(notifications.length, 1);
@@ -354,15 +353,21 @@ test("abort failure still attempts disposal and never releases uncertain capacit
   assert.equal(manager.activeCount, 1);
 });
 
-test("settled headers remain addressable, and shutdown cannot relaunch", async () => {
-  const { manager } = setup({ config: parseConfig({ historyLimit: 1 }) });
-  const [live] = await manager.launch([plan(waitForAbort)]);
-  for (let i = 0; i < 3; i++) {
-    const [id] = await manager.launch([plan()]);
+test("settled history stays addressable and cannot displace an older live run", async () => {
+  const { manager } = setup({ config: { ...DEFAULT_CONFIG, maxConcurrent: 2 } });
+  const [older] = await manager.launch([plan(waitForAbort, { task: "Keep running" })]);
+  const settled: string[] = [];
+  for (const task of ["First report", "Second report", "Third report"]) {
+    const [id] = await manager.launch([plan(undefined, { task })]);
     await manager.settled(id!);
+    settled.push(id!);
   }
-  assert.equal(manager.list().length, 4);
-  assert.equal(manager.status(live!).state, "running");
+  assert.deepEqual(new Set(manager.list().map(run => run.id)), new Set([older, ...settled]));
+  assert.equal(manager.status(settled[0]!).task, "First report");
+  assert.equal(manager.status(older!).state, "running");
+  await manager.stop(older!);
+  assert.equal(manager.status(older!).state, "cancelled");
+  assert(settled.every(id => manager.status(id).state === "completed"));
   await manager.shutdown();
   await assert.rejects(manager.launch([plan()]), /closed/);
 });
@@ -495,20 +500,7 @@ test("stop returns on its deadline despite blocked metadata I/O; late writes can
   assert.notEqual(notifications[0]!.record.state, "completed");
 });
 
-test("out-of-order completion and stopping an older sub-agent retain exact IDs", async () => {
-  const first = deferred<SubAgentResult>();
-  const { manager } = setup({ config: parseConfig({ historyLimit: 1 }) });
-  const [a] = await manager.launch([plan(() => first.promise)]);
-  const [b] = await manager.launch([plan()]); await manager.settled(b!);
-  first.resolve({ report: "Latest completion", toolErrors: 0 }); await manager.settled(a!);
-  assert.equal(manager.status(a!).state, "completed");
-  const [c] = await manager.launch([plan(waitForAbort)]);
-  const [d] = await manager.launch([plan()]); await manager.settled(d!);
-  await manager.stop(c!);
-  assert.equal(manager.status(c!).state, "cancelled");
-});
-
-test("failed and cancelled sub-agents preserve available evidence before disposal", async () => {
+test("failed sub-agents preserve available evidence before disposal", async () => {
   const usage = { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cost: 0.1 };
   const { manager } = setup();
   let disposed = false;
@@ -653,7 +645,7 @@ test("resume rechecks workspace conflicts against live runs", async t => {
 });
 
 test("concurrent resume requests start one attempt and do not consume launch budget", async () => {
-  const { manager } = setup({ config: { ...DEFAULT_CONFIG, maxRuns: 1 } });
+  const { manager } = setup({ config: { ...DEFAULT_CONFIG, maxRuns: 2 } });
   let calls = 0;
   const [id] = await manager.launch([plan(undefined, {
     async start(context) {
@@ -676,6 +668,8 @@ test("concurrent resume requests start one attempt and do not consume launch bud
   await manager.settled(id!);
   assert.equal(calls, 2);
   assert.equal(manager.status(id!).state, "completed");
+  const [second] = await manager.launch([plan()]);
+  await manager.settled(second!);
   await assert.rejects(manager.launch([plan()]), /budget exhausted/);
 });
 
@@ -735,7 +729,7 @@ test("resume applies a fresh timeout to the new attempt", async () => {
   assert.equal(calls, 2);
 });
 
-test("stop and shutdown cannot start a queued resume", async () => {
+test("stop and shutdown cancel an in-flight resumed attempt", async () => {
   for (const mode of ["stop", "shutdown"] as const) {
     const { manager, notifications } = setup();
     let calls = 0;

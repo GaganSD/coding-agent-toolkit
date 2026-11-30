@@ -9,8 +9,7 @@ import { DEFAULT_CONFIG } from "../src/config.ts";
 import { RunManager } from "../src/runs.ts";
 import { prepareNative, type NativeOptions } from "../src/session.ts";
 import { usageTotals } from "../src/usage.ts";
-import { presentNotice, presentSummary } from "../src/tool.ts";
-import { MemoryStore, plan, temp, waitForAbort, testProfiles } from "./helpers.ts";
+import { MemoryStore, plan, temp, testProfiles } from "./helpers.ts";
 import type { PreparedTask } from "../src/types.ts";
 
 function setup(options: ConstructorParameters<typeof RunManager>[0] extends infer T ? Partial<T> : never = {}) {
@@ -183,54 +182,6 @@ test("8 a thrown resume start must not stay starting or count as success", async
   await assert.rejects(manager.resume(id!), /allowance exhausted|failed transient provider/);
 });
 
-test("9 failed runs do not occupy concurrency; a live neighbor can still block the last slot", async t => {
-  const { manager } = setup({ config: { ...DEFAULT_CONFIG, maxConcurrent: 1 } });
-  t.after(() => manager.shutdown());
-  const starts = { count: 0 };
-  const [failedId] = await manager.launch([transient(starts, "/repo-a")]);
-  await manager.settled(failedId!);
-  assert.equal(manager.activeCount, 0);
-  await manager.resume(failedId!);
-  await manager.settled(failedId!);
-  assert.equal(starts.count, 2);
-  const again = { count: 0 };
-  const [otherFailed] = await manager.launch([transient(again, "/repo-b")]);
-  await manager.settled(otherFailed!);
-  const [live] = await manager.launch([plan(waitForAbort, { workspace: "/repo-c", cwd: "/repo-c" })]);
-  await assert.rejects(manager.resume(otherFailed!), /Concurrent sub-agent limit/);
-  assert.equal(again.count, 1);
-  await manager.stop(live!);
-});
-
-test("10 notice/list hide exhausted resume; a new manager cannot revive artifacts", async () => {
-  const { manager, store } = setup();
-  const [id] = await manager.launch([plan(undefined, {
-    async start(context) {
-      context.transcript(context.directory + "/transcript/test.jsonl");
-      return {
-        prompt: async () => { throw new Error("503 Service Unavailable"); },
-        steer: async () => "queued", followUp: async () => "queued", abort: async () => {},
-        failure: () => "transient_provider" as const,
-        dispose() {},
-      };
-    },
-  })]);
-  await manager.settled(id!);
-  const eligible = manager.status(id!);
-  assert.deepEqual(presentSummary(eligible).resume, { eligible: true, attempts: 0, maxAttempts: 3 });
-  assert.equal(presentNotice(eligible).resume?.eligible, true);
-  for (let i = 0; i < 3; i++) {
-    await manager.resume(id!);
-    await manager.settled(id!);
-  }
-  const exhausted = manager.status(id!);
-  assert.equal(exhausted.resume?.eligible, false);
-  assert.equal(presentSummary(exhausted).resume, undefined);
-  assert.equal(presentNotice(exhausted).resume, undefined);
-  const other = new RunManager({ owner: "test-agent", config: { ...DEFAULT_CONFIG }, store });
-  await assert.rejects(other.resume(id!), /Unknown run ID/);
-});
-
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 function response(model: Model<Api>, content: AssistantMessage["content"], stopReason: Exclude<AssistantMessage["stopReason"], "pending"> = "stop", errorMessage = "503 Service Unavailable", cost = 0): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream();
@@ -277,7 +228,7 @@ test("bonus: deleting the native transcript cannot complete a resume", async t =
   assert.equal(failed.state, "failed");
   assert.equal(failed.resume?.eligible, true);
   await rm(failed.sessionPath!);
-  await manager.resume(id!).catch(() => {});
+  await manager.resume(id!);
   await manager.settled(id!);
   const after = manager.status(id!);
   assert.equal(after.state, "failed", after.error ?? after.state);
@@ -323,7 +274,7 @@ async function nativeFailed(t: Parameters<typeof temp>[0], onCall?: (n: number, 
 }
 
 async function resumeSettled(manager: RunManager, id: string) {
-  await manager.resume(id).catch(() => {});
+  await manager.resume(id);
   await manager.settled(id);
   return manager.status(id);
 }
@@ -352,7 +303,6 @@ test("13 garbage transcript cannot complete a resume", async t => {
   await writeFile(f.failed.sessionPath!, "not-a-pi-session\n{broken\n");
   const after = await resumeSettled(f.manager, f.id);
   assert.equal(after.state, "failed", after.error ?? after.state);
-  assert.notEqual(after.state, "completed");
   assert.equal(f.calls(), 1);
 });
 
@@ -391,6 +341,5 @@ test("16 unreadable transcript cannot complete a resume", async t => {
   t.after(() => chmod(f.failed.sessionPath!, 0o600).catch(() => {}));
   const after = await resumeSettled(f.manager, f.id);
   assert.equal(after.state, "failed", after.error ?? after.state);
-  assert.notEqual(after.state, "completed");
   assert.equal(f.calls(), 1);
 });

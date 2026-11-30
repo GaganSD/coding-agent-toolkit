@@ -37,16 +37,6 @@ export function rowText(run: RunRecord, width = Infinity, peers: RunRecord[] = [
   if (limit < visibleWidth(name + suffix)) return truncateToWidth(`${name} · ${status}`, limit);
   return truncateToWidth(title, Math.max(1, limit - visibleWidth(suffix))) + suffix;
 }
-export function rows(runs: RunRecord[]): string[] {
-  const state = new HumanState();
-  const visible = state.visible(runs);
-  return visible.length ? ["Sub-agents", ...visible.map(run => rowText(run, Infinity, runs, state))] : [];
-}
-export function nextLive(runs: RunRecord[], id: string): string | undefined {
-  const live = runs.filter(run => isLive(run.state));
-  const index = live.findIndex(run => run.id === id);
-  return index < 0 ? live[0]?.id : live[index + 1]?.id;
-}
 function keyMatches(data: string, binding: "tui.editor.cursorDown" | "tui.editor.cursorUp" | "tui.select.down" | "tui.select.up" | "tui.select.pageDown" | "tui.select.pageUp" | "tui.select.confirm" | "tui.select.cancel"): boolean {
   try { return getKeybindings().matches(data, binding); } catch { return false; }
 }

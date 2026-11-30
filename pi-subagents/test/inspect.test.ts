@@ -1,38 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { CURSOR_MARKER, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { InspectView, type InspectActions } from "../src/inspect.ts";
 import { RunManager } from "../src/runs.ts";
-import { formatEntry, readTranscript } from "../src/transcript.ts";
+import { formatMessage } from "../src/transcript.ts";
 import { PREVIEW_LINES, type RunRecord } from "../src/types.ts";
-import { MemoryStore, plan, temp } from "./helpers.ts";
+import { MemoryStore, plan } from "./helpers.ts";
 
-const entry = (text: string) => JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } }) + "\n";
-
-test("transcript fallback reads a bounded tail and discloses oversized entries", async t => {
-  const root = await temp(t), file = path.join(root, "large.jsonl");
-  await writeFile(file, entry("x".repeat(80000)));
-  assert.match((await readTranscript(file)).join("\n"), /oversized entries omitted/);
-  await appendFile(file, entry("Latest complete message"));
-  const tail = await readTranscript(file);
-  assert(tail.includes("sub-agent Latest complete message"));
-  assert(tail.length <= PREVIEW_LINES);
-  assert(tail.every(line => line.length <= 512));
-  await appendFile(file, '{"type":"message",');
-  assert((await readTranscript(file)).includes("sub-agent Latest complete message"));
-  assert.deepEqual(await readTranscript(path.join(root, "missing.jsonl")), ["(transcript unavailable)"]);
-});
-
-test("transcript summaries remove terminal controls and bidi and bound text work", () => {
-  const line = formatEntry(JSON.parse(entry("\u001b]52;c;clipboard\u0007\u202e\u061c\u200funsafe\n" + "x".repeat(80000))))!;
+test("live preview lines distinguish instructions, tool calls and output without terminal controls", () => {
+  assert.match(formatMessage({ role: "user", content: "Build cat.html" })!, /^you\s+Build cat\.html$/);
+  assert.equal(formatMessage({ role: "assistant", content: [{ type: "toolCall", name: "write" }] }), "sub-agent tool write");
+  assert.match(formatMessage({ role: "toolResult", content: "wrote cat.html" })!, /^out\s+wrote cat\.html$/);
+  const text = "\u001b]52;c;clipboard\u0007\u202e\u061c\u200funsafe\n" + "x".repeat(80000);
+  const line = formatMessage({ role: "assistant", content: [{ type: "text", text }] })!;
   assert(!/[\u0000-\u001f\u007f-\u009f\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069]/.test(line));
   assert(line.length <= 512);
-  assert.match(line, /^sub-agent /);
-  assert.equal(formatEntry({ type: "session" }), undefined);
+  assert.match(line, /^sub-agent .*unsafe/);
 });
 
 test("manager previews are bounded event-fed copies, not persisted transcript duplicates", async () => {

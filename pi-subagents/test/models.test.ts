@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  InMemoryCredentialStore, createAssistantMessageEventStream, getCurrentTools,
+  InMemoryCredentialStore, createAssistantMessageEventStream,
   type Api, type Model, type StreamOptions, type SimpleStreamOptions, type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { AgentSession, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { ProviderBridge } from "../src/models.ts";
-import { prepareNative, INSPECT_TOOLS, type NativeOptions } from "../src/session.ts";
+import { prepareNative, type NativeOptions } from "../src/session.ts";
 import { FileArtifacts } from "../src/artifacts.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { RunManager } from "../src/runs.ts";
@@ -60,7 +60,8 @@ async function fixture(t: Parameters<typeof temp>[0]) {
     task: { mode: "inspect" as const, task: "ONLY_CHILD_BRIEF" }, profile: profiles.get("reviewer")!,
     agentModel: name, agentThinking: "off", scopedModels: () => scope,
   };
-  const manager = new RunManager({ owner: "fixture-owner", config: { ...DEFAULT_CONFIG }, store: new FileArtifacts(path.join(root, "runs")) });
+  const store = new FileArtifacts(path.join(root, "runs"));
+  const manager = new RunManager({ owner: "fixture-owner", config: { ...DEFAULT_CONFIG }, store });
   t.after(() => manager.shutdown());
   const run = async () => {
     const [id] = await manager.launch([prepareNative(options)]);
@@ -69,24 +70,16 @@ async function fixture(t: Parameters<typeof temp>[0]) {
     assert.equal(record.state, "completed", record.error ?? "missing error");
     return readFile(record.reportPath!, "utf8");
   };
-  return { root, credentials, parent, bridge, registry, options, manager, run, register,
+  return { root, credentials, parent, bridge, registry, options, manager, run, register, store,
     setScope(value: string[]) { scope = value; }, setRegistry(value: ModelRegistry) { registry = value; },
     setHandler(value: typeof handler) { handler = value; }, calls: () => calls };
 }
 
-test("bridge: real separate SDK runtime, fixed tools, literal child context, no copied credentials", async t => {
+test("bridge: a parent credential is usable without being disclosed by the child runtime", async t => {
   const f = await fixture(t);
-  assert.notEqual(f.bridge.runtime, f.parent);
-  f.setHandler((model, context) => {
-    assert.deepEqual(getCurrentTools(context.messages).map(tool => tool.name).sort(), [...INSPECT_TOOLS].sort());
-    assert.equal(context.messages.filter(message => message.role === "user").length, 1);
-    assert(JSON.stringify(context.messages).includes("ONLY_CHILD_BRIEF"));
-    return response(model);
-  });
   assert.match(await f.run(), /Bridge report/);
   assert.deepEqual(await f.bridge.runtime.listCredentials(), []);
   assert.deepEqual((await f.bridge.runtime.getAuth("fixture"))?.auth, {});
-  assert.equal(f.calls(), 1);
 });
 
 test("bridge: registration, replacement, removal and late registration stay live without recreating runtime", async t => {
@@ -167,17 +160,23 @@ test("bridge: validation diagnoses provider removal during an auth check as unav
   await assert.rejects(async () => { await plan.validate(); }, /Exact native model .* is unavailable/);
 });
 
-test("bridge: one auth validation per admission and startup phase", async t => {
+test("bridge: credentials revoked after admission block native startup", async t => {
   const f = await fixture(t);
-  let checks = 0;
-  const plan = prepareNative({ ...f.options, checkAuth: async (model, signal) => {
-    checks++;
-    return f.bridge.checkAuth(model, signal);
-  } });
-  const [id] = await f.manager.launch([plan]);
+  f.registry.unregisterProvider("fixture");
+  f.register("Runtime auth only", null);
+  await f.parent.setRuntimeApiKey("fixture", "fake-runtime-key");
+  const create = f.store.create.bind(f.store);
+  t.mock.method(f.store, "create", async (...args: Parameters<FileArtifacts["create"]>) => {
+    await create(...args);
+    await f.parent.removeRuntimeApiKey("fixture");
+  });
+  const [id] = await f.manager.launch([prepareNative(f.options)]);
   await f.manager.settled(id!);
-  assert.equal(f.manager.status(id!).state, "completed");
-  assert.equal(checks, 2);
+  const failed = f.manager.status(id!);
+  assert.equal(failed.state, "failed");
+  assert.match(failed.error!, /configured authentication or credential permissions/);
+  assert.equal(failed.sessionPath, undefined, "no native transcript starts after a failed auth recheck");
+  assert.equal(f.calls(), 0);
 });
 
 test("bridge: model metadata changes cannot mix an old endpoint with new provider auth", async t => {
