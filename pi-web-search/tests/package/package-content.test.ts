@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { isAllowedPackagePath, packageAllowlist, validatePackageContent, type PackageManifest } from "../../scripts/package-content.ts";
+import { validatePackageContent, type PackageManifest } from "../../scripts/package-content.ts";
 import { isolatedEnvironment, withTemporaryDirectory } from "../../scripts/validation.ts";
 
 function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
@@ -11,7 +11,7 @@ function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
 		version: "0.1.0",
 		type: "module",
 		engines: { node: ">=22.19.0" },
-		files: [...packageAllowlist],
+		files: ["src", "README.md", "LICENSE", "llms.txt", "docs"],
 		keywords: ["pi-package"],
 		pi: { extensions: ["./src/index.ts"] },
 		dependencies: {
@@ -59,8 +59,7 @@ test("package-content accepts a complete source-only Pi package with discovery d
 test("package-content permits Markdown/text docs and rejects unexpected artifacts and secrets", () => {
 	assert.doesNotThrow(() => validate(({ files }) => files.set("docs/configuration.md", "# Configuration\n")));
 	for (const path of ["tests/leak.test.ts", "scripts/test.ts", "node_modules/typebox/index.js", "SPEC.md", "dist/index.js", "src/index.ts.map", "src/generated.d.ts", "src/.env", ".env", "auth.json", "docs/auth.json", "secrets.pem", "docs/node_modules/leak.md", "../README.md", "/README.md", "docs/../../secret.md", "src\\index.ts"]) {
-		assert.equal(isAllowedPackagePath(path), false, path);
-		assert.throws(() => validate(({ files }) => files.set(path, "leak")), /Unexpected package file/);
+		assert.throws(() => validate(({ files }) => files.set(path, "leak")), /Unexpected package file/, path);
 	}
 });
 

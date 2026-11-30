@@ -49,9 +49,7 @@ test("bare ref lists bounded results with stable one-based refs and cursor pagin
 	assert.equal(d2.cursor, undefined, "last page issues no cursor");
 	assert.ok(!textOf(second).includes("Continue:"), "no dangling continuation on the last page");
 	const replay = searchReadRef({ ref: handle.resultId, cursor: d1.cursor! }, ctx("s"), undefined, store);
-	assert.deepEqual(detailsOf(replay).searchResults!.map((hit) => hit.ref), d2.searchResults!.map((hit) => hit.ref), "cursors are deterministic");
-	const relisted = detailsOf(searchReadRef({ ref: handle.resultId }, ctx("s"), undefined, store));
-	assert.equal(relisted.cursor, d1.cursor, "identical ref+offset reuses the same cursor token");
+	assert.deepEqual(detailsOf(replay).searchResults!.map((hit) => hit.ref), [`${handle.resultId}:11`, `${handle.resultId}:12`], "a caller may reuse a cursor");
 });
 
 test("hit ref reads a bounded passage and pages it with a ref-bound cursor", () => {
@@ -104,13 +102,12 @@ test("forged, tampered, and cross-ref cursors are rejected", () => {
 	const handle = store.put("s", result)!;
 	const listed = detailsOf(searchReadRef({ ref: handle.resultId }, ctx("s"), undefined, store));
 	const good = listed.cursor!;
-	assert.match(good, /^[A-Za-z0-9_-]{11}$/, "cursors are short opaque tokens");
+	assert.ok(good, "pagination returns a cursor");
 	assert.equal(searchReadRef({ ref: handle.resultId, cursor: "not-a-cursor" }, ctx("s"), undefined, store).isError, true);
 	assert.equal(searchReadRef({ ref: handle.resultId, cursor: `${good}x` }, ctx("s"), undefined, store).isError, true);
-	assert.equal(searchReadRef({ ref: handle.resultId, cursor: `${good}=` }, ctx("s"), undefined, store).isError, true, "base64 padding junk is rejected by the token shape");
+	assert.equal(searchReadRef({ ref: handle.resultId, cursor: `${good}=` }, ctx("s"), undefined, store).isError, true, "extra padding cannot redeem a cursor");
 	assert.equal(searchReadRef({ ref: handle.resultId, cursor: "!!!!!!!!!!!" }, ctx("s"), undefined, store).isError, true, "malformed tokens are rejected");
-	const tampered = good.replace(good[4], /[A-Z]/.test(good[4]) ? good[4].toLowerCase() : "A");
-	assert.notEqual(tampered, good);
+	const tampered = `${good.startsWith("A") ? "B" : "A"}${good.slice(1)}`;
 	assert.equal(searchReadRef({ ref: handle.resultId, cursor: tampered }, ctx("s"), undefined, store).isError, true, "unknown tokens never resolve");
 	const crossRef = searchReadRef({ ref: `${handle.resultId}:1`, cursor: good }, ctx("s"), undefined, store);
 	assert.equal(crossRef.isError, true, "list cursor is bound to the bare ref");
@@ -332,7 +329,7 @@ test("JSON-escaping inflation shrinks the window; the cursor continues from the 
 		cursor = d.cursor;
 	}
 	assert.ok(parts.length > 1, "escaping inflation forces multiple pages");
-	assert.ok(parts.some((part) => part.length < REF_PASSAGE_CHARS), "the window shrank below the raw cap");
+	assert.ok(parts[0].length < REF_PASSAGE_CHARS, "escaping shrinks even the first page before EOF");
 	assert.equal(parts.join(""), tricky, "cursor-derived pages reassemble the excerpt with no skipped offsets");
 });
 

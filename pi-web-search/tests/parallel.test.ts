@@ -99,14 +99,14 @@ test("web_fetch keeps full citation URLs and request metadata without a search",
 test("Parallel excerpts make protocol-less Markdown link targets absolute", async () => {
 	const fixture = parallelHttp(() => ({ structuredContent: { results: [{
 		url: "https://example.test/links", title: "Links",
-		excerpts: ["[Node.js](github.com/nodejs/node) [WHATWG](webidl.spec.whatwg.org/) [absolute](https://example.test/x) [relative](/docs) [bad](javascript:alert(1))"],
+		excerpts: ["[Node.js](github.com/nodejs/node) [WHATWG](webidl.spec.whatwg.org/) [absolute](https://example.test/x) [relative](/docs) [readme](README.md) [docs](docs/a.md) [bad](javascript:alert(1))"],
 	}] } }));
 	const output = await parallelSearch(request(), { fetchImpl: fixture.fetch });
 	const text = output.searchResults?.[0].citedText ?? "";
 	assert.match(text, /\[Node\.js\]\(https:\/\/github\.com\/nodejs\/node\)/u);
 	assert.match(text, /\[WHATWG\]\(https:\/\/webidl\.spec\.whatwg\.org\/\)/u);
 	assert.match(text, /\[absolute\]\(https:\/\/example\.test\/x\)/u);
-	assert.match(text, /\[relative\]\(\/docs\)/u);
+	assert.ok(text.includes("[relative](/docs) [readme](README.md) [docs](docs/a.md)"));
 	assert.match(text, /\[bad\]\(javascript:alert\(1\)\)/u);
 	assert.doesNotMatch(text, /\]\(github\.com|\]\(webidl\.spec/u);
 });
@@ -280,10 +280,4 @@ test("anonymous Parallel scopes queries and filters the full result window befor
 	assert.equal(fixture.calls[0].arguments.max_results, undefined);
 	assert.deepEqual(output.searchResults?.map(({ url }) => url), ["https://docs.example.test/one"]);
 	assert.deepEqual(output.sources?.map(({ url }) => url), ["https://docs.example.test/one"]);
-});
-
-test("Parallel link normalization leaves file names alone", async () => {
-	const { normalizeMarkdownLinkTargets } = await import("../src/providers/parallel.ts");
-	assert.equal(normalizeMarkdownLinkTargets("[readme](README.md) [docs](docs/a.md) [node](github.com/nodejs/node)"),
-		"[readme](README.md) [docs](docs/a.md) [node](https://github.com/nodejs/node)");
 });

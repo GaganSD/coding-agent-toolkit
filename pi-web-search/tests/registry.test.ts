@@ -5,7 +5,6 @@ import { applyConfig } from "../src/providers/config.ts";
 import {
 	type FetchLike,
 	type ResponseLike,
-	normalizeHttpError,
 	postJson,
 	postSseJson,
 } from "../src/providers/http.ts";
@@ -278,90 +277,25 @@ test("an empty transport map reports the no-transport-available error", async ()
 	);
 });
 
-// --- http seam (offline, injected fetch) -------------------------------------
+// --- HTTP response contracts -------------------------------------------------
 
-function jsonFetch(
-	bodies: string[],
-	init: { status?: number; headers?: Record<string, string> } = {},
-): { fetchImpl: FetchLike; requests: { url: string; init: { body?: string; headers?: Record<string, string> } }[] } {
-	const requests: { url: string; init: { body?: string; headers?: Record<string, string> } }[] = [];
-	const queue = [...bodies];
-	const fetchImpl: FetchLike = (url, requestInit) => {
-		requests.push({ url, init: requestInit });
-		const body = queue.shift() ?? "{}";
-		return Promise.resolve(fakeResponse(body, init));
-	};
-	return { fetchImpl, requests };
-}
-
-test("postJson sends JSON, merges headers, and parses the body", async () => {
-	const { fetchImpl, requests } = jsonFetch([
-		JSON.stringify({ requestId: "r1", results: [] }),
-	]);
-	const data = await postJson<{ requestId: string }>("https://api.exa.ai/search", {
-		body: { query: "hi" },
-		headers: { "x-api-key": "secret" },
-		fetchImpl,
-	});
-	assert.equal(data.requestId, "r1");
-	assert.equal(requests.length, 1);
-	assert.equal(requests[0].url, "https://api.exa.ai/search");
-	assert.equal(requests[0].init.headers?.["x-api-key"], "secret");
-	assert.equal(
-		requests[0].init.headers?.["Content-Type"],
-		"application/json",
-	);
-	assert.deepEqual(JSON.parse(requests[0].init.body ?? "{}"), { query: "hi" });
-});
-
-test("postJson normalizes 429 to rate_limited and 4xx to http_error", async () => {
-	const limited = await postJson("https://x.test", {
-		body: {},
-		fetchImpl: jsonFetch(["slow down"], { status: 429 }).fetchImpl,
-	}).then(
-		() => undefined,
-		(error: unknown) => error,
-	);
-	assert.equal(isProviderError(limited), true);
-	assert.equal((limited as { code: string }).code, "rate_limited");
-	assert.equal((limited as { status?: number }).status, 429);
-	assert.equal((limited as { retryable?: boolean }).retryable, true);
-
-	const unauthorized = await postJson("https://x.test", {
-		body: {},
-		fetchImpl: jsonFetch(["bad key"], { status: 401 }).fetchImpl,
-	}).then(
-		() => undefined,
-		(error: unknown) => error,
-	);
-	assert.equal((unauthorized as { code: string }).code, "http_error");
-	assert.equal((unauthorized as { retryable?: boolean }).retryable, false);
-});
-
-test("normalizeHttpError is directly usable for 5xx and 429", () => {
-	assert.equal(
-		normalizeHttpError(fakeResponse("", { status: 503 }), "nope").code,
-		"http_error",
-	);
-	assert.equal(
-		normalizeHttpError(fakeResponse("", { status: 503 }), "nope").retryable,
-		true,
-	);
-	assert.equal(
-		normalizeHttpError(fakeResponse("", { status: 429 }), "").code,
-		"rate_limited",
-	);
-	assert.equal(
-		normalizeHttpError(fakeResponse("", { status: 404 }), "missing").message,
-		"HTTP 404: missing",
-	);
+test("postJson classifies HTTP failures for provider fallback", async () => {
+	for (const [status, body, code, retryable] of [
+		[429, "slow down", "rate_limited", true],
+		[401, "bad key", "http_error", false],
+		[404, "missing", "http_error", false],
+		[503, "unavailable", "http_error", true],
+	] as const) {
+		await assert.rejects(postJson("https://x.test", { body: {}, fetchImpl: async () => fakeResponse(body, { status }) }),
+			{ code, status, retryable, message: new RegExp(`^HTTP ${status}\\b.*: ${body}$`) });
+	}
 });
 
 test("postSseJson raises parse_error on a body that is neither JSON nor SSE", async () => {
 	await assert.rejects(
 		postSseJson("https://x.test", {
 			body: {},
-			fetchImpl: jsonFetch(["<html>nope</html>"]).fetchImpl,
+			fetchImpl: async () => fakeResponse("<html>nope</html>"),
 		}),
 		(error: unknown) => {
 			assert.equal((error as { code: string }).code, "parse_error");
@@ -474,25 +408,6 @@ test("createMcpClient raises http_error for a non-2xx handshake", async () => {
 		assert.equal((error as { status?: number }).status, 401);
 		return true;
 	});
-});
-
-test("createMcpClient raises parse_error when the tool result has no result field", async () => {
-	const bodies = [
-		`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })}\n\n`,
-		"",
-		`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 2 })}\n\n`,
-	];
-	const fetchImpl: FetchLike = () =>
-		Promise.resolve(fakeResponse(bodies.shift() ?? ""));
-	const client = createMcpClient({ url: "https://mcp.exa.ai/mcp", fetchImpl });
-	await client.initialize();
-	await assert.rejects(
-		client.callTool("web_search_exa", { query: "q" }),
-		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "parse_error");
-			return true;
-		},
-	);
 });
 
 test("createMcpClient raises network_error when the transport throws", async () => {

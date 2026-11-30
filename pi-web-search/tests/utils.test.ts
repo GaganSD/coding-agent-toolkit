@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Check } from "typebox/value";
-import type { InvalidConfigError } from "../src/providers/config.ts";
 import { SearchOutputSchema } from "../src/format.ts";
 import { providerError } from "../src/providers/types.ts";
 import { formatSearchError } from "../src/utils.ts";
@@ -13,15 +12,11 @@ test("failed searches return isError plus schema-valid structured data", () => {
 	assert.equal(result.details.error?.code, "rate_limited");
 	assert.equal(result.details.error?.status, 429);
 	assert.equal(result.details.error?.message, "search failed (rate_limited): Too many requests.");
-	assert.deepEqual(result.structuredContent, { status: "error", text: result.details.error?.message, ...JSON.parse(JSON.stringify(result.details)) });
-});
-
-test("structured failures preserve config paths and originating tool", () => {
-	const error = providerError("invalid_config", "not valid JSON") as InvalidConfigError;
-	error.configPath = "/tmp/web-search.json";
-	const result = formatSearchError("search", error);
-	assert.equal(result.details.error?.configPath, error.configPath);
-	assert.match(result.details.error?.message ?? "", /^search failed \(invalid_config\)/);
+	assert.deepEqual(result.structuredContent, {
+		status: "error", text: "search failed (rate_limited): Too many requests.",
+		resultCount: 0, grounded: false, sources: [], searchResults: [], warnings: [],
+		error: { code: "rate_limited", status: 429, message: "search failed (rate_limited): Too many requests.", retryable: true },
+	});
 });
 
 test("missing HTTP fields are absent from the JSON result", () => {

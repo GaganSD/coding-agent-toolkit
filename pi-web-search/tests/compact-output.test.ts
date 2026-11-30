@@ -3,17 +3,12 @@ import test from "node:test";
 import { Check } from "typebox/value";
 
 import {
-	CLIP_MARKER,
-	EXCERPT_MAX_CHARS,
-	OUTPUT_BUDGET_CHARS,
 	SearchOutputSchema,
-	formatResult,
 	formatWebSearchResult,
-	hitRef,
 } from "../src/format.ts";
 import { formatSearchError } from "../src/utils.ts";
 import { providerError } from "../src/providers/types.ts";
-import { mergeStreamResults, previewEvidence, uniqueEvidence } from "../src/providers/results.ts";
+import { previewEvidence } from "../src/providers/results.ts";
 
 function textOf(result: { content: { type: string; text?: string }[] }): string {
 	const part = result.content[0];
@@ -21,6 +16,7 @@ function textOf(result: { content: { type: string; text?: string }[] }): string 
 }
 
 const resultId = "11111111-1111-1111-1111-111111111111";
+const OUTPUT_BUDGET_CHARS = 8_000;
 
 test("hit refs are one-based, identical in rendered text and structured data", () => {
 	const output = formatWebSearchResult({
@@ -35,10 +31,10 @@ test("hit refs are one-based, identical in rendered text and structured data", (
 	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
 	const data = output.structuredContent as { text?: string; searchResults: Array<{ ref?: string; citedText?: string }> };
 	assert.equal("text" in data, false);
-	assert.deepEqual(data.searchResults.map((hit) => hit.ref), [hitRef(resultId, 0), hitRef(resultId, 1)]);
+	assert.deepEqual(data.searchResults.map((hit) => hit.ref), [`${resultId}:1`, `${resultId}:2`]);
 	assert.equal(data.searchResults[0].citedText, "alpha");
 	assert.equal(output.details.searchResults?.[0].citedText, "alpha");
-	assert.equal(output.details.searchResults?.[0].ref, hitRef(resultId, 0));
+	assert.equal(output.details.searchResults?.[0].ref, `${resultId}:1`);
 	assert.match(textOf(output), new RegExp(`1\\. \\[A\\]\\(https://a\\.example\\) ${resultId}:1`));
 	assert.match(textOf(output), new RegExp(`2\\. \\[B\\]\\(https://b\\.example\\) ${resultId}:2`));
 	assert.ok(textOf(output).includes(`List ref ${resultId} · Read id:N`));
@@ -77,7 +73,7 @@ test("budget omission keeps stored-order refs, not visible-array indexes", () =>
 	assert.ok(rendered.includes(`List ref ${resultId} · Read id:N`));
 });
 
-test("ordinary model text drops coverage boilerplate and keeps material clipping", () => {
+test("model text reports material clipping without renderer-only coverage diagnostics", () => {
 	const output = formatWebSearchResult({
 		text: "",
 		providerKind: "exa",
@@ -88,17 +84,13 @@ test("ordinary model text drops coverage boilerplate and keeps material clipping
 		warnings: ["Provider reached its response size cap."],
 	});
 	const rendered = textOf(output);
-	assert.equal(rendered.includes("## Coverage"), false);
-	assert.equal(rendered.includes("classifier: disabled"), false);
-	assert.equal(rendered.includes("consulted:"), false);
-	assert.equal(rendered.includes("scope: web"), false);
 	assert.match(rendered, /Preview: 400 of 999 chars/);
 	assert.match(rendered, /Provider reached its response size cap/);
-	assert.doesNotMatch(rendered, /Result excerpts truncated/);
-	assert.match(rendered, new RegExp(CLIP_MARKER));
+	assert.doesNotMatch(rendered, /classifier|consulted providers|scope: web/iu);
+	assert.match(rendered, /…/u);
 });
 
-test("structured listing includes useful bounded evidence once; errors keep text", () => {
+test("structured listing includes useful bounded evidence once", () => {
 	const listing = formatWebSearchResult({
 		text: "summary",
 		providerKind: "exa",
@@ -107,16 +99,9 @@ test("structured listing includes useful bounded evidence once; errors keep text
 	const listed = listing.structuredContent as { text?: string; searchResults: Array<{ citedText?: string; url?: string }> };
 	assert.equal(Check(SearchOutputSchema, listing.structuredContent), true);
 	assert.equal("text" in listed, false);
-	assert.equal(listed.searchResults[0].citedText, "x".repeat(EXCERPT_MAX_CHARS) + CLIP_MARKER);
+	assert.equal(listed.searchResults[0].citedText, "x".repeat(400) + "…");
 	assert.equal(listed.searchResults[0].url, "https://example.com");
 	assert.equal(listing.details.searchResults?.[0].citedText?.length, 800);
-
-	const failure = formatResult("web_search failed (timeout): boom", {
-		resultCount: 0, grounded: false, sources: [], searchResults: [],
-		error: { code: "timeout", message: "web_search failed (timeout): boom" },
-	});
-	assert.equal(Check(SearchOutputSchema, failure.structuredContent), true);
-	assert.equal((failure.structuredContent as { text: string }).text, textOf(failure));
 });
 
 test("code excerpts keep newlines and do not split surrogate pairs", () => {
@@ -128,14 +113,14 @@ test("code excerpts keep newlines and do not split surrogate pairs", () => {
 	});
 	const rendered = textOf(output);
 	assert.match(rendered, /```\nfunction x\(\) \{\n {2}return "😀";/);
-	assert.match(rendered, new RegExp(`${CLIP_MARKER}\n\`\`\``));
+	assert.match(rendered, /…\n```/u);
 	const clipped = formatWebSearchResult({
 		text: "",
 		providerKind: "exa",
-		searchResults: [{ citedText: `${"x".repeat(EXCERPT_MAX_CHARS - 1)}😀tail` }],
+		searchResults: [{ citedText: `${"x".repeat(399)}😀tail` }],
 	});
-	assert.equal(clipped.details.searchResults?.[0].citedText?.endsWith("😀"), false);
-	assert.doesNotMatch(textOf(clipped), /\uD800|\uDFFF/u);
+	assert.doesNotMatch(textOf(clipped), /[\uD800-\uDFFF]/u);
+	assert.doesNotMatch(JSON.stringify(clipped.structuredContent), /\\ud[89a-f][0-9a-f]{2}/iu);
 });
 
 test("previewEvidence reserves both families and stamps stored indexes when it omits", () => {
@@ -150,27 +135,6 @@ test("previewEvidence reserves both families and stamps stored indexes when it o
 	assert.equal(preview.searchResults?.find((hit) => hit.source === "grep")?.ref, "stored:6");
 	assert.match(preview.warnings?.join(" ") ?? "", /5 additional/);
 	assert.match(preview.warnings?.join(" ") ?? "", /search\(\{ref\}\)/);
-
-	const unique = uniqueEvidence({
-		text: "",
-		providerKind: "exa",
-		searchResults: [
-			{ url: "https://example.com", citedText: "same", type: "search", source: "exa" },
-			{ url: "https://example.com", citedText: "same", type: "search", source: "parallel" },
-			{ url: "https://example.com", citedText: "other", type: "search", source: "exa" },
-		],
-	});
-	assert.equal(unique.searchResults?.length, 2);
-	assert.equal(unique.searchResults?.[0].source, "exa, parallel");
-});
-
-test("mergeStreamResults drops exact duplicate provider prose", () => {
-	const merged = mergeStreamResults([
-		{ kind: "exa", result: { text: "same prose", providerKind: "exa", searchResults: [{ url: "https://a.example" }] } },
-		{ kind: "parallel", result: { text: "same prose", providerKind: "parallel", searchResults: [{ url: "https://b.example" }] } },
-	]);
-	assert.equal(merged.text, "same prose");
-	assert.equal(merged.searchResults?.length, 2);
 });
 
 test("an oversized first URL cannot bypass either output budget", () => {
@@ -234,18 +198,6 @@ test("mixed-family reservation survives final output packing with stable refs", 
 	assert.deepEqual(data.searchResults.map((hit) => hit.preview), Array(2).fill({ shownChars: 80, totalChars: 400 }));
 	assert.ok(JSON.stringify(data).length <= OUTPUT_BUDGET_CHARS);
 	assert.ok(textOf(output).length <= OUTPUT_BUDGET_CHARS);
-});
-
-test("standalone citations survive structured output alongside search hits", () => {
-	const source = { title: "Additional source", url: "https://reference.example/doc" };
-	const output = formatWebSearchResult({
-		text: "", providerKind: "exa",
-		searchResults: [{ title: "Hit", url: "https://hit.example", citedText: "evidence" }],
-		sources: [{ title: "Hit", url: "https://hit.example" }, source],
-	});
-	assert.deepEqual((output.structuredContent as { sources?: unknown }).sources, [source]);
-	assert.ok(textOf(output).includes(source.url));
-	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
 });
 
 test("clipped previews carry accurate per-hit lengths and the local read affordance", () => {

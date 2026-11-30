@@ -2,16 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { applyConfig } from "../src/providers/config.ts";
-import {
-	classifierUnavailableMessage,
-	selectPinnedClassifier,
-	classifyEvidence,
-} from "../src/classifier/api.ts";
+import { classifyEvidence } from "../src/classifier/api.ts";
 
 type Registry = ExtensionContext["modelRegistry"];
 const typesafe = { provider: "typesafe", id: "jev-latest" };
 const vercel = { provider: "vercel-ai-gateway", id: "typesafe-ai/jev" };
 const openrouter = { provider: "openrouter", id: "~typesafe/jev-latest" };
+const alternateProvider = { provider: "openrouter", id: "jev-latest" };
+const alternateModel = { provider: "typesafe", id: "jev-preview" };
 function registry(models: { provider: string; id: string }[], classify?: (args: unknown) => Promise<unknown>): Registry {
 	return {
 		findOfType: (_type: string, provider: string, id: string) => models.find((model) => model.provider === provider && model.id === id),
@@ -26,26 +24,16 @@ const questions = {
 };
 const state = { query: "query", candidates: [{ index: 0, title: "A", url: "https://a.example", excerpt: "A" }] };
 
-test("an unpinned or unavailable pair never selects another classifier", async () => {
-	assert.equal(await selectPinnedClassifier(registry([typesafe, vercel, openrouter]), undefined, undefined), undefined);
-	assert.equal(await selectPinnedClassifier(registry([typesafe, vercel, openrouter]), "", "jev-latest"), undefined);
-	assert.equal(await selectPinnedClassifier(registry([typesafe, vercel]), "openrouter", "~typesafe/jev-latest"), undefined);
-	assert.equal(await selectPinnedClassifier(registry([openrouter]), "openrouter", "unknown"), undefined);
-	const registeredUnavailable = {
-		...registry([typesafe, vercel]),
-		getAvailableOfType: async () => [vercel],
+test("an unavailable pin never runs an alternative classifier", async (t) => {
+	const modelRegistry = {
+		...registry([typesafe, openrouter, alternateProvider, alternateModel]),
+		getAvailableOfType: async () => [openrouter, alternateProvider, alternateModel],
 	} as unknown as Registry;
-	assert.equal(await selectPinnedClassifier(registeredUnavailable, "typesafe", "jev-latest"), undefined);
-});
-
-test("only the exact pinned provider/model pair runs", async () => {
-	const pinned = { provider: "openrouter", id: "typesafe/jev-1.13" };
-	assert.equal((await selectPinnedClassifier(registry([pinned]), "openrouter", pinned.id))?.id, pinned.id);
-	assert.equal(await selectPinnedClassifier(registry([typesafe, openrouter]), "vercel-ai-gateway", "typesafe-ai/jev"), undefined);
-	assert.equal(
-		(await selectPinnedClassifier(registry([typesafe, { provider: "openrouter", id: "jev-latest" }]), "typesafe", "jev-latest"))?.provider,
-		"typesafe",
-	);
+	const classify = t.mock.method(modelRegistry, "classify");
+	for (const [provider, model] of [[vercel.provider, vercel.id], [openrouter.provider, "unknown"], [typesafe.provider, typesafe.id]]) {
+		await assert.rejects(classifyEvidence(state, questions, { modelRegistry, provider, model }), /no available classifier/);
+	}
+	assert.equal(classify.mock.callCount(), 0);
 });
 
 test("Jev is the default but explicit pins remain exact", () => {
@@ -60,10 +48,8 @@ test("Jev is the default but explicit pins remain exact", () => {
 	assert.deepEqual(pinned.notices, []);
 });
 
-test("Pi receives bool and choice questions in one call", async () => {
-	let calls = 0;
-	const modelRegistry = registry([typesafe], async (args) => {
-		calls++;
+test("Pi receives both questions in one call to the exact pinned provider and model", async (t) => {
+	const modelRegistry = registry([alternateProvider, alternateModel, typesafe], async (args) => {
 		const ctx = args as { questions: Record<string, { type: string }>; state: typeof state };
 		assert.equal(ctx.questions.answer.type, "bool");
 		assert.equal(ctx.questions.risk.type, "choice");
@@ -73,10 +59,12 @@ test("Pi receives bool and choice questions in one call", async () => {
 			risk: { type: "choice", choice: "safe", probabilities: { safe: 0.9 }, confidence: 0.9 },
 		} };
 	});
+	const classify = t.mock.method(modelRegistry, "classify");
 	const response = await classifyEvidence(state, questions, {
 		modelRegistry, provider: "typesafe", model: "jev-latest",
 	});
-	assert.equal(calls, 1);
+	assert.equal(classify.mock.callCount(), 1);
+	assert.deepEqual(classify.mock.calls[0].arguments[0], typesafe);
 	assert.deepEqual(response.answers.answer, { type: "bool", probability: 0.8 });
 	assert.equal(response.answers.risk.type, "choice");
 });
@@ -89,14 +77,18 @@ test("missing pin fails before catalog work", async () => {
 		getAvailableOfType: async () => { calls++; return [typesafe]; },
 		classify: async () => { calls++; throw new Error("must not classify"); },
 	} as unknown as Registry;
-	await assert.rejects(classifyEvidence(state, questions, { modelRegistry }), /pin classifier.provider/);
+	for (const pin of [{}, { provider: "", model: "jev-latest" }]) {
+		await assert.rejects(classifyEvidence(state, questions, { modelRegistry, ...pin }), /pin classifier.provider/);
+	}
 	assert.equal(calls, 0);
-	assert.match(classifierUnavailableMessage("typesafe", "jev-latest"), /typesafe\/jev-latest/);
 });
 
 test("missing or malformed classifier answers never become a policy verdict", async () => {
-	for (const answers of [{}, { answer: { type: "bool", probability: Number.NaN } },
-		{ answer: { type: "bool", probability: 0.8 }, risk: { type: "choice", choice: "phishing", probabilities: { phishing: Infinity }, confidence: 1 } }]) {
+	for (const answers of [
+		{},
+		{ answer: { type: "bool", probability: Number.NaN }, risk: { type: "choice", choice: "safe", probabilities: { safe: 1 }, confidence: 1 } },
+		{ answer: { type: "bool", probability: 0.8 }, risk: { type: "choice", choice: "phishing", probabilities: { phishing: Infinity }, confidence: 1 } },
+	]) {
 		const modelRegistry = registry([typesafe], async () => ({ stopReason: "stop", answers }));
 		await assert.rejects(classifyEvidence(state, questions, {
 			modelRegistry, provider: "typesafe", model: "jev-latest",
@@ -171,9 +163,13 @@ test("uncooperative native classifier is bounded, and caller abort is observed",
 	}), /deadline/);
 	assert.ok(Date.now() - started < 1000);
 	const controller = new AbortController();
+	let markStarted!: () => void;
+	const startedClassifying = new Promise<void>((resolve) => { markStarted = resolve; });
 	const pending = classifyEvidence(state, questions, {
-		modelRegistry, provider: "typesafe", model: "jev-latest", signal: controller.signal, timeoutMs: 1000,
+		modelRegistry: registry([typesafe], () => { markStarted(); return new Promise(() => {}); }),
+		provider: "typesafe", model: "jev-latest", signal: controller.signal, timeoutMs: 1000,
 	});
+	await Promise.race([startedClassifying, pending]);
 	controller.abort(new Error("user cancelled"));
 	await assert.rejects(pending, /user cancelled/);
 });

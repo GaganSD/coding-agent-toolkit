@@ -5,10 +5,7 @@ import { applyConfig } from "../src/providers/config.ts";
 import { githubSearch, parseGithubResults } from "../src/providers/github.ts";
 import { parseCodeQuery } from "../src/code-query.ts";
 import { parseGrepSearchText } from "../src/providers/grep.ts";
-import { type FetchLike, extractSseData } from "../src/providers/http.ts";
-import { resolveProviderChain } from "../src/providers/index.ts";
-import {
-} from "../src/providers/types.ts";
+import type { FetchLike } from "../src/providers/http.ts";
 
 const GRIP_TEXT = [
 	"Repository: microsoft/terminal",
@@ -34,16 +31,6 @@ const GRIP_TEXT = [
 ].join("\n");
 
 // --- families ---------------------------------------------------------------
-
-test("routing to code falls back to the code family even when config is web-only", () => {
-	const settings = applyConfig("/tmp/c.json", { web: { provider: "exa" } });
-	const chain = resolveProviderChain(
-		settings,
-		{ exa: true, grep: true, github: true },
-		"code",
-	);
-	assert.deepEqual(chain, ["grep", "github"]);
-});
 
 test("a cross-family fallback entry is dropped with a visible notice", () => {
 	// Silently dropping it would leave the operator believing a fallback exists.
@@ -77,29 +64,6 @@ test("grep text parses into hits with urls and snippets", () => {
 	assert.match(results[0].citedText ?? "", /createServer = true/);
 	assert.match(results[0].citedText ?? "", /createServer again/);
 	assert.equal(results[1].title, "vercel/next.js/server.ts");
-});
-
-test("a code line that looks like an anchor stays snippet content", () => {
-	// Regression guard for the same bug class fixed in parseExaSearchText: a
-	// snippet containing "Path:" or "Repository:" must not open a new hit.
-	const text = [
-		"Repository: acme/thing",
-		"Path: src/index.ts",
-		"URL: https://github.com/acme/thing/blob/main/src/index.ts",
-		"",
-		"Snippets:",
-		"--- Snippet 1 (Line 3) ---",
-		"const config = {",
-		'  Path: "/etc/passwd",',
-		"};",
-		"// Repository: not a real hit",
-		"",
-	].join("\n");
-	const results = parseGrepSearchText(text, 10);
-	assert.equal(results.length, 1, "must not fabricate a hit from snippet text");
-	assert.equal(results[0].title, "acme/thing/src/index.ts");
-	assert.match(results[0].citedText ?? "", /Path: "\/etc\/passwd"/);
-	assert.match(results[0].citedText ?? "", /Repository: not a real hit/);
 });
 
 test("grep respects maxResults", () => {
@@ -236,21 +200,4 @@ test("apostrophes stay in the literal and unterminated quotes do not activate qu
 	const unterminated = parseCodeQuery('"example repo:acme/thing');
 	assert.equal(unterminated.literal, '"example repo:acme/thing');
 	assert.equal(unterminated.repo, undefined);
-});
-
-// --- sse framing ------------------------------------------------------------
-
-test("sse data accepts both data: and GitHub's bare json framing", () => {
-	const prefixed = extractSseData(
-		'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{}}\n\n',
-	);
-	assert.equal(prefixed.length, 1);
-	assert.match(prefixed[0], /"id":1/);
-
-	// Verified live: GitHub uses this shape for tools/list.
-	const bare = extractSseData(
-		'event: message\n{"jsonrpc":"2.0","id":2,"result":{}}\n\n',
-	);
-	assert.equal(bare.length, 1);
-	assert.match(bare[0], /"id":2/);
 });

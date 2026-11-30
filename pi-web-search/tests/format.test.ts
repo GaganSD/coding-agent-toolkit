@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 
 import {
-	CLIP_MARKER,
-	RESULTS_HEADING,
-	SOURCES_HEADING,
 	SearchOutputSchema,
-	WARNINGS_HEADING,
 	formatResult,
 	formatWebSearchResult,
 	type WebSearchDetails,
@@ -31,7 +28,7 @@ test("sources section is a numbered markdown link list", () => {
 
 	assert.equal(
 		textOf(formatWebSearchResult(result)),
-		`${SOURCES_HEADING} — Exa\n\n1. [Exa](https://exa.ai)\n2. [Parallel](https://parallel.ai)`,
+		"## Sources — Exa\n\n1. [Exa](https://exa.ai)\n2. [Parallel](https://parallel.ai)",
 	);
 });
 
@@ -52,7 +49,7 @@ test("results section lists each result with a blockquoted excerpt", () => {
 	assert.equal(
 		textOf(formatWebSearchResult(result)),
 		[
-			`${RESULTS_HEADING} — Parallel`,
+			"## Results — Parallel",
 			"",
 			"1. [First](https://example.com/1)",
 			"> an excerpt with spaces",
@@ -75,7 +72,7 @@ test("excerpts are capped at 400 characters with whitespace collapsed", () => {
 	assert.ok(quote !== undefined);
 	const excerpt = quote.slice(2);
 
-	assert.equal(excerpt, "word ".repeat(80) + CLIP_MARKER);
+	assert.equal(excerpt, "word ".repeat(80) + "…");
 });
 
 test("a result with no title or url still gets a numbered entry", () => {
@@ -85,7 +82,7 @@ test("a result with no title or url still gets a numbered entry", () => {
 		searchResults: [{}],
 	};
 
-	assert.equal(textOf(formatWebSearchResult(result)), `${RESULTS_HEADING} — Exa\n\n1. Result 1`);
+	assert.equal(textOf(formatWebSearchResult(result)), "## Results — Exa\n\n1. Result 1");
 });
 
 test("empty text with zero results emits no orphan header", () => {
@@ -95,28 +92,10 @@ test("empty text with zero results emits no orphan header", () => {
 	assert.equal(textOf(output), "0 results — Exa");
 	assert.equal(output.details.grounded, false);
 	assert.equal(output.details.resultCount, 0);
+	assert.equal(output.details.grounded, false);
 });
 
-test("warnings section appears only when warnings are present", () => {
-	const withWarnings: StreamResult = {
-		text: "",
-		providerKind: "parallel",
-		warnings: ["budget capped", "two queries merged"],
-	};
-	assert.equal(
-		textOf(formatWebSearchResult(withWarnings)),
-		`0 results — Parallel\n\n${WARNINGS_HEADING}\n\n- budget capped\n- two queries merged`,
-	);
-
-	const withoutWarnings: StreamResult = {
-		text: "",
-		providerKind: "parallel",
-		warnings: [],
-	};
-	assert.equal(textOf(formatWebSearchResult(withoutWarnings)), "0 results — Parallel");
-});
-
-test("sections are ordered text, results, sources, warnings", () => {
+test("results, additional citations and warning bullets follow the provider summary", () => {
 	const result: StreamResult = {
 		text: "summary line",
 		providerKind: "parallel",
@@ -128,23 +107,15 @@ test("sections are ordered text, results, sources, warnings", () => {
 			{ title: "A", url: "https://a.example" },
 			{ title: "Ref", url: "https://ref.example" },
 		],
-		warnings: ["trimmed"],
+		warnings: ["budget capped", "two queries merged"],
 	};
 
-	const text = textOf(formatWebSearchResult(result));
-	const order = [text.indexOf("summary line"), text.indexOf(RESULTS_HEADING), text.indexOf(SOURCES_HEADING), text.indexOf(WARNINGS_HEADING)];
-
-	assert.deepEqual(order, [...order].sort((a, b) => a - b));
-	assert.equal(order.every((index) => index >= 0), true);
-	assert.match(text.slice(order[2], order[3]), /https:\/\/ref\.example/u);
-	assert.equal(text.split("https://a.example").length, 2, "each citation URL appears only once");
-});
-
-test("grounded is false without sources and resultCount is zero without any results", () => {
-	const { details } = formatWebSearchResult({ text: "", providerKind: "exa" });
-
-	assert.equal(details.grounded, false);
-	assert.equal(details.resultCount, 0);
+	const output = formatWebSearchResult(result);
+	const text = textOf(output);
+	assert.match(text, /^summary line\n\n## Results\b[\s\S]+\n## Sources\n\n1\. \[Ref\]\(https:\/\/ref\.example\)\n\n## Warnings\n\n- budget capped\n- two queries merged$/u);
+	assert.equal(text.split("https://a.example").length, 2, "the hit's URL appears only once");
+	assert.deepEqual((output.structuredContent as WebSearchDetails).sources, [{ title: "Ref", url: "https://ref.example" }]);
+	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
 });
 
 test("source-only and empty batch groups remain structured without repeating the direct text", () => {
@@ -162,12 +133,11 @@ test("source-only and empty batch groups remain structured without repeating the
 	]);
 });
 
-test("formatResult marks truncated output", () => {
-	const long = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
-
-	const truncated = formatResult(long, {}, { maxLines: 3 });
-	const expected = "line 0\nline 1\nline 2\n\n[Truncated]";
-	assert.equal(textOf(truncated), expected);
-	assert.equal((truncated.structuredContent as { text: string }).text, expected);
-	assert.equal(textOf(formatResult("short", {})), "short");
+test("oversized plain-text output is clipped at Pi's line limit and marked in both outputs", () => {
+	const head = Array.from({ length: DEFAULT_MAX_LINES }, () => "row").join("\n");
+	const output = formatResult(`${head}\nomitted row`, {});
+	const expected = `${head}\n\n[Truncated]`;
+	assert.equal(textOf(output), expected);
+	assert.equal(output.details.truncated, true);
+	assert.deepEqual(output.structuredContent, { status: "success", text: expected, truncated: true });
 });

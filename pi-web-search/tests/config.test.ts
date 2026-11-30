@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-	applyConfig, clampMaxResults, configureJudgment, defaultWebSearchConfigPath,
+	applyConfig, configureJudgment,
 	readWebSearchConfig, resolveSettings, saveSearchSetting,
 } from "../src/providers/config.ts";
 import { isProviderError } from "../src/providers/types.ts";
@@ -181,13 +181,21 @@ test("misspelled judgment settings and weights fail explicitly", async () => {
 	});
 });
 
-test("maxResults is clamped to 1..20", async () => {
-	for (const [value, expected] of [[0, 1], [-5, 1], [8, 8], [20, 20], [500, 20], [7.9, 7]]) assert.equal(clampMaxResults(value), expected);
-	await withConfig({ maxResults: 99 }, async (path) => {
-		const settings = await resolveSettings(path);
-		assert.ok(!("error" in settings));
-		assert.equal(settings.maxResults, 20);
-	});
+test("config normalizes numeric limits without warnings or disabling deadlines", async () => {
+	for (const [config, expected] of [
+		[{ maxResults: 0, timeoutMs: 0 }, [1, 20_000]],
+		[{ maxResults: -5, timeoutMs: -5 }, [1, 20_000]],
+		[{ maxResults: 20, timeoutMs: 5 }, [20, 1_000]],
+		[{ maxResults: 500, timeoutMs: 1_000 }, [20, 1_000]],
+		[{ maxResults: 7.9, timeoutMs: 1234.9 }, [7, 1234]],
+	] as const) {
+		await withConfig(config, async (path) => {
+			const settings = await resolveSettings(path);
+			assert.ok(!("error" in settings));
+			assert.deepEqual([settings.maxResults, settings.timeoutMs], expected, JSON.stringify(config));
+			assert.deepEqual(settings.notices, []);
+		});
+	}
 });
 
 test("explicit empty family fallbacks override defaults independently", () => {
@@ -200,9 +208,9 @@ test("PI_WEB_SEARCH_CONFIG overrides the config path", () => withConfig({ web: {
 	const previous = process.env.PI_WEB_SEARCH_CONFIG;
 	process.env.PI_WEB_SEARCH_CONFIG = path;
 	try {
-		assert.equal(defaultWebSearchConfigPath(), path);
 		const settings = await resolveSettings();
 		assert.ok(!("error" in settings));
+		assert.equal(settings.configPath, path);
 		assert.equal(settings.web.provider, "parallel");
 		assert.equal(settings.timeoutMs, 1234);
 	} finally {

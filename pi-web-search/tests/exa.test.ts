@@ -7,7 +7,6 @@ import {
 	EXA_CONTENTS_URL,
 	EXA_MCP_URL,
 	EXA_SEARCH_URL,
-	type ExaSearchOptions,
 	exaSearch,
 	parseExaFetchText,
 	parseExaSearchText,
@@ -58,6 +57,7 @@ function queueFetch(
 			url,
 			body: JSON.parse(init.body ?? "{}") as Record<string, unknown>,
 			headers: init.headers,
+			method: init.method,
 		});
 		const next = queue.shift() ?? { body: "{}" };
 		return Promise.resolve(fakeResponse(next.body, next));
@@ -160,16 +160,12 @@ const MCP_SEARCH_TEXT = [
 
 // --- path 1: REST ------------------------------------------------------------
 
-test("keyed path posts the exact URL, header, and body to /search", async () => {
-	const { fetchImpl, requests } = queueFetch([
-		{ body: JSON.stringify(SEARCH_FIXTURE) },
-	]);
-	const options: ExaSearchOptions = { fetchImpl };
-
-	await withKey("exa-secret", () => exaSearch(request(), options));
+test("keyed search sends a bounded REST request and returns cited highlights", async () => {
+	const { fetchImpl, requests } = queueFetch([{ body: JSON.stringify(SEARCH_FIXTURE) }]);
+	const result = await withKey("exa-secret", () => exaSearch(request(), { fetchImpl }));
 
 	assert.equal(requests.length, 1);
-	assert.equal(requests[0].url, EXA_SEARCH_URL);
+	assert.equal(requests[0].method, "POST");
 	assert.equal(requests[0].url, "https://api.exa.ai/search");
 	assert.equal(requests[0].headers?.["x-api-key"], "exa-secret");
 	assert.equal(requests[0].headers?.["Content-Type"], "application/json");
@@ -183,14 +179,6 @@ test("keyed path posts the exact URL, header, and body to /search", async () => 
 			summary: false,
 		},
 	});
-});
-
-test("keyed path maps a fixture response to a StreamResult", async () => {
-	const { fetchImpl } = queueFetch([{ body: JSON.stringify(SEARCH_FIXTURE) }]);
-
-	const result = await withKey("exa-secret", () =>
-		exaSearch(request(), { fetchImpl })
-	);
 
 	assert.equal(result.providerKind, "exa");
 	assert.equal(result.requestId, "req-123");
@@ -222,19 +210,6 @@ test("an empty results array is a success with zero results, not a parse error",
 	assert.deepEqual(result.searchResults, []);
 	assert.deepEqual(result.sources, []);
 	assert.equal(result.requestId, "r");
-});
-
-test("exa never raises missing_credentials", async () => {
-	const { fetchImpl } = queueFetch([
-		{ body: "nope", status: 403 },
-	]);
-	const error = await withKey("bad-key", () =>
-		exaSearch(request(), { fetchImpl })).then(
-		() => undefined,
-		(e: unknown) => e,
-	);
-	assert.equal((error as { code: string }).code, "http_error");
-	assert.equal((error as { status?: number }).status, 403);
 });
 
 // --- path 2: keyless hosted MCP ----------------------------------------------
@@ -287,52 +262,13 @@ test("keyless path initializes then calls web_search_exa with a derived objectiv
 		{ title: "Transistor history", url: "https://example.com/transistor" },
 		{ title: "Bell Labs notes", url: "https://example.com/bell-labs" },
 	]);
+	assert.deepEqual(result.searchResults?.map(({ title, url, pageAge, source, citedText }) => ({ title, url, pageAge, source, citedText })), [
+		{ title: "Transistor history", url: "https://example.com/transistor", pageAge: "2024-01-02", source: "exa", citedText: "Bardeen invented the transistor.\nIt was 1947." },
+		{ title: "Bell Labs notes", url: "https://example.com/bell-labs", pageAge: "2023-05-06", source: "exa", citedText: "Bell Labs hosted the transistor team." },
+	]);
 });
 
 // --- parseExaSearchText ------------------------------------------------------
-
-test("parseExaSearchText splits two groups and stops highlights at the next anchor", () => {
-	const parsed = parseExaSearchText(MCP_SEARCH_TEXT);
-
-	assert.equal(parsed.length, 2);
-	assert.equal(parsed[0].title, "Transistor history");
-	assert.equal(parsed[0].url, "https://example.com/transistor");
-	assert.equal(parsed[0].pageAge, "2024-01-02");
-	assert.equal(parsed[0].source, "exa");
-	assert.equal(
-		parsed[0].citedText,
-		"Bardeen invented the transistor.\nIt was 1947.",
-	);
-	// The second group must not inherit the first group's highlights.
-	assert.equal(parsed[1].title, "Bell Labs notes");
-	assert.equal(parsed[1].url, "https://example.com/bell-labs");
-	assert.equal(
-		parsed[1].citedText,
-		"Bell Labs hosted the transistor team.",
-	);
-	assert.equal(parsed[1].citedText?.includes("Bardeen"), false);
-});
-
-test("parseExaSearchText normalizes the N/A sentinel to undefined, not a literal title", () => {
-	// Regression: the hosted server answers "Title: N/A" for untitled pages,
-	// which used to render as "1. [N/A](url)" in the source list.
-	const parsed = parseExaSearchText(
-		[
-			"Title: N/A",
-			"URL: https://exa.ai/docs/reference/search",
-			"Published: N/A",
-			"Author: N/A",
-			"Highlights:",
-			"> A highlight from an untitled page.",
-		].join("\n"),
-	);
-
-	assert.equal(parsed.length, 1);
-	assert.equal(parsed[0].title, undefined);
-	assert.equal(parsed[0].url, "https://exa.ai/docs/reference/search");
-	assert.equal(parsed[0].pageAge, undefined);
-	assert.equal(parsed[0].citedText, "A highlight from an untitled page.");
-});
 
 test("an untitled page falls back to its url in the Source list", async () => {
 	// format.ts renders `Source.title` verbatim, so the fallback must live in
@@ -341,6 +277,8 @@ test("an untitled page falls back to its url in the Source list", async () => {
 		[
 			"Title: N/A",
 			"URL: https://exa.ai/docs",
+			"Published: N/A",
+			"Author: N/A",
 			"Highlights:",
 			"> Body.",
 		].join("\n"),
@@ -348,20 +286,20 @@ test("an untitled page falls back to its url in the Source list", async () => {
 
 	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
 
+	assert.equal(result.searchResults?.length, 1);
 	assert.equal(result.searchResults?.[0].title, undefined);
+	assert.equal(result.searchResults?.[0].pageAge, undefined);
+	assert.equal(result.searchResults?.[0].citedText, "Body.");
 	assert.deepEqual(result.sources, [
 		{ title: "https://exa.ai/docs", url: "https://exa.ai/docs" },
 	]);
-	assert.equal(result.sources?.[0].title.includes("N/A"), false);
-	assert.equal(result.sources?.[0].title.includes("undefined"), false);
 });
 
-test("parseExaSearchText tolerates a group with no Published: or Author:", () => {
+test("parseExaSearchText tolerates a group without publication or author metadata", () => {
 	const parsed = parseExaSearchText(
 		[
 			"Title: No dates here",
 			"URL: https://example.com/nodates",
-			"Author: Nobody",
 			"Highlights:",
 			"> Only a highlight.",
 		].join("\n"),
@@ -408,22 +346,18 @@ test("footer text after the last blank line stays out of the final citedText", (
 	assert.equal(parsed[0].citedText, "Bell Labs hosted the transistor team.");
 });
 
-test("unparseable keyless text degrades to one synthetic result", async () => {
-	const { fetchImpl } = mcpFetch(["Plain prose with no anchors at all."]);
-
-	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
-
-	assert.equal(result.searchResults?.length, 1);
-	assert.equal(result.searchResults?.[0].url, undefined);
-	assert.equal(
-		result.searchResults?.[0].citedText,
-		"Plain prose with no anchors at all.",
-	);
-	assert.equal(result.requestId, "mcp");
-	assert.deepEqual(result.sources, []);
+test("unparseable keyless text is kept without a citation, including unnamed rate-limit prose", async () => {
+	for (const reply of ["Plain prose with no anchors at all.", "Handling 429 responses: respect the rate limit header."]) {
+		const { fetchImpl } = mcpFetch([reply]);
+		const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
+		assert.equal(result.searchResults?.length, 1);
+		assert.equal(result.searchResults?.[0].url, undefined);
+		assert.equal(result.searchResults?.[0].type, "unparsed");
+		assert.equal(result.searchResults?.[0].citedText, reply);
+		assert.equal(result.requestId, "mcp");
+		assert.deepEqual(result.sources, []);
+	}
 });
-
-// --- default fetch fallback --------------------------------------------------
 
 // --- urls --------------------------------------------------------------------
 
@@ -645,18 +579,15 @@ test("a throwing URL fetch keeps the search results and lands in warnings", asyn
 test("a keyless rate-limit refusal raises rate_limited so the family can fall back", async () => {
 	// The refusal arrives in-band with HTTP success, so without this the text
 	// became a fake search result and parallel was never consulted.
-	const { fetchImpl } = mcpFetch([
+	for (const reply of [
 		"You've hit Exa's free MCP rate limit. To continue using without limits, create your own Exa API key.",
-	]);
-
-	await assert.rejects(
-		withoutKey(() => exaSearch(request(), { fetchImpl })),
-		(error: { code?: string; retryable?: boolean }) => {
-			assert.equal(error.code, "rate_limited");
-			assert.equal(error.retryable, true, "must be retryable so the chain moves on");
-			return true;
-		},
-	);
+		`${"You have hit a limit. ".repeat(20)}Exa rate limit reached.`,
+		"Exa: you have been rate-limited. Please try again later.",
+		"Exa rate limit exceeded. Try again in 60 seconds.",
+	]) {
+		const { fetchImpl } = mcpFetch([reply]);
+		await assert.rejects(withoutKey(() => exaSearch(request(), { fetchImpl })), { code: "rate_limited", retryable: true }, reply);
+	}
 });
 
 test("results that merely mention 429 or rate limits are kept", async () => {
@@ -668,8 +599,10 @@ test("results that merely mention 429 or rate limits are kept", async () => {
 
 	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
 
-	assert.ok((result.searchResults?.length ?? 0) >= 1, "on-topic results must survive");
-	assert.equal(result.providerKind, "exa");
+	assert.deepEqual(result.searchResults?.map(({ url, citedText }) => ({ url, citedText })), [
+		{ url: "https://a.test/429", citedText: "A 429 means too many requests; respect the rate limit." },
+		{ url: "https://b.test/retry", citedText: "Back off and retry." },
+	]);
 });
 
 test("a refused fetch warns and keeps both the search results and the reply", async () => {
@@ -691,21 +624,6 @@ test("a refused fetch warns and keeps both the search results and the reply", as
 	);
 });
 
-test("a padded refusal is still recognised", async () => {
-	// The earlier shape test (length cap + anchor check) let a padded refusal
-	// through as a fake result, which is the defect being fixed.
-	const padded = `${"You have hit a limit. ".repeat(20)}Exa rate limit reached; create your own Exa API key.`;
-	const { fetchImpl } = mcpFetch([padded]);
-
-	await assert.rejects(
-		withoutKey(() => exaSearch(request(), { fetchImpl })),
-		(error: { code?: string }) => {
-			assert.equal(error.code, "rate_limited");
-			return true;
-		},
-	);
-});
-
 test("a refusal that parses into a citation is kept, as a deliberate trade-off", async () => {
 	// A refusal containing a "URL:" line parses into a result, and a real
 	// citation is never discarded on suspicion. Accepted cost: this one refusal
@@ -723,72 +641,16 @@ test("a refusal that parses into a citation is kept, as a deliberate trade-off",
 	);
 });
 
-test("a real result page keeps its content even when every hit is thin", async () => {
-	const { fetchImpl } = mcpFetch([
-		"Title: 429 handling\nURL: https://a.test/429\nHighlights:\nRespect the rate limit header.\n",
-	]);
-
-	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
-
-	assert.ok((result.searchResults?.length ?? 0) >= 1);
-	assert.notEqual(result.searchResults?.[0].type, "unparsed");
-});
-
-test("a fetched page about rate limits is kept, not read as a refusal", async () => {
-	// Regression: the fetch path passed no parsed content to the check, so any
-	// page mentioning 429 was dropped and the caller silently lost the body.
-	const { fetchImpl } = mcpFetch([
-		MCP_SEARCH_TEXT,
-		"# Rate limits\nURL: https://example.com/a\nThis page explains the 429 status and the rate limit header.\n",
-	]);
-
-	const result = await withoutKey(() =>
-		exaSearch({ ...request(), urls: ["https://example.com/a"] }, { fetchImpl }),
-	);
-
-	const fetched = result.searchResults?.filter((r) => r.url === "https://example.com/a") ?? [];
-	assert.ok(fetched.length > 0, "the requested page must survive");
-	assert.notEqual(fetched[0].type, "unparsed");
-	assert.doesNotMatch(result.warnings?.join(" ") ?? "", /was rate-limited/);
-});
-
-test("an unstructured fetch reply mentioning quota is kept", async () => {
-	const { fetchImpl } = mcpFetch([
-		MCP_SEARCH_TEXT,
-		`URL: https://example.com/quota\n${"This page documents quota behaviour in detail. ".repeat(20)}\n`,
-	]);
-
-	const result = await withoutKey(() =>
-		exaSearch({ ...request(), urls: ["https://example.com/quota"] }, { fetchImpl }),
-	);
-
-	assert.doesNotMatch(result.warnings?.join(" ") ?? "", /was rate-limited/);
-});
-
-test("results whose wording matches but which name no service are kept", async () => {
-	const { fetchImpl } = mcpFetch([
-		"Title: Handling 429 responses\nURL: https://a.test/429\n\nTitle: Retry later\nURL: https://b.test/retry\n",
-	]);
-
-	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
-
-	assert.equal(result.providerKind, "exa");
-	assert.equal(result.searchResults?.length, 2);
-});
-
-test("the service marker does not match inside ordinary words in an unstructured reply", async () => {
-	// "example.com" and "exact" contain the letters of the service name; only a
-	// standalone token identifies a refusal.
-	const { fetchImpl } = mcpFetch([
-		MCP_SEARCH_TEXT,
-		"URL: https://example.com/quota\nThe exact quota numbers for every plan are listed here.\n",
-	]);
-
-	const result = await withoutKey(() =>
-		exaSearch({ ...request(), urls: ["https://example.com/quota"] }, { fetchImpl }),
-	);
-
-	assert.doesNotMatch(result.warnings?.join(" ") ?? "", /was rate-limited/);
+test("an unparsed URL reply about quota is retained without treating 'exact' as the provider name", async () => {
+	const url = "https://example.com/quota";
+	const reply = `URL: ${url}\nThe exact quota numbers for every plan are listed here.\n`;
+	const { fetchImpl } = mcpFetch([MCP_SEARCH_TEXT, reply]);
+	const output = await withoutKey(() => exaSearch(request({ urls: [url] }), { fetchImpl }));
+	assert.deepEqual(output.searchResults?.filter(({ type }) => type === "unparsed"), [{
+		source: "exa", type: "unparsed", citedText: reply,
+	}]);
+	assert.match(output.warnings?.join(" ") ?? "", /page identity is unverified/);
+	assert.doesNotMatch(output.warnings?.join(" ") ?? "", /was refused|rate limit/);
 });
 
 test("an Exa-named result page with empty highlights is kept", async () => {
@@ -803,49 +665,15 @@ test("an Exa-named result page with empty highlights is kept", async () => {
 	assert.equal(result.providerKind, "exa");
 });
 
-test("a structured fetched page naming Exa and 429 is kept", async () => {
-	const { fetchImpl } = mcpFetch([
-		MCP_SEARCH_TEXT,
-		"# Exa API reference\nURL: https://example.com/a\nGET https://api.exa.ai/search — pass your Exa API key. Exa enforces a rate limit of 429.\n",
-	]);
-
-	const result = await withoutKey(() =>
-		exaSearch({ ...request(), urls: ["https://example.com/a"] }, { fetchImpl }),
-	);
-
-	assert.ok(
-		result.searchResults?.some((r) => r.url === "https://example.com/a"),
-		"the requested page must survive",
-	);
-	assert.doesNotMatch(result.warnings?.join(" ") ?? "", /was rate-limited/);
-});
-
-test("a rate-limit refusal using the hyphenated spelling is still refused", async () => {
-	const { fetchImpl } = mcpFetch(["Exa: you have been rate-limited. Please try again later."]);
-
-	await assert.rejects(
-		withoutKey(() => exaSearch(request(), { fetchImpl })),
-		(error: { code?: string }) => {
-			assert.equal(error.code, "rate_limited");
-			return true;
-		},
-	);
-});
-
-test("the space-separated refusal wording is still detected", async () => {
-	for (const reply of [
-		"You've hit Exa's free MCP rate limit. Please try again later.",
-		"Exa rate limit exceeded. Try again in 60 seconds.",
-	]) {
-		const { fetchImpl } = mcpFetch([reply]);
-		await assert.rejects(
-			withoutKey(() => exaSearch(request(), { fetchImpl })),
-			(error: { code?: string }) => {
-				assert.equal(error.code, "rate_limited");
-				return true;
-			},
-		);
-	}
+test("a cited URL page about Exa rate limits is retained without a false refusal warning", async () => {
+	const url = "https://example.com/a";
+	const body = "GET https://api.exa.ai/search — pass your Exa API key. Exa enforces a rate limit of 429.";
+	const { fetchImpl } = mcpFetch([MCP_SEARCH_TEXT, `# Exa API reference\nURL: ${url}\n${body}\n`]);
+	const result = await withoutKey(() => exaSearch(request({ urls: [url] }), { fetchImpl }));
+	assert.deepEqual(result.searchResults?.filter((entry) => entry.type === "content"), [{
+		title: "Exa API reference", url, source: "exa", citedText: body, type: "content",
+	}]);
+	assert.doesNotMatch(result.warnings?.join(" ") ?? "", /was refused|rate limit/);
 });
 
 test("Exa REST passes native publication date and include/exclude domain filters", async () => {
@@ -903,15 +731,17 @@ test("keyless Exa applies native recency and preserves recorded publication date
 });
 
 test("keyless Exa highlights use only validated strings and public URLs", async () => {
-	const body = { results: [{
-		title: "Valid", url: "https://example.test/valid", publishedDate: "2026-11-01",
-		highlights: [42, "A long valid passage ".repeat(30)],
-	}] };
+	const passage = "A long valid passage ".repeat(30).trimEnd();
+	const body = { results: [
+		{ title: "Valid", url: "https://example.test/valid", publishedDate: "2026-11-01", highlights: [42, passage] },
+		{ title: "Local", url: "file:///unexpected.md", highlights: ["not public"] },
+		{ title: "With credentials", url: "https://fixture:secret@example.test/", highlights: ["not public either"] },
+	] };
 	const { fetchImpl } = mcpFetch([JSON.stringify(body)]);
 	const result = await withoutKey(() => exaSearch(request({ filters: { recency: "day" } }), { fetchImpl }));
-	assert.equal(result.searchResults?.[0]?.url, "https://example.test/valid");
-	assert.equal(typeof result.searchResults?.[0]?.highlight, "string");
-	assert.match(result.searchResults?.[0]?.citedText ?? "", /A long valid passage/u);
+	assert.deepEqual(result.searchResults?.map(({ url, citedText, highlight }) => ({ url, citedText, highlight })), [
+		{ url: "https://example.test/valid", citedText: passage, highlight: passage },
+	]);
 });
 
 test("keyless Exa advanced search distinguishes empty results from an unreadable reply", async () => {

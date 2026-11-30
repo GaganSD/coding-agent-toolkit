@@ -94,9 +94,9 @@ test("thorough retrieval bounds fan-out to two transports per family", async () 
 	assert.deepEqual(result.providers, called);
 });
 
-test("missing transports do not consume the family fan-out budget", async () => {
+test("missing transports produce warnings without consuming the family fan-out budget", async () => {
 	const called: ProviderKind[] = [];
-	await runParallelSearch({ query: "q", settings }, {
+	const result = await runParallelSearch({ query: "q", settings }, {
 		family: "web",
 		availability: { exa: true, parallel: true, brave: true },
 		transports: Object.fromEntries((["parallel", "brave"] as const).map((kind) => [kind, async () => {
@@ -105,6 +105,8 @@ test("missing transports do not consume the family fan-out budget", async () => 
 		}])),
 	});
 	assert.deepEqual(called, ["parallel", "brave"]);
+	assert.deepEqual(result.searchResults?.map(({ source }) => source), ["parallel", "brave"]);
+	assert.match(result.warnings?.join(" ") ?? "", /No transport is registered for exa/);
 });
 
 test("if every provider fails the last error surfaces", async () => {
@@ -128,18 +130,6 @@ test("if every provider fails the last error surfaces", async () => {
 			return true;
 		},
 	);
-});
-
-test("a missing transport is skipped when another source still works", async () => {
-	const result = await runParallelSearch(
-		{ query: "q", settings },
-		{
-			availability: { exa: true, grep: true },
-			transports: { grep: async () => hit("grep", "only") },
-		},
-	);
-	assert.equal(result.searchResults?.[0].source, "grep");
-	assert.match(result.warnings?.join(" ") ?? "", /No transport is registered for exa/);
 });
 
 test("user abort fails the fan-out even if a provider already resolved", async () => {
@@ -203,7 +193,7 @@ test("no available provider is missing_credentials, not an empty merge", async (
 	);
 });
 
-test("the merger preserves text-only contributions and dedups citations", () => {
+test("the merger preserves distinct provider prose and deduplicates repeated prose and citations", () => {
 	const merged = mergeStreamResults([
 		{
 			kind: "exa",
@@ -212,6 +202,10 @@ test("the merger preserves text-only contributions and dedups citations", () => 
 				providerKind: "exa",
 				sources: [{ title: "A", url: "https://a.test" }],
 			},
+		},
+		{
+			kind: "grep",
+			result: { text: "exa prose", providerKind: "grep", searchResults: [{ title: "B", url: "https://b.test" }] },
 		},
 		{
 			kind: "parallel",
@@ -227,6 +221,6 @@ test("the merger preserves text-only contributions and dedups citations", () => 
 		},
 	]);
 	assert.equal(merged.text, "exa prose\n\nparallel prose");
-	assert.equal(merged.searchResults?.length, 1);
-	assert.deepEqual(merged.sources, [{ title: "A", url: "https://a.test" }]);
+	assert.deepEqual(merged.searchResults?.map(({ url }) => url), ["https://b.test", "https://a.test"]);
+	assert.deepEqual(merged.sources, [{ title: "A", url: "https://a.test" }, { title: "B", url: "https://b.test" }]);
 });

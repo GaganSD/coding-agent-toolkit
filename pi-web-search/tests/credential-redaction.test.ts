@@ -35,6 +35,7 @@ test("authenticated REST errors and fallback warnings never expose an active key
 			availability: { [id]: true }, transports: { [id]: (req: SearchRequest) => transport(req, { fetchImpl: async () => new Response(echoed, { status: 403 }) }) },
 		});
 		assert.equal(failed.details.error?.status, 403, id);
+		if (id === "exa") assert.equal(failed.details.error?.code, "http_error", "keyed Exa must not report an existing key as missing");
 		for (const channel of [failed.content, failed.structuredContent]) {
 			assert.match(JSON.stringify(channel), id === "brave" ? /Check BRAVE_API_KEY/u : /\[redacted\]/u, id);
 			assert.doesNotMatch(JSON.stringify(channel), /SENTINEL_AUTH/u, id);
