@@ -25,7 +25,6 @@ const {
   formatCompact,
   formatDuration,
   formatInt,
-  heatmapTooltip,
   intensityLevel,
   isDay,
   leaderboard,
@@ -189,13 +188,13 @@ test("heatmap is 53 local weeks of 7 consecutive days", () => {
   const heatmap = buildHeatmap([], { endDay: "2024-03-10", weeks: 53, weekStartsOn: 0 });
   assert.equal(heatmap.weeks.length, 53);
   assert.equal(heatmap.cells.length, 371);
-  assert.equal(heatmap.weeks[0].days[0].date, addDays(startOfWeek("2024-03-10", 0), -52 * 7));
-  assert.equal(heatmap.weeks[52].days[0].date, startOfWeek("2024-03-10", 0));
-  assert.ok(heatmap.cells.some((cell) => cell.date === "2024-03-10"));
+  assert.equal(heatmap.weeks[0].days[0].date, "2023-03-12");
+  assert.equal(heatmap.weeks[52].days[0].date, "2024-03-10");
   assert.equal(heatmap.cells.filter((cell) => cell.date === "2024-03-10").length, 1);
   assert.equal(heatmap.months.reduce((total, month) => total + month.span, 0), 53);
   for (let index = 1; index < heatmap.cells.length; index += 1) {
-    assert.equal(heatmap.cells[index].date, addDays(heatmap.cells[index - 1].date, 1));
+    const previous = Date.parse(heatmap.cells[index - 1].date);
+    assert.equal(Date.parse(heatmap.cells[index].date) - previous, 86_400_000);
   }
 });
 
@@ -235,11 +234,10 @@ test("heatmap daily, weekly and cumulative math is exact", () => {
   const future = byDay(daily, "2024-01-15");
   assert.equal(future.future, true);
   assert.equal(future.level, 0);
-  assert.equal(heatmapTooltip(future, "daily"), "");
-  assert.match(heatmapTooltip(byDay(daily, "2024-01-02"), "daily"), /Jan 2, 2024: 20 tokens/);
+  assert.equal(future.tooltip, "");
   assert.match(byDay(daily, "2024-01-02").tooltip, /Jan 2, 2024: 20 tokens/);
-  assert.match(heatmapTooltip(byDay(weekly, "2024-01-08"), "weekly"), /Week of Jan 7: 5 tokens/);
-  assert.match(heatmapTooltip(byDay(cumulative, "2024-01-08"), "cumulative"), /Through Mon, Jan 8, 2024: 35 tokens/);
+  assert.match(byDay(weekly, "2024-01-08").tooltip, /Week of Jan 7: 5 tokens/);
+  assert.match(byDay(cumulative, "2024-01-08").tooltip, /Through Mon, Jan 8, 2024: 35 tokens/);
 });
 
 test("heatmap respects includeCache", () => {
@@ -481,7 +479,6 @@ test("config and year helpers are defensive", () => {
 
   const defaults = normalizeConfig({});
   assert.deepEqual(defaults.sources.map((source) => source.adapter), ["pi", "codex", "opencode", "claude", "antigravity"]);
-  assert.equal(defaults.sources.some((source) => source.adapter === "claude"), true);
   assert.deepEqual(normalizeConfig({ sources: [] }).sources, [], "an explicit empty source list is preserved");
   const claude = normalizeConfig({ sources: [{ id: "claude", label: "Claude Code", adapter: "claude", enabled: true, roots: ["~/.claude/projects"] }] });
   assert.equal(claude.sources[0].adapter, "claude", "explicit Claude configs remain readable");
