@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Read HTML, text, and public GitHub pages directly, with an optional Jina Reader fallback. PDFs are unsupported.
+- Search up to three queries per call with web recency and domain filters; previews select query-relevant passages.
+- Add Context7 versioned documentation and optional off-topic fallback for fast web search.
+- Brave now uses LLM Context; set `brave.mode: "web"` for the previous endpoint.
+- Show per-query counts and provider names, copyable saved refs and continuations, and preview length markers. Scope conflicts and blocked private addresses have distinct error codes.
+- `/web-search` opens a settings panel for provider order, thorough search, results, accounts, and classifier pins. Search shows provider progress, compact result summaries, and a readable expanded view without changing model-facing evidence.
+- Parallel runs directly behind `search`, without a separate Pi MCP registration.
+
 ## 0.4.0
 
 Search the web, public code, and URLs through one tool, with less context overhead and easier follow-up reading.

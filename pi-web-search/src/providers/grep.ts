@@ -3,6 +3,7 @@ import type { SearchRequest } from "./index.ts";
 import { withMcpSession } from "./mcp.ts";
 import { sourcesFromResults } from "./results.ts";
 import { isProviderError, type SearchResultDetail, type StreamResult } from "./types.ts";
+import { parseCodeQuery } from "../code-query.ts";
 
 export const GREP_MCP_URL = "https://mcp.grep.app";
 
@@ -65,12 +66,13 @@ export async function grepSearch(
 	// always a no-match though, so the warning distinguishes the cases rather
 	// than asserting a negative the tool cannot know.
 	const upstream = text.trim();
+	const noMatches = /no results found/i.test(upstream);
 	const noMatchWarnings =
 		results.length > 0
 			? []
 			: upstream.length === 0
 				? ["grep.app returned an empty reply."]
-				: /no results found/i.test(upstream)
+				: noMatches
 					? [
 						parsed.repo !== undefined
 							? `grep.app found no matches in repo:${parsed.repo}. That repository may not be indexed; retry without the repo: qualifier, or with a shorter literal identifier.`
@@ -78,6 +80,7 @@ export async function grepSearch(
 					]
 					: [`grep.app replied with content this tool could not parse: ${excerpt(upstream)}`];
 
+	const unreadable = results.length === 0 && !noMatches;
 	const allWarnings = [...warnings, ...noMatchWarnings];
 
 	return {
@@ -86,6 +89,7 @@ export async function grepSearch(
 		sources: sourcesFromResults(results),
 		searchResults: results,
 		requestId: "mcp",
+		...(unreadable ? { unreadable: true } : {}),
 		...(allWarnings.length > 0 ? { warnings: allWarnings } : {}),
 	};
 }
@@ -189,99 +193,6 @@ export function parseGrepSearchText(text: string, maxResults: number): SearchRes
 function readValue(line: string): string {
 	const index = line.indexOf(":");
 	return index === -1 ? "" : line.slice(index + 1).trim();
-}
-
-export interface ParsedCodeQuery {
-	/** The literal code pattern, with supported qualifiers removed. */
-	literal: string;
-	repo?: string;
-	languages: string[];
-}
-
-const QUALIFIER = /^(repo|language):(.*)$/i;
-
-/**
- * Splits GitHub-style `repo:`/`language:` qualifiers out of a code query.
- *
- * grep.app treats `query` as a literal code pattern, so a qualifier left in it
- * becomes part of the searched text. Tokenization respects quotes, so a code
- * literal such as `"repo:x"` is never mistaken for a filter.
- */
-export function parseCodeQuery(query: string): ParsedCodeQuery {
-	const kept: string[] = [];
-	let repo: string | undefined;
-	const languages: string[] = [];
-	for (const token of splitRespectingQuotes(query)) {
-		const match = QUALIFIER.exec(token);
-		if (!match) {
-			kept.push(token);
-			continue;
-		}
-		const value = unquote(match[2]);
-		if (value.length === 0) {
-			kept.push(token);
-			continue;
-		}
-		if (match[1].toLowerCase() === "repo") {
-			repo ??= value;
-			continue;
-		}
-		if (!languages.includes(value)) {
-			languages.push(value);
-		}
-	}
-	// A query made only of qualifiers has no literal pattern; keep the original
-	// text so an empty required `query` is never sent upstream.
-	const literal = kept.length > 0 ? kept.join(" ").trim() : query.trim();
-	return { literal, repo, languages };
-}
-
-/** Splits on whitespace, keeping quoted spans (and their quotes) intact. */
-function splitRespectingQuotes(input: string): string[] {
-	const tokens: string[] = [];
-	let current = "";
-	let quote: string | undefined;
-	for (const ch of input) {
-		if (quote !== undefined) {
-			current += ch;
-			if (ch === quote) {
-				quote = undefined;
-			}
-			continue;
-		}
-		if (ch === '"' || ch === "'" || ch === "`") {
-			quote = ch;
-			current += ch;
-			continue;
-		}
-		if (/\s/.test(ch)) {
-			if (current.length > 0) {
-				tokens.push(current);
-				current = "";
-			}
-			continue;
-		}
-		current += ch;
-	}
-	if (current.length > 0) {
-		tokens.push(current);
-	}
-	return tokens;
-}
-
-/** Strips one matching pair of surrounding quotes, if present. */
-function unquote(value: string): string {
-	const trimmed = value.trim();
-	if (trimmed.length >= 2) {
-		const first = trimmed[0];
-		if (
-			(first === '"' || first === "'" || first === "`") &&
-			trimmed.endsWith(first)
-		) {
-			return trimmed.slice(1, -1);
-		}
-	}
-	return trimmed;
 }
 
 const LANGUAGE_FILTER_WARNING =

@@ -14,7 +14,7 @@ const packageRoot = resolve(dirname(script), "..");
 export async function measureFootprint(extensionRoot = packageRoot) {
 	const root = await mkdtemp(join(tmpdir(), "search-footprint-"));
 	const prior = { agent: process.env.PI_CODING_AGENT_DIR, config: process.env.PI_WEB_SEARCH_CONFIG };
-	const samples: Record<string, { declarations: number; prompt: string; tools: string[]; continuationSchema: number }> = {};
+	const samples: Record<string, { declarations: number; prompt: string; tools: string[] }> = {};
 	try {
 		for (const mode of ["baseline", "default", "research"] as const) {
 			const dir = join(root, mode);
@@ -34,8 +34,7 @@ export async function measureFootprint(extensionRoot = packageRoot) {
 			try {
 				const active = session.agent.state.tools.filter((tool) => ["search"].includes(tool.name));
 				const declarations = JSON.stringify(active.map(({ name, description, parameters }) => ({ name, description, parameters }))).length;
-				const continuation = session.getAllTools().find((tool) => tool.name === "search_read");
-				samples[mode] = { declarations, prompt: session.systemPrompt, tools: active.map((tool) => tool.name), continuationSchema: continuation ? JSON.stringify(continuation.parameters).length : 0 };
+				samples[mode] = { declarations, prompt: session.systemPrompt, tools: active.map((tool) => tool.name) };
 			} finally { session.dispose(); }
 		}
 		const modes = Object.fromEntries(["default", "research"].map((mode) => {
@@ -43,7 +42,7 @@ export async function measureFootprint(extensionRoot = packageRoot) {
 			// Baseline has a different temporary cwd spelling; strip it before measuring deltas.
 			const promptDelta = sample.prompt.replaceAll(join(root, mode), "<cwd>").length - samples.baseline.prompt.replaceAll(join(root, "baseline"), "<cwd>").length;
 			const chars = sample.declarations - samples.baseline.declarations + promptDelta;
-			return [mode, { tools: sample.tools, declarationChars: sample.declarations, promptDeltaChars: promptDelta, estimatedTokens: Math.ceil(chars / 4), continuationSchemaChars: sample.continuationSchema }];
+			return [mode, { tools: sample.tools, declarationChars: sample.declarations, promptDeltaChars: promptDelta, estimatedTokens: Math.ceil(chars / 4) }];
 		}));
 		const fixture = uniqueEvidence({ text: "", providerKind: "exa" as const, searchResults: Array.from({ length: 24 }, (_, index) => ({ title: `Document ${index}`, url: `https://example.com/${index}`, citedText: "Evidence. ".repeat(1000) })) });
 		const formatted = formatWebSearchResult(previewEvidence(fixture, 8));

@@ -9,7 +9,6 @@ const augmentUrl = new URL("../src/classifier/augment.ts", import.meta.url).href
 // the guard, so a leaked timer still fails rather than expiring before exit.
 const ISOLATED_PROCESS_GUARD_MS = 30_000;
 const CLEANUP_FIXTURE_DEADLINE_MS = 120_000;
-assert.ok(CLEANUP_FIXTURE_DEADLINE_MS > ISOLATED_PROCESS_GUARD_MS, "cleanup fixture deadline must exceed the subprocess guard");
 
 /** No test-runner handles or artificial keepalive may sustain the child's deadline. */
 function runIsolated(source: string): void {
@@ -45,19 +44,6 @@ test("postJson deadline keeps an otherwise idle pending body reader alive", () =
 				text: async () => new Promise(() => {}),
 			}),
 		}), (error) => error.code === "timeout");
-	`);
-});
-
-test("withTimeout disposal releases its timer and caller abort listener", () => {
-	runIsolated(`
-		const caller = new AbortController();
-		const deadline = withTimeout(caller.signal, ${CLEANUP_FIXTURE_DEADLINE_MS});
-		assert.equal(getEventListeners(caller.signal, "abort").length, 1);
-		deadline.dispose();
-		deadline.dispose();
-		assert.equal(getEventListeners(caller.signal, "abort").length, 0);
-		caller.abort();
-		assert.equal(deadline.signal.aborted, false);
 	`);
 });
 

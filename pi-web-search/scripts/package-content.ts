@@ -29,7 +29,9 @@ export function validatePackageContent(manifest: PackageManifest, files: Map<str
 	assert.ok(manifest.keywords.includes("pi-package"));
 	assert.deepEqual(manifest.files, packageAllowlist);
 	assert.deepEqual(manifest.pi.extensions, ["./src/index.ts"]);
-	assert.deepEqual(manifest.dependencies ?? {}, {}, "This source-only extension has no runtime dependencies");
+	assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), [
+		"@mixmark-io/domino", "@mozilla/readability", "cross-spawn", "proper-lockfile", "turndown",
+	], "Unexpected runtime dependencies");
 	for (const hook of ["preinstall", "install", "postinstall", "prepare"]) {
 		assert.equal(manifest.scripts?.[hook], undefined, `Consumers must not run lifecycle hook ${hook}`);
 	}
@@ -37,7 +39,7 @@ export function validatePackageContent(manifest: PackageManifest, files: Map<str
 		assert.equal(manifest.peerDependencies[name], "*", `${name} must be supplied by Pi, not bundled or version-resolved`);
 		assert.equal(manifest.peerDependenciesMeta?.[name]?.optional, true, `${name} must not install automatically for consumers`);
 	}
-	for (const required of ["package.json", "README.md", "LICENSE", "src/index.ts"]) {
+	for (const required of ["package.json", "README.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
 		assert.ok(files.has(required), `Missing required package file: ${required}`);
 	}
 	for (const [path, contents] of files) {
@@ -52,7 +54,7 @@ export function validatePackageContent(manifest: PackageManifest, files: Map<str
 			}
 			if (isBuiltin(specifier)) return;
 			const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
-			assert.ok(Object.hasOwn(manifest.peerDependencies, name), `${path}: undeclared external import ${specifier}`);
+			assert.ok((Object.hasOwn(manifest.peerDependencies, name) || Object.hasOwn(manifest.dependencies ?? {}, name)), `${path}: undeclared external import ${specifier}`);
 		};
 		const scanner = createScanner(true, undefined, contents);
 		let declaration: "import" | "export" | undefined;
@@ -91,7 +93,11 @@ export function validatePackageContent(manifest: PackageManifest, files: Map<str
 				continue;
 			}
 			if (token === SyntaxKind.ExportKeyword) {
-				declaration = "export";
+				let next = nextToken();
+				if (next === SyntaxKind.TypeKeyword) next = nextToken();
+				// Only re-export clauses can have a module specifier. An exported
+				// function may use `from` as an ordinary parameter name.
+				declaration = next === SyntaxKind.OpenBraceToken || next === SyntaxKind.AsteriskToken ? "export" : undefined;
 				continue;
 			}
 			if (token === SyntaxKind.FromKeyword && declaration !== undefined) {
@@ -112,6 +118,6 @@ export function isAllowedPackagePath(path: string): boolean {
 	if (forbiddenNames.test(path)) return false;
 	if (path.includes("\\") || path.split("/").some((part) => part === ".." || part.startsWith(".") || part === "node_modules")) return false;
 	if (["package.json", "README.md", "LICENSE", "llms.txt"].includes(path)) return true;
-	if (path.startsWith("src/")) return path.endsWith(".ts") && !path.endsWith(".d.ts");
+	if (path.startsWith("src/")) return path === "src/read/worker.mjs" || (path.endsWith(".ts") && !path.endsWith(".d.ts"));
 	return path.startsWith("docs/") && /\.(?:md|txt)$/.test(path);
 }

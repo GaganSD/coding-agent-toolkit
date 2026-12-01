@@ -250,10 +250,8 @@ export function formatBytes(value) {
   return `${scaled.toFixed(decimals).replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")} ${units[unit]}`;
 }
 
-export function initials(name, maximum = 2) {
-  const words = String(name ?? "").trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return "?";
-  return words.slice(0, maximum).map((word) => word[0]).join("").toUpperCase();
+export function initials(name) {
+  return String(name ?? "").trim()[0]?.toUpperCase() ?? "?";
 }
 
 export function projectName(path) {
@@ -1037,51 +1035,6 @@ export function deriveDashboard(snapshot, options = {}) {
   };
 }
 
-const DASHBOARD_KEY_FIELDS = [
-  "snapshot",
-  "configSource",
-  "includeCache",
-  "weekStartsOn",
-  "source",
-  "provider",
-  "model",
-  "project",
-  "machine",
-  "period",
-  "year",
-  "heatmapMode",
-  "leaderboardGroup",
-  "selectedDay",
-  "today",
-];
-
-function sameDashboardKey(left, right) {
-  return DASHBOARD_KEY_FIELDS.every((field) => left[field] === right[field]);
-}
-
-function dashboardKey(snapshot, options = {}) {
-  const resolved = resolvedDashboardOptions(options);
-  const config = normalizeConfig(snapshot?.config ?? {});
-  const filters = resolved.filters;
-  return {
-    snapshot,
-    configSource: snapshot?.config ?? null,
-    includeCache: config.includeCache,
-    weekStartsOn: config.weekStartsOn,
-    source: cleanFilter(filters.source ?? filters.harness) ?? "all",
-    provider: cleanFilter(filters.provider) ?? "all",
-    model: cleanFilter(filters.model) ?? "all",
-    project: cleanFilter(filters.project) ?? "all",
-    machine: cleanFilter(filters.machine) ?? "all",
-    period: resolved.period,
-    year: resolved.year,
-    heatmapMode: resolved.heatmapMode,
-    leaderboardGroup: resolved.leaderboardGroup,
-    selectedDay: resolved.selectedDay,
-    today: resolved.today,
-  };
-}
-
 /**
  * The small dashboard payload the native view may hold. Raw snapshot rows are
  * intentionally omitted so QuickJS parses bounded presentation data, never the
@@ -1312,32 +1265,6 @@ export function isPresentation(value) {
       && Number.isInteger(value.snapshot.rowCount) && value.snapshot.rowCount >= 0
       && (value.dashboard === null || isDashboard(value.dashboard)),
   );
-}
-
-/**
- * Snapshot-identity plus small scalar key. Repeated reads from unrelated
- * renders return the exact same derived object, including facet stats.
- */
-export function createDashboardCache(compute = deriveDashboard) {
-  let cached = null;
-  return {
-    read(snapshot, options = {}) {
-      const resolved = resolvedDashboardOptions(options);
-      const key = dashboardKey(snapshot, resolved);
-      if (cached && sameDashboardKey(cached.key, key)) return cached.result;
-      const result = compute(snapshot, { ...options, ...resolved });
-      cached = { key, result };
-      return result;
-    },
-    /** A cache hit only; never runs analytics during a render. */
-    peek(snapshot, options = {}) {
-      const key = dashboardKey(snapshot, options);
-      return cached && sameDashboardKey(cached.key, key) ? cached.result : null;
-    },
-    invalidate() {
-      cached = null;
-    },
-  };
 }
 
 export function heatmapTooltip(cell, mode = "daily") {

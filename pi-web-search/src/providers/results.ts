@@ -17,16 +17,20 @@ export function sourcesFromResults(results: SearchResultDetail[]): Source[] {
 	return sources;
 }
 
+/** Preserve query strings and fragments that identify distinct evidence. */
+export function evidenceKey(hit: SearchResultDetail): string | undefined {
+	return hit.url ? JSON.stringify([hit.url, hit.citedText, hit.type]) : undefined;
+}
+
 /** Exact evidence deduplication, not URL-only dedup: distinct passages stay distinct. */
 export function uniqueEvidence(result: StreamResult): StreamResult {
 	const seen = new Map<string, SearchResultDetail>();
 	const searchResults: SearchResultDetail[] = [];
 	for (const hit of result.searchResults ?? []) {
-		// Keep fragments and query strings: they can identify code lines or different pages.
-		const key = JSON.stringify([hit.url, hit.citedText, hit.type]);
-		if (!hit.url || !seen.has(key)) {
+		const key = evidenceKey(hit);
+		if (!key || !seen.has(key)) {
 			searchResults.push({ ...hit });
-			if (hit.url) seen.set(key, searchResults[searchResults.length - 1]);
+			if (key) seen.set(key, searchResults[searchResults.length - 1]);
 		} else {
 			const existing = seen.get(key)!;
 			const providers = new Set([...(existing.source ?? "").split(", "), ...(hit.source ?? "").split(", ")].filter(Boolean));
@@ -39,8 +43,8 @@ export function uniqueEvidence(result: StreamResult): StreamResult {
 /** One global preview count; URL evidence is prioritized rather than silently lost. */
 export function previewEvidence(result: StreamResult, maxResults: number, urls: string[] = [], continuation = false): StreamResult {
 	const all = result.searchResults ?? [];
-	const requested = new Set(urls.map(documentKey));
-	const priority = all.filter((hit) => hit.url && requested.has(documentKey(hit.url)) && ["extract", "content"].includes(hit.type ?? ""));
+	const requested = new Set(urls.map(extractionUrlKey));
+	const priority = all.filter((hit) => hit.url && requested.has(extractionUrlKey(hit.url)) && ["extract", "content"].includes(hit.type ?? ""));
 	const prioritized = new Set(priority);
 	const rest = all.filter((hit) => !prioritized.has(hit));
 	const ordered = [...priority, ...rest];
@@ -54,8 +58,24 @@ export function previewEvidence(result: StreamResult, maxResults: number, urls: 
 	};
 }
 
-function documentKey(value: string): string {
-	try { const url = new URL(value); url.hash = ""; return url.href; } catch { return value; }
+/** HTTP document identity: preserve the path/query; ignore fragments. */
+export function extractionUrlKey(value: string): string {
+	try {
+		const url = new URL(value);
+		if (url.protocol === "http:" || url.protocol === "https:") { url.hash = ""; return url.href; }
+	} catch { /* Invalid values retain exact-match behavior. */ }
+	return value;
+}
+
+export function extractedDocuments(result: StreamResult, urls: string[]): number {
+	const requested = new Set(urls.map(extractionUrlKey));
+	const read = new Set<string>();
+	for (const hit of result.searchResults ?? []) {
+		if (!hit.citedText?.trim() || (hit.type !== "content" && hit.type !== "extract")) continue;
+		const url = hit.url;
+		if (url && requested.has(extractionUrlKey(url))) read.add(extractionUrlKey(url));
+	}
+	return read.size;
 }
 
 /** Reserve one slot per represented family without changing stored-order refs. */
@@ -105,10 +125,11 @@ export function mergeStreamResults(
 	const warnings: string[] = [...extraWarnings];
 	const usage: { name: string; count: number }[] = [];
 	const requestIds: string[] = [];
-	const kinds: EvidenceProvider[] = [];
+	const kinds = new Set<EvidenceProvider>();
 
 	for (const { kind, result } of parts) {
-		kinds.push(kind);
+		kinds.add(kind);
+		for (const provider of result.providers ?? []) kinds.add(provider);
 		searchResults.push(...(result.searchResults ?? []));
 		const contributed = result.sources?.length
 			? result.sources
@@ -133,8 +154,9 @@ export function mergeStreamResults(
 
 	return {
 		text: texts.join("\n\n"),
-		providerKind: kinds[0],
-		providers: kinds,
+		providerKind: parts[0].kind,
+		providers: [...kinds],
+		...(parts.every(({ result }) => result.cached) ? { cached: true } : {}),
 		searchResults,
 		sources,
 		...(requestIds.length > 0 ? { requestId: requestIds.join(",") } : {}),

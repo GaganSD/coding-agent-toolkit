@@ -1,4 +1,4 @@
-import { parseCodeQuery } from "./grep.ts";
+import { parseCodeQuery } from "../code-query.ts";
 import { type FetchLike, getText } from "./http.ts";
 import type { SearchRequest } from "./index.ts";
 import { sourcesFromResults } from "./results.ts";
@@ -40,6 +40,7 @@ export async function sourcegraphSearch(
 		sources: sourcesFromResults(parsed.results),
 		searchResults: parsed.results,
 		requestId: "sourcegraph",
+		...(parsed.fatal === undefined ? {} : { coverage: { incomplete: true } }),
 		...(warnings.length > 0 ? { warnings } : {}),
 	};
 }

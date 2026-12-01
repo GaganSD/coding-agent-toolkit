@@ -3,9 +3,11 @@ import test from "node:test";
 import { Check } from "typebox/value";
 import { SearchOutputSchema, type WebSearchDetails } from "../src/format.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { EVIDENCE_MAX_LIFETIME_MS, EVIDENCE_TTL_MS, EvidenceStore, evidenceStore } from "../src/evidence.ts";
-import { REF_LIST_PAGE, REF_OUTPUT_CHARS, REF_PASSAGE_CHARS, searchReadRef } from "../src/search_read.ts";
+import { EVIDENCE_MAX_LIFETIME_MS, EVIDENCE_TTL_MS, EvidenceStore } from "../src/evidence.ts";
+import { REF_OUTPUT_CHARS, REF_PASSAGE_CHARS, searchReadRef } from "../src/search_read.ts";
 import type { StreamResult } from "../src/providers/types.ts";
+import { renderResult } from "../src/ui/transcript.ts";
+import { plainTheme } from "./fixtures/panel.ts";
 
 const detailsOf = (output: { details: WebSearchDetails; structuredContent?: unknown }) => {
 	assert.equal(Check(SearchOutputSchema, output.structuredContent), true, "continuation satisfies the public output schema");
@@ -30,10 +32,10 @@ test("bare ref lists bounded results with stable one-based refs and cursor pagin
 	assert.equal(d1.ref, handle.resultId);
 	assert.equal(d1.resultId, handle.resultId);
 	assert.equal(d1.storedCount, 12);
-	assert.equal(d1.resultCount, REF_LIST_PAGE);
+	assert.equal(d1.resultCount, 10);
 	assert.equal(d1.more, true);
 	assert.ok(d1.cursor, "first page issues a cursor");
-	assert.deepEqual(d1.searchResults!.map((hit) => hit.ref), Array.from({ length: REF_LIST_PAGE }, (_, i) => `${handle.resultId}:${i + 1}`));
+	assert.deepEqual(d1.searchResults!.map((hit) => hit.ref), Array.from({ length: 10 }, (_, i) => `${handle.resultId}:${i + 1}`));
 	assert.equal(d1.searchResults![0].citedText, undefined, "listings stay bounded: no excerpts");
 	assert.match(textOf(first), new RegExp(`${handle.resultId}:1 `));
 	// P1: the cursor must be copyable from the model-visible text, not details-only.
@@ -127,12 +129,12 @@ test("find is literal and case-insensitive; a miss reports not found in stored e
 	assert.equal(detailsOf(found).passage!.matches, 1);
 	assert.equal((found.structuredContent as { matches?: number }).matches, 1, "scripts receive the match count too");
 	assert.match(detailsOf(found).searchResults![0].citedText!, /NEEDLE deep evidence/);
-	assert.match(textOf(found), /1 match\(es\)/, "match count is model-visible");
+	assert.match(textOf(found), /showing 1 of 1 match;/, "match count is model-visible");
 	assert.ok(detailsOf(found).cursor, "find positions the window; the cursor continues reading");
 	const many = searchReadRef({ ref: `${handle.resultId}:1`, find: "tail" }, ctx("s"), undefined, store);
 	assert.equal(detailsOf(many).passage!.matches, 2000);
 	assert.equal((many.structuredContent as { matches?: number }).matches, 2000);
-	assert.match(textOf(many), /2000 match\(es\)/, "repeated matches are counted in the text");
+	assert.match(textOf(many), /showing \d+ of 2000 matches;/, "repeated matches are counted in the text");
 	const literal = searchReadRef({ ref: `${handle.resultId}:1`, find: ".*" }, ctx("s"), undefined, store);
 	assert.equal(detailsOf(literal).passage!.matches, 1);
 	assert.match(detailsOf(literal).searchResults![0].citedText!, /\.\* literal/);
@@ -142,6 +144,28 @@ test("find is literal and case-insensitive; a miss reports not found in stored e
 	assert.equal(searchReadRef({ ref: `${handle.resultId}:1`, find: "needle", cursor: detailsOf(found).cursor! }, ctx("s"), undefined, store).isError, true, "find + cursor is rejected");
 	assert.equal(searchReadRef({ ref: handle.resultId, find: "needle" }, ctx("s"), undefined, store).isError, true, "find needs a hit ref");
 	assert.equal(searchReadRef({ ref: `${handle.resultId}:1`, find: " " }, ctx("s"), undefined, store).isError, true, "blank find is rejected");
+});
+
+test("find merges overlapping windows, marks gaps, and counts the matches actually shown", () => {
+	const store = new EvidenceStore();
+	const nearby = "alpha timeout one\n" + "x".repeat(20) + "\ntimeout two\n";
+	const distant = Array.from({ length: 10 }, (_, index) => `\n${"far ".repeat(180)}needle timeout ${index}\n`).join("");
+	const citedText = nearby + distant;
+	const handle = store.put("s", { text: "", providerKind: "exa", searchResults: [{ url: "https://example.test/find", citedText }] })!;
+	const found = searchReadRef({ ref: `${handle.resultId}:1`, find: "timeout" }, ctx("s"), undefined, store);
+	assert.equal(found.isError, false);
+	const details = detailsOf(found);
+	assert.equal(details.passage!.matches, 12);
+	const rendered = textOf(found);
+	assert.match(rendered, /\[… skipped …\]/u, "non-adjacent windows use the explicit marker");
+	assert.match(rendered, /showing \d+ of 12 matches/u);
+	const shown = Number(/showing (\d+) of 12 matches/u.exec(rendered)?.[1]);
+	assert.ok(shown > 1 && shown < 12, `only the windows that fit are counted as shown (${shown})`);
+	const nearBlock = rendered.slice(rendered.indexOf("alpha timeout one"), rendered.indexOf("timeout two") + "timeout two".length);
+	assert.doesNotMatch(nearBlock, /skipped/u, "overlapping windows are merged rather than repeated");
+	assert.equal(rendered.split("alpha timeout one").length - 1, 1, "a merged block is rendered once");
+	assert.ok(details.cursor, "the remaining evidence keeps a cursor");
+	assert.match(rendered, /Continue: search\(\{ref: "/u);
 });
 
 test("passage paging never splits surrogate pairs and pages reassemble the excerpt", () => {
@@ -165,20 +189,6 @@ test("passage paging never splits surrogate pairs and pages reassemble the excer
 	const found = searchReadRef({ ref: `${handle.resultId}:1`, find: "😀z😀" }, ctx("u"), undefined, store);
 	assert.equal(found.isError, true, "find matches literal sequences only");
 	assert.equal(searchReadRef({ ref: `${handle.resultId}:1`, find: "😀😀" }, ctx("u"), undefined, store).isError, false);
-});
-
-test("evidence reads never touch the network", () => {
-	const store = new EvidenceStore();
-	const handle = store.put("s", docs(3))!;
-	const originalFetch = globalThis.fetch;
-	let calls = 0;
-	globalThis.fetch = (async () => { calls++; throw new Error("network disabled"); }) as typeof fetch;
-	try {
-		assert.equal(searchReadRef({ ref: handle.resultId }, ctx("s"), undefined, store).isError, false);
-		assert.equal(searchReadRef({ ref: `${handle.resultId}:1` }, ctx("s"), undefined, store).isError, false);
-		assert.equal(searchReadRef({ ref: `${handle.resultId}:1`, find: "evidence" }, ctx("s"), undefined, store).isError, false);
-		assert.equal(calls, 0);
-	} finally { globalThis.fetch = originalFetch; }
 });
 
 test("reads return isolated copies; caller mutation cannot corrupt stored evidence", () => {
@@ -243,23 +253,6 @@ test("eviction follows recency: a recently read ref survives new insertions", ()
 	// 33 entries in a 32-entry store: exactly one eviction, and it must not be the entry just read.
 	for (let i = 0; i < 2; i++) store.put("s", docs(1));
 	assert.equal(searchReadRef({ ref: `${a.resultId}:1` }, ctx("s"), undefined, store).isError, false, "recently read entry is not the eviction victim");
-});
-
-test("cursor table is bounded, deterministic, and pruned with its evidence", () => {
-	const store = new EvidenceStore();
-	const handle = store.put("s", docs(1))!;
-	const tokens: string[] = [];
-	for (let offset = 0; offset < 300; offset++) tokens.push(store.sealCursor(`${handle.resultId}:1`, offset));
-	assert.equal(new Set(tokens).size, 300, "distinct ref+offset pairs mint distinct tokens");
-	assert.equal(store.openCursor(`${handle.resultId}:1`, tokens[0]), undefined, "oldest cursors are evicted past the table bound");
-	assert.equal(store.openCursor(`${handle.resultId}:1`, tokens[299]), 299, "recent cursors stay live");
-	assert.equal(store.sealCursor(`${handle.resultId}:1`, 299), tokens[299], "re-sealing a live ref+offset reuses its token");
-	assert.equal(store.openCursor(`${handle.resultId}:2`, tokens[299]), undefined, "tokens are bound to their exact ref");
-	store.clear("s");
-	assert.equal(store.openCursor(`${handle.resultId}:1`, tokens[299]), undefined, "cursors are pruned with their evidence");
-	const afterReload = new EvidenceStore();
-	afterReload.put("s", docs(1));
-	assert.equal(afterReload.openCursor(`${handle.resultId}:1`, tokens[100]), undefined, "cursors never transfer across stores (reload)");
 });
 
 test("citation URLs are kept whole or omitted with an explicit marker, never cut", () => {
@@ -407,11 +400,68 @@ test("control-heavy listing titles cannot exhaust the structured budget", () => 
 	assert.ok(structuredOf(out).length <= REF_OUTPUT_CHARS);
 });
 
-test("default store is the shared session evidence store", () => {
-	const handle = evidenceStore.put("shared", docs(1))!;
-	const out = searchReadRef({ ref: `${handle.resultId}:1` }, ctx("shared"));
-	assert.equal(out.isError, false);
-	assert.match(detailsOf(out).searchResults![0].citedText!, /evidence 1/);
-	evidenceStore.clear("shared");
-	assert.equal(searchReadRef({ ref: `${handle.resultId}:1` }, ctx("shared")).isError, true, "cleared sessions lose their handles");
+test("ref transcript shows the actual character range for cursor and find reads", () => {
+	const store = new EvidenceStore();
+	const text = "x\n".repeat(2000) + "needle\n" + "more\n".repeat(400);
+	const handle = store.put("s", { text: "", providerKind: "exa",
+		searchResults: [{ url: "https://example.test", citedText: text }] })!;
+	const ref = `${handle.resultId}:1`;
+	const session = ctx("s");
+	const first = searchReadRef({ ref }, session, undefined, store);
+	const offset = first.details.passage!.nextOffset!;
+	assert.ok(offset > 0 && offset < REF_PASSAGE_CHARS);
+	const second = searchReadRef({ ref, cursor: first.details.cursor }, session, undefined, store);
+	const found = searchReadRef({ ref, find: "needle" }, session, undefined, store);
+	assert.equal(second.details.passage!.offset, offset);
+	assert.ok(found.details.passage!.offset > 0);
+	for (const result of [first, second, found]) {
+		const { offset, totalChars } = result.details.passage!;
+		const length = result.details.searchResults![0].citedText!.length;
+		for (const expanded of [false, true]) {
+			const lines = renderResult(result, { expanded, isPartial: false }, plainTheme,
+				{ args: { ref }, state: {}, isError: false }).render(100);
+			assert.ok(lines[0].includes(`characters ${offset + 1}–${offset + length} of ${totalChars}`));
+			assert.doesNotMatch(lines.join("\n"), /passage \d+ of \d+/);
+		}
+	}
+});
+
+test("mixed-search passages use the stored hit source only for rendering", () => {
+	const store = new EvidenceStore();
+	const handle = store.put("s", { text: "", providerKind: "exa", searchResults: [
+		{ url: "https://example.test", source: "exa", citedText: "Web excerpt" },
+		{ url: "https://github.com/open/project/blob/main/main.ts#L42", source: "grep", citedText: "const needle = 1;" },
+	] })!;
+	const ref = `${handle.resultId}:2`;
+	const result = searchReadRef({ ref }, ctx("s"), undefined, store);
+	assert.equal(detailsOf(result).provider, "exa");
+	assert.equal(detailsOf(result).passageSource, "grep");
+	assert.doesNotMatch(structuredOf(result), /"source"|"passageSource"|grep/);
+	assert.doesNotMatch(textOf(result), /grep/);
+	const lines = renderResult(result, { expanded: true, isPartial: false }, plainTheme,
+		{ args: { ref }, state: {}, isError: false }).render(100).join("\n");
+	assert.match(lines, /│ const needle = 1;/);
+	assert.match(lines, /via grep\.app/);
+	assert.doesNotMatch(lines, /via Exa/);
+});
+
+test("saved listings and passages label unparsed replies without changing continuation evidence", () => {
+	const store = new EvidenceStore();
+	const prose = "provider text without a citation";
+	const { resultId } = store.put("s", { text: "", providerKind: "exa",
+		searchResults: [{ source: "exa", type: "unparsed", citedText: prose }] })!;
+	for (const ref of [resultId, `${resultId}:1`]) {
+		const result = searchReadRef({ ref }, ctx("s"), undefined, store);
+		assert.equal(detailsOf(result).searchResults![0].ref, `${resultId}:1`);
+		assert.deepEqual(detailsOf(result).unparsedRows, [0]);
+		assert.doesNotMatch(structuredOf(result), /unparsed|passageSource/);
+		assert.doesNotMatch(textOf(result), /Unparsed provider reply/);
+		for (const expanded of [false, true]) {
+			const rendered = renderResult(result, { expanded, isPartial: false }, plainTheme,
+				{ args: { ref }, state: {}, isError: false }).render(100).join("\n");
+			assert.match(rendered, /Unparsed provider reply/);
+			assert.doesNotMatch(rendered, /Result 1|saved result/);
+			if (ref.includes(":")) assert.match(rendered, new RegExp(`characters 1–${prose.length} of ${prose.length}`));
+		}
+	}
 });

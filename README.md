@@ -1,204 +1,143 @@
-**New**: [Insights](https://github.com/GaganSD/coding-agent-toolkit/tree/main/herdr-insights) — Token usage insights for coding agents
-<table align="center"><tr><td>
+<p align="center"><img src="./docs/images/header.svg" alt="coding-agent-toolkit: a small laptop showing the prompt /> π_, for Pi and Herdr" width="400" /></p>
 
-```text
-    .--------------------------.
-   /                          /|
-  +--------------------------+ |
-  | .----------------------. | |
-  | | /> π_                | | |
-  | |                      | | |
-  | |                      | | |
-  | |                      | | |
-  | '----------------------' | |
-  |      [====]  (o)  (*)    |/
-  +--------------------------+
- /____________________________\
-'------------------------------'
-```
-
-</td></tr></table>
-
-<p align="center"><strong>A Monorepo of <a href="https://pi.dev">Pi</a> Extensions and <a href="https://herdr.dev">Herdr</a></strong> Mods</p>
+<p align="center"><strong>A monorepo of benchmarked, context-efficient tools I've built for <a href="https://pi.dev">Pi Coding Agent</a> &amp; <a href="https://herdr.dev">Herdr Multiplexer</a></strong></p>
 
 <p align="center">
   <a href="https://github.com/GaganSD/coding-agent-toolkit/actions/workflows/publish.yml"><img src="https://img.shields.io/github/actions/workflow/status/GaganSD/coding-agent-toolkit/publish.yml?branch=main&style=flat-square&label=CI&color=10b981&labelColor=18181b" alt="CI Status" /></a>
-  <a href="https://github.com/GaganSD/coding-agent-toolkit/actions/workflows/quickstart.yml"><img src="https://img.shields.io/github/actions/workflow/status/GaganSD/coding-agent-toolkit/quickstart.yml?branch=main&style=flat-square&label=Quickstart&color=10b981&labelColor=18181b" alt="Quickstart CI Status" /></a>
-  <a href="https://snyk.io"><img src="https://img.shields.io/badge/security-snyk%20monitored-10b981?style=flat-square&labelColor=18181b&logo=snyk&logoColor=white" alt="Security: Snyk" /></a>
-  <a href="https://github.com/GaganSD/coding-agent-toolkit/actions"><img src="https://img.shields.io/badge/vulnerabilities-0%20reported-10b981?style=flat-square&labelColor=18181b" alt="Vulnerabilities: 0" /></a>
-  <br />
   <a href="https://pi.dev"><img src="https://img.shields.io/badge/pi-%3E%3D1.0.0-27272a?style=flat-square&labelColor=18181b" alt="Pi >= 1.0.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272a?style=flat-square&labelColor=18181b" alt="License: MIT" /></a>
-  <a href="#pi-extensions"><img src="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.svg" alt="Combined npm downloads per month for all Pi extensions" /></a>
+  <a href="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json"><img src="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.svg" alt="npm downloads: 11.35k per month (November 2026), all five Pi extensions combined. Live count: https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json" /></a>
 </p>
-
----
-
-A monorepo of benchmarked/minimal overhead tools I've built for Pi & Herdr:
-- [Pi extensions](#pi-extensions): terminal UI, subagent delegation, web search, interactive interviews, and permission controls.
-- [Herdr mods](#herdr-mods): Currently, just one - a local-first token-usage dashboard for Pi, Codex & different coding agents.
-
-## Design Principles
-
-- **Minimal by Design** — Focused tools with minimal overhead. Context and schemas stay small to preserve the agent's context window.
-- **Keyless by Default** — Public web and code retrieval work without API keys; Insights reads local session data without an account.
-- **Native Integration** — Pi extensions use Pi's extension lifecycle, tools, slash commands, and themes. Herdr mods use Herdr's native mod system.
 
 ---
 
 ## Pi extensions
 
-| Package | Description | Install |
-| :--- | :--- | :--- |
-| [pi-slate](./pi-slate/) | Minimal full-screen terminal UI with split sidebars and media previews. Zero context bloat. | `pi install npm:pi-slate` |
-| [pi-subagents](./pi-subagents/) | Tiny, benchmarked subagent harness with 88% less token overhead ([benchmarks](./benchmarks/README.md)). | `pi install npm:@gagansd/pi-subagents` |
-| [pi-web-search](./pi-web-search/) | Cited public web and code search. Keyless by default with optional ranking. | `pi install npm:@gagansd/pi-web-search` |
-| [pi-ask](./pi-ask/) | Structured interactive TUI interviews for human-in-the-loop decisions. | `pi install npm:@gagansd/pi-ask` |
-| [pi-automode](./pi-automode/) (beta) | Permission gate for Pi: command/path rules, optional thresholded safety review, local approvals, and protected-path blocks. | `pi install npm:@gagansd/pi-automode` |
+All extensions need Pi Coding Agent `>=1.0.0`. Each one lists how many tokens it adds to every model request.
 
-### Install Pi extensions
+### [pi-slate](./pi-slate/)
 
-#### All-in-one (local checkout)
+Minimal terminal UI for Pi Coding Agent, with split sidebars, media previews and near-native performance.
 
-Requires Node.js `>=22.19.0` and Pi `>=1.0.0`. Point Pi to a clone of this repository to register all five Pi extensions, skills, and Slate themes. This does **not** install Herdr mods:
+_(0 tokens overhead)_
 
 ```bash
-git clone https://github.com/GaganSD/coding-agent-toolkit.git
-cd coding-agent-toolkit
-pi install .
+pi install npm:pi-slate
 ```
 
-Then reload Pi with `/reload`.
+<p align="center"><img src="./pi-slate/assets/slate-workbench-working.png" alt="pi-slate mid-session: grouped tool calls, a timed thinking row, callouts, and a live sidebar with context, speed and cache stats" width="900" /></p>
 
-#### Individual extensions (npm)
+Scrolling a 3,000-message session with every Slate surface on, both at rest and while the agent is streaming a reply and running a tool:
 
-Install individual extensions directly:
+| | Pi Coding Agent | With Slate |
+| :--- | ---: | ---: |
+| Frames painted for 800 scroll events, at rest | 307 | 305 |
+| Frames painted for 800 scroll events, agent working | 388 | 387 |
+| 95th-percentile frame, agent working | 10.2 ms | 8.4 ms |
+| Slowest frame, at rest | 9 ms | 14 ms |
+| CPU time, agent working | 3.10 s | 3.21 s |
+| CPU time over 5 s idle | 0.00 s | 0.03 s |
+
+<p><sub><a href="./benchmarks/pi-slate/README.md">Slate benchmarks</a></sub></p>
+
+---
+
+### [pi-subagents](./pi-subagents/)
+
+Tiny subagent harness with over 80% less token overhead, built to stay token-efficient with newer LLMs.
+
+_(1,123 tokens overhead)_
 
 ```bash
-pi install npm:pi-slate               # Terminal UI & themes
-pi install npm:@gagansd/pi-subagents  # Subagent delegation
-pi install npm:@gagansd/pi-web-search # Public web & code search
-pi install npm:@gagansd/pi-ask        # Clarification interviews
-pi install npm:@gagansd/pi-automode   # Permission gate (opt-in, off by default)
+pi install npm:@gagansd/pi-subagents
 ```
+
+Benchmarked with the most popular subagent package, `pi-subagents`, on five multi-step workflows published by Anthropic
+
+| | `pi-subagents` | `@gagansd/pi-subagents` | |
+| :--- | ---: | ---: | ---: |
+| Package size | 11.6 MB | 103 KB | 99% smaller |
+| Tokens per run, Kimi-K3 | 639k | 331k | 48% fewer |
+| Tokens per run, Grok-4.6 | 979k | 256k | 74% fewer |
+
+<p><sub>Method, scripts and scoring: <a href="./benchmarks/pi-subagents/README.md">pi-subagents benchmarks</a>.</sub></p>
+
+---
+
+### [pi-web-search](./pi-web-search/)
+
+Cited web and code search that works without API keys, with optional result ranking.
+
+_(383 tokens overhead)_
+
+```bash
+pi install npm:@gagansd/pi-web-search
+```
+
+<p align="center"><img src="./docs/images/web-search-sources.svg" alt="How pi-web-search works: one search tool queries the web (Exa, Parallel, Brave), code (grep.app, Sourcegraph, Context7, GitHub) and URLs (a direct reader, GitHub pages, Jina Reader), optionally ranks the results with a decision model such as Jev, and returns compact cited results." width="900" /></p>
+
+Compared with the most popular web access package, `npm:pi-web-access`, on the same searches and pages:
+
+| | `pi-web-access` | `@gagansd/pi-web-search` | |
+| :--- | ---: | ---: | ---: |
+| Tool definition and prompt | 1,124 tokens | 383 tokens | 66% smaller |
+| Typical search result | 1,470 tokens | 1,014 tokens | 31% smaller |
+| Pages read, of 102 | 91 | 97 (95 locally) | 6 more pages |
+
+<p><sub>pi-web-search 0.5.0, November 2026.</sub></p>
+
+---
+
+### [pi-ask](./pi-ask/)
+
+An interactive TUI tool that lets the agent ask you before it decides.
+
+_(519 tokens overhead)_
+
+```bash
+pi install npm:@gagansd/pi-ask
+```
+
+<p align="center"><img src="./pi-ask/assets/multi.png" alt="pi-ask showing a multi-select question in the terminal" width="700" /></p>
+
+---
+
+### [pi-automode](./pi-automode/)
+
+Permission gate for Pi Coding Agent: command/path rules, optional thresholded safety review, local approvals, and protected-path blocks using SystemOne models and deterministic rules.
+
+_(0 tokens overhead)_
+
+```bash
+pi install npm:@gagansd/pi-automode
+```
+
+<p align="center"><img src="./docs/images/automode-flow.svg" alt="How pi-automode decides: every tool call is checked against local rules. Blocklisted commands and protected paths are blocked; allowlisted commands and workspace edits run. Anything else goes to an optional safety review, which lets safe actions run and asks you about the rest: allow once, always allow, or decline." width="860" /></p>
 
 ---
 
 ## Herdr mods
 
-| Mod | Description | Install |
-| :--- | :--- | :--- |
-| [Insights](./herdr-insights/) | Local-first token-usage dashboard with model rankings, usage trends, and an activity heatmap. Reads Pi, Codex, Claude Code, and OpenCode sessions. | From a checkout: `npm run install:local --prefix herdr-insights` |
+### Insights
 
-### Install Insights
+See where your tokens go across Pi Coding Agent, Codex, Claude Code and OpenCode: model rankings, usage trends and an activity heatmap. Everything stays on your machine, with no account.
 
-Requires [Herdr](https://herdr.dev) and **Node.js 22.15+**. No dependencies or account needed. From this repository's root:
+<p align="center"><img src="./herdr-insights/preview.png" alt="Insights dashboard in Herdr with token totals, model rankings and an activity heatmap" width="800" /></p>
 
-```bash
-npm run install:local --prefix herdr-insights
-```
-
-The installer validates the mod with `herdr-app check` without opening a tab or test window. Add `-- --open` to open one **Insights** tab. It installs only `mods/insights/` under `~/.config/herdr-app`, leaving layouts, keys, and terminals unchanged. No Pi extension installation is required.
-
-See the [Insights README](./herdr-insights/README.md) for standalone checkout instructions, settings, privacy details, and uninstallation, [INSTALL.md](./herdr-insights/INSTALL.md) for agent installation instructions, or [RECIPE.md](./herdr-insights/RECIPE.md) for the rebuild specification.
-
----
-
-## Development & Building
-
-### Pi extensions
-
-**Prerequisites**: Node.js `>=22.19.0`, npm `>=10.0.0`, Pi `>=1.0.0`.
-
-```bash
-npm ci --ignore-scripts
-npm test              # unit & integration
-npm run typecheck
-npm run test:tooling
-npm run secrets:scan
-npm run build --prefix pi-slate       # or pi-subagents, pi-web-search, pi-ask, pi-automode
-```
-
-After `pi install .`, local edits apply on `/reload`.
-
-### Herdr mods
-
-Insights uses Node.js `22.15+`; its native validation requires Herdr. Run its checks separately from the root Pi extension suite:
-
-```bash
-npm run test:insights
-npm run check:insights
-```
-
-These are developer checks, not installation steps. See the
-[Insights development guide](./docs/herdr-insights-development.md) for opt-in
-native release validation.
-
-### Shared token counter
-
-After installing root development dependencies, count literal text locally (no API calls):
-
-```bash
-node scripts/tokens.mjs --text "hello world"
-node scripts/tokens.mjs --file pi-ask/src/index.ts
-printf 'hello world' | node scripts/tokens.mjs
-node scripts/tokens.mjs --text "hello world" --encoding cl100k_base
-# {"tokens":2,"encoding":"cl100k_base","scope":"text-only"}
-```
-
-Shared repository scripts/tests can import `countTokens(text, { encoding })` from
-`scripts/tokens.mjs`; the encoding defaults to `o200k_base`. Encoders are cached
-for repeated calls. Counts are exact for the selected tokenizer, **not universal
-model counts** (e.g. Claude/Gemini), and exclude chat framing, tool schemas not
-included in the input, images, and provider overhead. Input whitespace is preserved;
-stdin adds no newline of its own. Special-token-looking strings are counted as
-literal text. This is development tooling, not a runtime dependency shipped with
-individual extensions.
-
----
-
-## Pi Subagent Benchmarks & Performance
-
-`@gagansd/pi-subagents` is continuously benchmarked against standard delegation alternatives on dynamic multi-step workflows (parallel join, bounded repair, conditional fanout):
-
-| Metric | `@gagansd/pi-subagents` | `pi-subagents` | Improvement |
-| :--- | :--- | :--- | :--- |
-| **Package Size** | **103.35 KB** | 11.60 MB | **99.11% reduction** |
-| **Initial Token Overhead** | **718** | 6,158 | **88.34% reduction** |
-| **Avg Tokens (5 tasks · Kimi-K3)** | **331,346** | 638,964 | **48.14% fewer tokens** |
-| **Avg Tokens (5 tasks · Grok-4.6)** | **256,451** | 979,286 | **73.81% fewer tokens** |
-
-See [`benchmarks/README.md`](./benchmarks/README.md) for full benchmark methodology, runner scripts, and scoring criteria.
-
----
-
-## Repository Structure
+To install, give this to your coding agent (needs [Herdr](https://herdr.dev) and Node.js `>=22.15`):
 
 ```text
-coding-agent-toolkit/
-├── pi-slate/           # Minimal TUI, custom surfaces, diff viewers & themes
-├── pi-subagents/       # High-efficiency subagent delegation harness
-├── pi-web-search/      # Multi-provider web & code search with classifier
-├── pi-ask/             # Structured TUI interview & clarification modal
-├── pi-automode/        # Parent-session permission gate with verified launcher
-├── herdr-insights/     # Native Herdr mod: local coding-agent token-usage dashboard
-├── benchmarks/         # Multi-model workflow benchmarking suite
-├── docs/               # Architecture, CI/CD, and release guides
-└── scripts/            # Build, test, security scanning, and release tools
+Install Herdr Insights by following
+https://github.com/GaganSD/coding-agent-toolkit/blob/main/herdr-insights/INSTALL.md
 ```
 
 ---
 
-## Quality & Security
+## Design Principles
 
-- **Continuous Integration**: Every change runs type checks, unit/integration suites, clean consumer installations, and secret scans via GitHub Actions.
-- **Secret Protection**: Automated pre-commit and CI scans with [Gitleaks](https://github.com/gitleaks/gitleaks) to prevent credential leaks.
-- **Dependency Auditing**: Vulnerability scans with Snyk and `npm audit`.
-
-See [CI/CD Documentation](./docs/ci-cd.md) for release workflows and release preparation details.
+- **Minimal by design**: small tools, small schemas, and as little of the agent's context window as possible.
+- **Keyless by default**: web and code search work without API keys, and Insights reads local session files without an account.
+- **Native integration**: Best-effort internal package use to avoid supply-chain risk. Use Pi and Herdr's own tools where possible to avoid redundancy.
 
 ---
-
-## License
-
 [MIT](./LICENSE) © [Gagan Devagiri](https://github.com/GaganSD)

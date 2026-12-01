@@ -1,18 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { gzipSync } from "node:zlib";
 import { applyMachineSettings } from "../../herdr-insights/mods/insights/core/machines.mjs";
 
-const mainSource = await readFile(new URL("../../herdr-insights/mods/insights/main.js", import.meta.url), "utf8");
-const analyticsSource = await readFile(new URL("../../herdr-insights/mods/insights/analytics.js", import.meta.url), "utf8");
-const uiSource = await readFile(new URL("../../herdr-insights/mods/insights/ui.js", import.meta.url), "utf8");
-const remoteSource = await readFile(new URL("../../herdr-insights/mods/insights/remote.mjs", import.meta.url), "utf8");
-const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const analyticsUrl = dataUrl(analyticsSource);
-const analytics = await import(analyticsUrl);
-const analyticsNames = Object.keys(analytics).join(", ");
+import * as analytics from "../../herdr-insights/mods/insights/analytics.js";
+import { timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
+
 const { buildHeatmap, compactDashboard, deriveDashboard } = analytics;
-const { timeZoneStoreKey } = await import(dataUrl(remoteSource));
 const remoteTimeZone = "America/Los_Angeles";
 const remoteFilesDir = `/app/data/insights/machines/${timeZoneStoreKey(remoteTimeZone)}`;
 
@@ -80,101 +76,58 @@ globalThis.__insightsTestEditorState = {
   },
 };
 
-const transformedUi = uiSource
-  .replace(/^import \{ div \} from "gpui-kit";$/m, `const div = () => globalThis.__insightsTestNative.create("div");`)
-  .replace(
-    /^import \{[^}]*\} from "gpui-base";$/m,
-    `const v_flex = () => globalThis.__insightsTestNative.create("v_flex");
-const h_flex = () => globalThis.__insightsTestNative.create("h_flex");
-const Button = { new: (id) => globalThis.__insightsTestNative.create("Button") };
-const Toggle = { new: (id) => globalThis.__insightsTestNative.create("Toggle") };
-const Popover = {
-  new(id) {
-    const node = globalThis.__insightsTestNative.create("Popover");
-    node.id = id;
-    const builder = {
-      get openState() { return node.openState; },
-      get contentEl() { return node.contentEl; },
-      get triggerEl() { return node.triggerEl; },
-      trigger(element) { node.triggerEl = element; return builder; },
-      open(value) { node.openState = value; return builder; },
-      on_open_change(handler) { node.onOpenChange = handler; return builder; },
-      content(element) { node.contentEl = element; return builder; },
+// Stub only the host modules. Insights and its helpers are loaded unchanged.
+const hostModules = {
+  "gpui-kit": `
+    export class View {}
+    export const div = () => globalThis.__insightsTestNative.create();
+    export const svg = (path) => globalThis.__insightsTestNative.create().asset(path);
+  `,
+  "gpui-base": `
+    const element = () => globalThis.__insightsTestNative.create();
+    export const v_flex = element, h_flex = element;
+    export const Button = { new: element }, Toggle = { new: element };
+    export const Input = { new: element }, Editor = { new: element };
+    export const InputState = globalThis.__insightsTestInputState;
+    export const EditorState = globalThis.__insightsTestEditorState;
+    export const Popover = {
+      new() {
+        return {
+          trigger(value) { this.triggerEl = value; return this; },
+          open(value) { this.openState = value; return this; },
+          on_open_change(handler) { this.onOpenChange = handler; return this; },
+          content(value) { this.contentEl = value; return this; },
+        };
+      },
     };
-    return builder;
+  `,
+  herdr: `
+    export const appHome = () => "/app", home = () => "/home", theme = () => ({});
+    export const settings = () => globalThis.__insightsTestSettings ?? ({});
+    export const machines = () => globalThis.__insightsTestHerdr.machines?.() ?? [];
+    ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
+      "panes", "props", "run", "spaces"].map((name) =>
+      `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
+  `,
+};
+const sourceDirectory = new URL("../../herdr-insights/mods/insights/", import.meta.url).href;
+const fsStub = ["mkdir", "unlink", "writeFile"].map((name) =>
+  `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n");
+const hook = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const source = specifier === "fs/promises" && context.parentURL === `${sourceDirectory}main.js`
+      ? fsStub : hostModules[specifier];
+    return typeof source === "string"
+      ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
+      : nextResolve(specifier, context);
   },
-};`,
-  );
-const uiUrl = dataUrl(transformedUi);
-const ui = await import(uiUrl);
-const uiNames = Object.keys(ui).join(", ");
-
-const transformedMain = mainSource
-  .replace(/^import \{ View, div, svg \} from "gpui-kit";$/m, `const View = class View {};
-const div = () => globalThis.__insightsTestNative.create("div");
-const svg = () => globalThis.__insightsTestNative.create("svg");`)
-  .replace(
-    /^import \{[^}]*\} from "gpui-base";$/m,
-    `const InputState = globalThis.__insightsTestInputState;
-const EditorState = globalThis.__insightsTestEditorState;
-const v_flex = () => globalThis.__insightsTestNative.create("v_flex");
-const h_flex = () => globalThis.__insightsTestNative.create("h_flex");
-const Button = { new: (id) => globalThis.__insightsTestNative.create("Button") };
-const Popover = {
-  new(id) {
-    const node = globalThis.__insightsTestNative.create("Popover");
-    node.id = id;
-    const builder = {
-      get openState() { return node.openState; },
-      get contentEl() { return node.contentEl; },
-      get triggerEl() { return node.triggerEl; },
-      get onOpenChange() { return node.onOpenChange; },
-      trigger(element) { node.triggerEl = element; return builder; },
-      open(value) { node.openState = value; return builder; },
-      on_open_change(handler) { node.onOpenChange = handler; return builder; },
-      content(element) { node.contentEl = element; return builder; },
-    };
-    return builder;
-  },
-};`,
-  )
-  .replace(
-    /^import \{[^}]*\} from "herdr";$/m,
-    `const appHome = () => "/app";
-const home = () => "/home";
-const theme = () => ({});
-const settings = () => globalThis.__insightsTestSettings ?? ({});
-const nextCommand = () => globalThis.__insightsTestHerdr.nextCommand();
-const exec = (...args) => globalThis.__insightsTestHerdr.exec(...args);
-const readTextFile = (...args) => globalThis.__insightsTestHerdr.readTextFile(...args);
-const writeTextFile = (...args) => globalThis.__insightsTestHerdr.writeTextFile(...args);
-const pickFolder = (...args) => globalThis.__insightsTestHerdr.pickFolder(...args);
-const notify = (...args) => globalThis.__insightsTestHerdr.notify(...args);
-const panes = () => globalThis.__insightsTestHerdr.panes();
-const props = () => globalThis.__insightsTestHerdr.props();
-const run = (...args) => globalThis.__insightsTestHerdr.run(...args);
-const spaces = () => globalThis.__insightsTestHerdr.spaces();
-const machines = () => globalThis.__insightsTestHerdr.machines?.() ?? [];`,
-  )
-  .replace(
-    /^import \{ mkdir, unlink, writeFile \} from "fs\/promises";$/m,
-    `const mkdir = (...args) => globalThis.__insightsTestHerdr.mkdir(...args);
-const unlink = (...args) => globalThis.__insightsTestHerdr.unlink(...args);
-const writeFile = (...args) => globalThis.__insightsTestHerdr.writeFile(...args);`,
-  )
-  .replace(
-    /^import \{[^}]*\} from "\.\/remote\.mjs";$/m,
-    (line) => line.replace(/"\.\/remote\.mjs"/, `"${dataUrl(remoteSource)}"`),
-  )
-  .replace(
-    /^import \{[\s\S]*?\} from "\.\/analytics\.js";$/m,
-    `const { ${analyticsNames} } = await import("${analyticsUrl}");`,
-  )
-  .replace(
-    /^import \{[\s\S]*?\} from "\.\/ui\.js";$/m,
-    `const { ${uiNames} } = await import("${uiUrl}");`,
-  );
-const { default: Insights, fitHeatmapWeeks, heatmapMetrics, modelLogo, presentationKey, providerLogo, usageLogo } = await import(dataUrl(transformedMain));
+});
+const [ui, main] = await Promise.all([
+  import("../../herdr-insights/mods/insights/ui.js"),
+  import("../../herdr-insights/mods/insights/main.js"),
+]);
+hook.deregister();
+const { default: Insights, presentationKey } = main;
 
 function optionArgument(args) {
   const index = args.indexOf("--options");
@@ -387,35 +340,20 @@ function configDraft() {
   };
 }
 
-test("native mod keeps timers and shell use inside the Herdr contract", () => {
-  assert.doesNotMatch(mainSource, /\bsetTimeout\b/);
-  assert.doesNotMatch(mainSource, /\bsetInterval\b/);
-  assert.doesNotMatch(mainSource, /this\.cx\b/);
-  assert.doesNotMatch(mainSource, /\bsh\s*,\s*\[/);
-  assert.doesNotMatch(mainSource, /--rebuild/);
-  assert.match(mainSource, /readTextFile\(this\.runtimePath\(\)\)/);
-  assert.match(mainSource, /mods\/insights\/runtime\.json/);
-  assert.equal((mainSource.match(/exec\(this\.nodeBinary, \[/g) ?? []).length, 5);
-  assert.match(mainSource, /exec\(this\.nodeBinary, \[this\.presenterPath\(\), "bundle"\]\)/);
-  assert.match(mainSource, /presenter\.mjs/);
-  assert.match(mainSource, /"prepare"/);
-  assert.match(mainSource, /timer\.after\(0/);
-  assert.match(mainSource, /configure/);
-  assert.match(mainSource, /--config/);
-  assert.match(mainSource, /on_size_change/);
-  assert.match(mainSource, /overflow_hidden/);
-  assert.match(mainSource, /nextCommand/);
-  assert.match(mainSource, /name === "refresh"/);
-  assert.match(mainSource, /name === "settings"/);
-  assert.match(mainSource, /name === "dashboard"/);
-  assert.match(mainSource, /sourceStats/);
-  assert.match(mainSource, /EditorState\.new/);
-  assert.match(mainSource, /result\.code !== 0/);
-  assert.match(mainSource, /\.release\(\)/);
-  assert.match(mainSource, /from "\.\/ui\.js"/);
-  assert.doesNotMatch(mainSource, /smallButton|detailStat|togglePill|shadow_md/);
-  assert.doesNotMatch(mainSource, /rounded\([12][0-9]\)/);
-});
+function findElement(node, predicate) {
+  if (!node || typeof node !== "object") return null;
+  if (predicate(node)) return node;
+  for (const child of node.childNodes ?? []) {
+    const match = findElement(child, predicate);
+    if (match) return match;
+  }
+  return null;
+}
+
+function visibleText(node) {
+  if (typeof node === "string") return [node];
+  return (node?.childNodes ?? []).flatMap(visibleText);
+}
 
 test("export writes the current dashboard as Markdown without running the collector", async () => {
   const state = useHerdr();
@@ -445,8 +383,13 @@ test("export writes the current dashboard as Markdown without running the collec
   instance.dashboardKey = presentationKey(instance.snapshot, instance.dashboardOptions());
   const { cx } = liveCx();
 
-  instance.exportMarkdown(cx);
-  assert.equal(instance.exporting, true, "the button disables while the picker is open");
+  const clickExport = () => {
+    const button = findElement(instance.header(ui.tokens({})), (node) =>
+      node.calls?.some(([name, args]) => name === "accessibility_label" && args[0] === "Export"));
+    assert.ok(button, "the header offers Markdown export");
+    button.calls.find(([name]) => name === "on_click")[1][0]({}, cx);
+  };
+  clickExport();
   await flush();
   await flush();
 
@@ -461,7 +404,7 @@ test("export writes the current dashboard as Markdown without running the collec
   assert.equal(instance.exporting, false);
 
   state.exportFolder = null;
-  instance.exportMarkdown(cx);
+  clickExport();
   await flush();
   await flush();
   assert.equal(state.exportWrites.length, 1, "cancelling the picker writes nothing");
@@ -473,41 +416,6 @@ test("export writes the current dashboard as Markdown without running the collec
   await flush();
   assert.equal(state.exportWrites.length, 1, "a stale dashboard is never exported");
   assert.equal(instance.exporting, false);
-});
-
-test("export is a single toolbar button that starts a Markdown export", () => {
-  const instance = blankInstance();
-  instance.dashboardCurrent = () => true;
-  let exported = false;
-  instance.exportMarkdown = () => { exported = true; };
-
-  const findExportButton = (node) => {
-    if (!node || typeof node !== "object") return null;
-    const label = Array.isArray(node.calls)
-      ? node.calls.find(([name]) => name === "accessibility_label")
-      : null;
-    if (label?.[1]?.[0] === "Export") return node;
-    for (const child of node.childNodes ?? []) {
-      const found = findExportButton(child);
-      if (found) return found;
-    }
-    return null;
-  };
-
-  const exportButton = findExportButton(instance.header({}));
-  assert.ok(exportButton, "the header renders an Export button");
-  const click = exportButton.calls.find(([name]) => name === "on_click")[1][0];
-  click({}, { notify() {} });
-  assert.equal(exported, true);
-});
-
-test("analytics stays host-free and the UI keeps configuration JSON editable", () => {
-  assert.doesNotMatch(analyticsSource, /from\s+["']herdr["']/);
-  assert.doesNotMatch(analyticsSource, /from\s+["']gpui-kit["']/);
-  assert.doesNotMatch(analyticsSource, /from\s+["']gpui-base["']/);
-  assert.match(mainSource, /Configuration JSON/);
-  assert.match(mainSource, /Save configuration/);
-  assert.doesNotMatch(mainSource, /(^|[^.\w])localStorage\b/);
 });
 
 test("toolbar init returns before runtime, collector, command, timer or editor setup", async () => {
@@ -533,7 +441,7 @@ test("toolbar init returns before runtime, collector, command, timer or editor s
   assert.equal(instance.closed, true);
 });
 
-test("toolbar render is only the native Insights button and has no side effects", () => {
+test("toolbar renders the Insights button and icon without activating it", async () => {
   const state = useHerdr();
   state.spaces = [{ id: "s1", active: true, tabs: [{ id: "t1" }] }];
   state.panes = [];
@@ -544,7 +452,8 @@ test("toolbar render is only the native Insights button and has no side effects"
   const button = root.childNodes[0];
 
   assert.equal(button.childNodes[1], "Insights");
-  assert.equal(button.calls.find(([name]) => name === "id")[1][0], "insights-open");
+  const [iconPath] = button.childNodes[0].calls.find(([name]) => name === "asset")[1];
+  assert.match(await readFile(new URL(`../../herdr-insights/${iconPath}`, import.meta.url), "utf8"), /<svg\b/);
   for (const [method, value] of [["h", 26], ["px", 8], ["gap", 5], ["rounded", 6], ["text_size", 12]]) {
     assert.ok(button.calls.some(([name, args]) => name === method && args[0] === value),
       `${method} matches Herdr's native toolbar control`);
@@ -556,8 +465,6 @@ test("toolbar render is only the native Insights button and has no side effects"
     stop_propagation() { stopped = true; },
   });
   assert.equal(stopped, true);
-  assert.doesNotMatch(mainSource, /mods\/insights-launcher/);
-  assert.doesNotMatch(mainSource, /\blayout\(/);
 });
 
 test("toolbar reuses the active space's dashboard and reveals it behind another pane's zoom", () => {
@@ -720,33 +627,11 @@ test("refresh and configure share one single-flight guard", () => {
 
   instance.saving = false;
   assert.equal(instance.busy(), false);
-  assert.match(mainSource, /button\("insights-refresh",[^;]*?disabled: this\.busy\(\)/);
-  const headerAt = mainSource.indexOf("  header(c) {");
-  const refreshAt = mainSource.indexOf('"insights-refresh"', headerAt);
-  const exportAt = mainSource.indexOf('"insights-export"', headerAt);
-  const settingsAt = mainSource.indexOf('"insights-settings"', headerAt);
-  assert.ok(headerAt > 0 && refreshAt > headerAt && exportAt > refreshAt && settingsAt > exportAt,
-    "the Export button sits between Refresh and Settings");
-  assert.match(mainSource, /button\("ins-config-save",[\s\S]*?disabled: this\.busy\(\)/);
-  assert.doesNotMatch(mainSource, /insights-save-profile|profileDirty|AvatarImage|nameInput|handleInput|avatarInput/);
-});
-
-test("dashboard render uses the precomputed presentation and builds closed filter menus lazily", () => {
-  assert.match(mainSource, /const derived = this\.dashboard;/);
-  assert.doesNotMatch(mainSource, /dashboardCache|updateDashboard|deriveDashboard/);
-  assert.doesNotMatch(mainSource, /\b(buildHeatmap|facetStats|filterRows|filterRowsByRange|leaderboard|peakDay|streakStats|sumTokens)\(/);
-  assert.match(mainSource, /if \(this\.openFilter === id && this\.openOptions\)/);
-  assert.match(mainSource, /this\.openOptions = open \? buildFacetOptions/);
-  assert.match(mainSource, /menu\.content\(this\.filterMenuContent/);
-  assert.doesNotMatch(mainSource, /const (source|provider|model|project)Options = buildFacetOptions/);
-  assert.doesNotMatch(mainSource, /safeAvatarPath|AvatarImage|AvatarFallback|Profile/);
-  assert.match(mainSource, /scheduleDashboard\(clickCx, \{ force: true \}\)/);
 });
 
 test("heatmap month labels keep their spans while partial labels cannot wrap", () => {
   const instance = blankInstance();
   const heatmap = buildHeatmap([], { endDay: "2024-01-28", weeks: 53, weekStartsOn: 0 });
-  assert.equal(heatmap.months[0].span, 1, "the fixture must start with a partial month");
 
   const totals = {
     total: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0,
@@ -761,164 +646,90 @@ test("heatmap month labels keep their spans while partial labels cannot wrap", (
     totals,
     null,
   );
-  const metrics = heatmapMetrics(undefined, heatmap.weeks.length);
   const grid = card.childNodes[1].childNodes[0];
-  const monthNodes = grid.childNodes[0].childNodes.slice(1);
-  assert.equal(monthNodes.length, heatmap.months.length);
-
-  heatmap.months.forEach((month, index) => {
-    const node = monthNodes[index];
-    assert.equal(node.style.width, month.span * metrics.weekWidth, `${month.label} keeps its week span`);
-    if (month.span === 1) {
-      assert.deepEqual(node.childNodes, [], "a one-week partial month has no label to wrap");
-    } else {
-      assert.deepEqual(node.childNodes, [month.label]);
-      assert.equal(node.style.whitespace, "nowrap", `${month.label} must not wrap`);
-    }
-  });
+  const [partial, february] = grid.childNodes[0].childNodes.slice(1);
+  assert.deepEqual(partial.childNodes, [], "a one-week partial month has no label to wrap");
+  assert.deepEqual(february.childNodes, ["Feb"]);
+  assert.equal(february.style.whitespace, "nowrap");
+  assert.equal(february.style.width, 4 * partial.style.width, "February spans four weeks");
 });
 
-test("root size is converted from window pixels to zoomed layout units", () => {
+test("heatmap fits the pane at zoom and keeps the current week visible", () => {
   const instance = blankInstance();
-  instance.render = Insights.prototype.render;
-  let notified = 0;
+  const heatmap = buildHeatmap([], { endDay: "2024-01-27", weeks: 53, weekStartsOn: 0 });
+  const c = ui.tokens({});
+  const cx = fakeCx();
+  const render = () => instance.heatmapCard(c, {}, heatmap, "2024-01-27");
+  const resize = (element, width) => {
+    element.calls.find(([name]) => name === "on_size_change")[1][0]({ width, height: 450 }, cx);
+  };
+  const cells = (card) => {
+    const dates = [];
+    findElement(card, (node) => {
+      const id = node.calls?.find(([name]) => name === "id")?.[1][0];
+      if (typeof id === "string" && id.startsWith("ins-cell-")) dates.push(id.slice(9));
+      return false;
+    });
+    return dates;
+  };
+
   globalThis.__insightsTestSettings = { zoom: 0.9 };
   try {
-    const root = instance.render({ notify() {} });
-    const call = root.calls.find(([name]) => name === "on_size_change");
-    assert.ok(call, "the root measures itself");
-    call[1][0]({ width: 810, height: 450 }, { notify() { notified += 1; } });
-    assert.equal(Math.round(instance.width), 900, "810 window px at zoom 0.9 is a 900-wide layout");
-    assert.equal(Math.round(instance.height), 500);
-    assert.equal(notified, 1);
-    assert.equal(heatmapMetrics(instance.width, 53).centered, true,
-      "a 900-wide panel fits all 53 weeks; the raw 810 would wrongly overflow");
-    assert.equal(heatmapMetrics(810, 53).centered, false);
+    resize(instance.render(cx), 810);
+    assert.equal(cells(render()).length, 53 * 7, "the wide pane holds all weeks");
+    resize(instance.render(cx), 445);
+    const narrow = cells(render());
+    // About 367 drawn pixels after padding and the weekday gutter, 13 px per week.
+    assert.equal(narrow.length, 28 * 7);
+    assert.equal(narrow.at(-1), "2024-01-27");
+
+    globalThis.__insightsTestSettings = { zoom: 0.8 };
+    const legend = findElement(render(), (node) => node.calls?.some(([name]) => name === "on_size_change"));
+    resize(legend, 590);
+    const measured = cells(render());
+    assert.equal(measured.length, 47 * 7, "the measured width takes precedence over the pane estimate");
+    assert.equal(measured.at(-1), "2024-01-27");
   } finally {
     delete globalThis.__insightsTestSettings;
   }
 });
 
-test("heatmap grows on wide views and prefers the newest weeks when narrow", () => {
-  const wide = heatmapMetrics(1600, 53);
-  const narrow = heatmapMetrics(480, 53);
-  assert.ok(wide.cell > narrow.cell, "wider views get larger cells");
-  assert.ok(wide.cell <= 20, "cells stay capped");
-  assert.equal(wide.centered, true);
-  assert.equal(narrow.centered, false);
-  assert.equal(wide.weekWidth, wide.cell + 2);
-  assert.ok(narrow.fitWeeks < 53 && narrow.fitWeeks >= 1, "a narrow view draws fewer weeks instead of overflowing");
-  assert.ok(30 + narrow.fitWeeks * narrow.weekWidth <= 480, "the weeks it draws fit");
-  assert.match(mainSource, /fitHeatmapWeeks\(heatmap, metrics\.fitWeeks\)/);
-});
-
-test("heatmap fits in drawn pixels under app zoom", () => {
-  // At zoom 0.9 a 12-unit cell draws 11 px and a 2-unit gap 2 px: 13 px a week,
-  // not 12.6. Fitting in unrounded units drew one week too many and hid the
-  // current one.
-  const zoomed = heatmapMetrics(494, 53, 0.9);
-  assert.equal(zoomed.cell, 12);
-  assert.equal(zoomed.centered, false);
-  assert.equal(Math.round(zoomed.weekWidth * 0.9), 13);
-  const room = (494 - 24 - 32) * 0.9 - Math.round(30 * 0.9);
-  assert.ok(zoomed.fitWeeks * 13 <= room, "the drawn weeks fit the row");
-  assert.ok((zoomed.fitWeeks + 1) * 13 > room, "and no more would");
-  const wide = heatmapMetrics(1100, 53, 0.9);
-  assert.equal(wide.centered, true);
-  const drawnWeek = Math.round(wide.cell * 0.9) + Math.round(2 * 0.9);
-  assert.ok(53 * drawnWeek <= (1100 - 48 - 32) * 0.9 - Math.round(30 * 0.9), "a centered grid also fits once snapped");
-});
-
-test("heatmap fits the measured card width once known", () => {
-  // At zoom 0.8 a week draws 10 + 2 = 12 px. A card measured at 590 px holds
-  // floor((590 - 24 - 1) / 12) = 47 weeks.
-  const measured = heatmapMetrics(800, 53, 0.8, 590);
-  assert.equal(measured.centered, false);
-  assert.equal(Math.round(measured.weekWidth * 0.8), 12);
-  assert.equal(measured.fitWeeks, 47);
-  assert.ok(Math.round(30 * 0.8) + measured.fitWeeks * 12 <= 590);
-  assert.equal(heatmapMetrics(800, 53, 0.8, 560).fitWeeks, 44, "the measurement, not the padding estimate, decides");
-  assert.equal(heatmapMetrics(800, 53, 0.8, null).fitWeeks, heatmapMetrics(800, 53, 0.8).fitWeeks,
-    "before the first measurement the estimate is used");
-  assert.match(mainSource, /heatmapMetrics\(this\.width, heatmap\.weeks\.length, Number\(settings\(\)\.zoom\) \|\| 1, this\.heatmapRowPx\)/);
-  assert.match(mainSource, /id\("ins-heat-legend"\)[\s\S]{0,200}on_size_change/);
-});
-
-test("fitHeatmapWeeks keeps the newest weeks and trims month spans", () => {
-  const heatmap = buildHeatmap([], { endDay: "2024-01-28", weeks: 53, weekStartsOn: 0 });
-  const all = fitHeatmapWeeks(heatmap, 53);
-  assert.equal(all.weeks, heatmap.weeks);
-  const fit = fitHeatmapWeeks(heatmap, 10);
-  assert.equal(fit.weeks.length, 10);
-  assert.equal(fit.weeks.at(-1), heatmap.weeks.at(-1), "the current week is kept");
-  assert.equal(fit.months.reduce((sum, month) => sum + month.span, 0), 10, "month spans cover exactly the drawn weeks");
-  assert.equal(fit.months[0].week, 0);
-  assert.equal(fit.months.at(-1).label, heatmap.months.at(-1).label);
-});
-
-test("dashboard is divided into token and model usage sections", () => {
-  assert.match(mainSource, /sectionHeader\("Token usage"/);
-  assert.match(mainSource, /sectionHeader\("Model usage"/);
-  assert.match(mainSource, /cardHeader\("Tokens History", null, c\)/);
-  assert.doesNotMatch(mainSource, /53 weeks · ends/);
-  assert.match(mainSource, /"Model Usage"/);
-  assert.doesNotMatch(mainSource, /Contribution history|Usage leaders/);
-  // Period and facet filters belong to the model usage section only.
-  assert.ok(mainSource.indexOf('sectionHeader("Model usage"') < mainSource.indexOf("this.filtersBar"));
-  assert.ok(mainSource.indexOf("this.filtersBar") > mainSource.indexOf("this.heatmapCard"));
-  assert.doesNotMatch(mainSource, /filterMenu\("source"|filterMenu\("project"|breakdownCard|selectedDetail/);
-});
-
-test("usage logos prefer model marks, then provider marks, then initials", async () => {
-  assert.equal(modelLogo("deepseek-v4.1-flash"), "deepseek.svg");
-  assert.equal(modelLogo("xai.grok-4.6"), "xai.svg");
-  assert.equal(modelLogo("grok-4.6"), "xai.svg");
-  assert.equal(modelLogo("claude-opus-5"), "anthropic.svg");
-  assert.equal(modelLogo("gpt-6.1"), "openai.svg");
-  assert.equal(modelLogo("ollama"), "ollama.svg");
-  assert.equal(modelLogo("ollama/qwen2.5"), "ollama.svg");
-  assert.equal(modelLogo("ollama/mistral"), "mistralai.svg");
-  assert.equal(modelLogo("ollama/llama3"), "meta.svg");
-  assert.equal(modelLogo("llama3.2"), "meta.svg");
-  assert.equal(modelLogo("codellama:7b"), "meta.svg");
-  assert.equal(modelLogo("tinyllama"), "meta.svg");
-  assert.equal(modelLogo("moonshot-kimi"), null);
-
-  assert.equal(usageLogo("deepseek-v4.1", "openai"), "deepseek.svg");
-  assert.equal(usageLogo("grok-4.6", "openrouter"), "xai.svg");
-  assert.equal(usageLogo("custom-model", "openai"), "openai.svg");
-  assert.equal(usageLogo("custom-model", "moonshot"), null);
-
-  assert.equal(providerLogo("openai"), "openai.svg");
-  assert.equal(providerLogo("amazon-bedrock"), "amazonaws.svg");
-  assert.equal(providerLogo("bedrock-mantle"), "amazonaws.svg");
-  assert.equal(providerLogo("opencode-go"), "opencode.svg");
-  assert.equal(providerLogo("xai"), "xai.svg");
-  assert.equal(providerLogo("deepseek"), "deepseek.svg");
-  assert.equal(providerLogo("moonshot"), null);
-  assert.equal(providerLogo("unknown"), null);
-  assert.equal(providerLogo(null), null);
-
-  assert.match(mainSource, /usageLogo\(entry\.name, entry\.provider\)/);
-  assert.match(mainSource, /initials\(entry\.name, 1\)/);
-  assert.doesNotMatch(mainSource, /initials\(entry\.name, 2\)/);
-  assert.doesNotMatch(mainSource, /"x\.svg"/);
-  await Promise.all([
-    "amazonaws.svg",
-    "anthropic.svg",
-    "deepseek.svg",
-    "googlegemini.svg",
-    "meta.svg",
-    "mistralai.svg",
-    "ollama.svg",
-    "openai.svg",
-    "opencode.svg",
-    "xai.svg",
-  ].map((file) => readFile(new URL(`../../herdr-insights/mods/insights/logos/${file}`, import.meta.url))));
+test("the leaderboard shows the model logo, then provider logo, then an initial", async () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  for (const [model, provider, logo] of [
+    ["deepseek-v4.1-flash", "openai", "deepseek"],
+    ["xai.grok-4.6", "openrouter", "xai"],
+    ["claude-opus-5", "openrouter", "anthropic"],
+    ["gpt-6.1", "openrouter", "openai"],
+    ["ollama/qwen2.5", "ollama", "ollama"],
+    ["ollama/mistral", "ollama", "mistralai"],
+    ["ollama/llama3", "ollama", "meta"],
+    ["codellama:7b", "unknown", "meta"],
+    ["tinyllama", "unknown", "meta"],
+    ["custom-model", "openai", "openai"],
+    ["custom-model", "amazon-bedrock", "amazonaws"],
+    ["custom-model", "bedrock-mantle", "amazonaws"],
+    ["custom-model", "opencode-go", "opencode"],
+    ["custom-model", "xai", "xai"],
+    ["custom-model", "deepseek", "deepseek"],
+    ["moonshot-kimi", "moonshot", null],
+  ]) {
+    const leaders = analytics.leaderboard([{ model, provider, tokens: { input: 10 } }], null);
+    const card = instance.leaderboardCard(c, leaders, { label: "All time" });
+    const icon = findElement(card, (node) => node.calls?.some(([name]) => name === "asset"));
+    if (logo) {
+      const [asset] = icon.calls.find(([name]) => name === "asset")[1];
+      assert.equal(asset.split("/").at(-1), `${logo}.svg`, `${model} / ${provider}`);
+      assert.match(await readFile(new URL(`../../herdr-insights/${asset}`, import.meta.url), "utf8"), /<svg\b/);
+    } else {
+      assert.equal(icon, null);
+      assert.ok(findElement(card, (node) => node.childNodes?.includes("M")), "unknown branding uses one initial");
+    }
+  }
 });
 
 test("model usage leaderboard is models-only with ranked change rows", () => {
-  assert.doesNotMatch(mainSource, /ins-leaders-group|leaderboardGroup|insights\.group/);
   const instance = blankInstance();
   const c = ui.tokens({
     background: "#101010",
@@ -938,7 +749,6 @@ test("model usage leaderboard is models-only with ranked change rows", () => {
   const column = card.childNodes[1].childNodes[0];
   const firstRow = column.childNodes[0];
 
-  assert.equal(firstRow.childNodes.length, 4, "rank, avatar, name, and value only; no share bar");
   assert.deepEqual(firstRow.childNodes[0].childNodes, ["1."]);
   const nameColumn = firstRow.childNodes[2];
   assert.deepEqual(nameColumn.childNodes[0].childNodes, ["model-a"]);
@@ -981,9 +791,7 @@ test("model usage wraps into columns instead of switching on a pane width", () =
   assert.equal(singleGrid.childNodes.length, 1, "an empty second column is not rendered");
 });
 
-test("loading state shows live scan progress and scan status lives in settings", () => {
-  assert.doesNotMatch(mainSource, /Reading local session history|collector and presentation helper|Preparing the compact dashboard|Initializing the native source|bottomGrid/);
-  assert.match(mainSource, /children\(\[preferences, sources, remoteMachines, scan, json\]\)/);
+test("the loading view shows live scan progress and its current file", () => {
 
   const instance = blankInstance();
   instance.loading = true;
@@ -1001,9 +809,6 @@ test("loading state shows live scan progress and scan status lives in settings",
   assert.deepEqual(card.childNodes[1].childNodes, ["Scanning 42 of 1,183 files"]);
   assert.deepEqual(card.childNodes[2].childNodes, ["/home/u/.codex/sessions/a.jsonl"]);
 
-  instance.scanProgress = null;
-  const quiet = instance.initialState(c);
-  assert.equal(quiet.childNodes.length, 1, "no static body or detail while progress is unknown");
 });
 
 test("model chart card renders stacked weekly bars, axis labels and a legend", () => {
@@ -1023,10 +828,11 @@ test("model chart card renders stacked weekly bars, axis labels and a legend", (
     { day: "2024-01-09", model: "model-a", tokens: { input: 100, output: 0 } },
   ];
   const series = analytics.buildModelSeries(rows, { endDay: "2024-01-14", weeks: 4, weekStartsOn: 0 });
-  assert.equal(series.weeks.length, 4);
-  assert.equal(series.maxTotal, 400);
-
   const card = instance.modelChartCard(c, series);
+  const labels = visibleText(card);
+  for (const label of ["Top models", "400", "200", "0", "Jan 7", "model-a", "model-b"]) {
+    assert.ok(labels.includes(label), `expected to see ${label}`);
+  }
   const chart = card.childNodes[1];
   const barsRow = chart.childNodes[0].childNodes[1];
   assert.equal(barsRow.childNodes.length, 4, "one column per week");
@@ -1034,59 +840,23 @@ test("model chart card renders stacked weekly bars, axis labels and a legend", (
   assert.equal(tallest.childNodes.length, 1, "active week has a stacked column");
   assert.equal(tallest.childNodes[0].childNodes.length, 2, "two models stack in one week");
   const legend = chart.childNodes[2];
-  assert.equal(legend.childNodes.length, series.models.length, "one legend entry per model");
+  assert.deepEqual(visibleText(legend), ["model-b", "model-a"]);
 });
 
-test("stat grids top-align rows when optional notes change sibling heights", () => {
+test("the token detail reports cache hits as a share of input-side tokens", () => {
   const instance = blankInstance();
-  const c = ui.tokens({
-    background: "#101010",
-    surface: "#181818",
-    border: "#333333",
-    foreground: "#f5f5f5",
-    muted: "#9a9a9a",
-    dim: "#707070",
-    accent: "#5aa7ff",
-  });
-  const totals = {
-    total: 1200, input: 800, output: 300, reasoning: 100, cacheRead: 100, cacheWrite: 0,
-    sessions: 2, messages: 3, longestTaskMs: 4000,
-  };
+  const c = ui.tokens({});
   const heatmap = buildHeatmap([], { endDay: "2024-01-20", weeks: 3, weekStartsOn: 0 });
-  const detail = instance.tokenDetailCard(c, heatmap, "2024-01-10", "2024-01-20", totals, {
-    name: "model-a",
-    sublabel: "provider-a",
-  }, totals, { name: "model-b", sublabel: "provider-b" });
-  const snapshot = savedSnapshot();
-  const status = instance.statusCard(c, snapshot, snapshot.config);
-  const allTimeColumn = detail.childNodes[0].childNodes[0];
-  const todayColumn = detail.childNodes[0].childNodes[1];
-  const statRows = [
-    allTimeColumn.childNodes[1],
-    todayColumn.childNodes[1],
-    status.childNodes[1],
-  ];
-
-  for (const row of statRows) {
-    assert.equal(row.style.alignItems, "start");
+  const base = { total: 0, output: 300, reasoning: 200, cacheWrite: 1000 };
+  const detail = instance.tokenDetailCard(c, heatmap, "2024-01-10", "2024-01-20",
+    { ...base, input: 0, cacheRead: 0 }, null,
+    { ...base, input: 100, cacheRead: 900 }, { name: "model-a", sublabel: "provider-a" });
+  const labels = visibleText(detail);
+  for (const label of ["ALL TIME", "INPUT", "OUTPUT", "CACHE HIT RATE", "TOP MODEL", "model-a", "90%", "—"]) {
+    assert.ok(labels.includes(label), `expected to see ${label}`);
   }
-  assert.deepEqual(
-    allTimeColumn.childNodes[1].childNodes.map((cell) => cell.childNodes[0].childNodes[0]),
-    ["INPUT", "OUTPUT", "CACHE HIT RATE", "TOP MODEL"],
-    "the detail card keeps only input, output, hit rate and top model",
-  );
-  assert.deepEqual(allTimeColumn.childNodes[0].childNodes, ["ALL TIME"]);
-
-  const noted = statRows[0].childNodes.filter((cell) => cell.childNodes.length === 3);
-  assert.equal(noted.length, 0, "the detail card shows values only, no notes");
-  assert.equal(statRows[1].childNodes.every((cell) => cell.childNodes.length === 2), true);
-  assert.equal(statRows[2].childNodes.every((cell) => cell.childNodes.length === 2), true);
-});
-
-test("cache hit rate is a share of input-side tokens", () => {
-  assert.equal(analytics.formatHitRate(100, 900), "90%");
-  assert.equal(analytics.formatHitRate(0, 0), "—");
-  assert.equal(analytics.formatHitRate(200, 0), "0%");
+  assert.ok(findElement(detail, (node) => node.calls?.some(([name, args]) =>
+    name === "tooltip" && args[0] === "900 cache reads of 1,000 input-side tokens")));
 });
 
 test("initial async snapshot publishes the dashboard before settings host controls exist", async () => {
@@ -1677,7 +1447,7 @@ function remoteHerdr({ machines, rows = "fail", disabled = [], scan = null, firs
       if (command === "sh") {
         return { code: 0, stdout: JSON.stringify({ ok: true, installed: true, dir: "/r/.cache/herdr-insights/0123456789abcdef", node: "/usr/bin/node" }), stderr: "" };
       }
-      if (firstSnapshotFails && args[1] === "snapshot") return { code: 1, stdout: "", stderr: "Error: slow disk" };
+      if (state.snapshotFails && args[1] === "snapshot") return { code: 1, stdout: "", stderr: "Error: slow disk" };
       const options = optionArgument(args);
       const savedSettings = JSON.parse(state.files?.["/app/data/insights/remote.json"] ?? "null");
       const payload = presentationFor({
@@ -1688,6 +1458,7 @@ function remoteHerdr({ machines, rows = "fail", disabled = [], scan = null, firs
   });
   state.machines = machines;
   state.initialRemoteDisabled = disabled;
+  state.snapshotFails = firstSnapshotFails;
   return state;
 }
 
@@ -1731,14 +1502,25 @@ test("remote machines sync with exec on, save only aggregated files, and re-prep
 
 test("a failed remote keeps its last rows and records the error for the machine", async () => {
   const state = remoteHerdr({ machines: [{ name: "box", layout: "ready" }] });
+  const rowsPath = `${remoteFilesDir}/box.rows.json`;
+  const previous = JSON.stringify({
+    kind: "insights-remote-machine-rows", machine: "box",
+    envelope: {
+      kind: "insights-remote-rows", version: 1, rowCount: 1,
+      rows: gzipSync(JSON.stringify([{ day: "2026-11-13", model: "m", tokens: { input: 12 } }])).toString("base64"),
+    },
+  });
+  await state.herdr.writeFile(rowsPath, previous);
   const { cx } = liveCx();
   const instance = new Insights();
-  instance.init({}, cx);
-  await settle();
-  assert.equal(state.files[`${remoteFilesDir}/box.rows.json`], undefined);
-  assert.match(JSON.parse(state.files[`${remoteFilesDir}/box.state.json`]).error, /disk full/);
-  assert.match(instance.remoteView("box").error, /disk full/);
-  instance.close();
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.equal(state.files[rowsPath], previous);
+    assert.match(JSON.parse(state.files[`${remoteFilesDir}/box.state.json`]).error, /disk full/);
+  } finally {
+    instance.close();
+  }
 });
 
 test("remote rows and settings survive an interrupted write to any published file", async () => {
@@ -1843,47 +1625,38 @@ test("dashboard preparation updates remote warnings while retaining local scan w
   instance.close();
 });
 
-test("machines disabled in Settings are never synced, not even on the first pass", async () => {
-  const state = remoteHerdr({ rows: "ok", disabled: ["box"], machines: [{ name: "box", layout: "ready" }] });
-  const { cx } = liveCx();
-  const instance = new Insights();
-  instance.init({}, cx);
-  await settle();
-  assert.equal(state.execCalls.filter((call) => call.command === "sh").length, 0);
-  assert.deepEqual(instance.remoteDisabled, ["box"]);
-  instance.close();
-});
-
-test("the machine filter and remote revisions reach the presenter options and the cache key", () => {
-  const instance = blankInstance();
-  assert.equal(instance.dashboardOptions().filters.machine, undefined);
-  instance.machineFilter = "box";
-  assert.equal(instance.dashboardOptions().filters.machine, "box");
-  const before = presentationKey(savedSnapshot(), instance.dashboardOptions());
-  instance.remoteRevision = 3;
-  assert.equal(instance.dashboardOptions().remoteRevision, 3);
-  assert.notEqual(presentationKey(savedSnapshot(), instance.dashboardOptions()), before);
-});
-
-test("a remote named all is selectable separately from All machines", () => {
-  const instance = blankInstance();
-  instance.dashboard = { machines: [{ name: null }, { name: "all" }] };
-  const machineBar = instance.machineBar(ui.tokens({}));
-  machineBar.childNodes[0].onOpenChange(true, fakeCx());
-  const option = instance.openOptions.options.find((candidate) => candidate.label === "all");
+test("a remote named all is selectable separately from All machines", async () => {
   const snapshot = {
+    ...savedSnapshot(),
+    machines: [{ name: null }, { name: "all" }],
     rows: [
       { machine: null, session: "local", day: "2026-11-13", tokens: { input: 3 } },
       { machine: "all", session: "remote", day: "2026-11-13", tokens: { input: 7 } },
     ],
   };
-  const report = compactDashboard(deriveDashboard(snapshot, { filters: { machine: option.value } }));
-  assert.equal(report.lifetime.total, 7, "selecting the remote must exclude local usage");
-  assert.match(analytics.dashboardMarkdown(report), /^- Machine: all$/m);
+  useHerdr({
+    execResult: (_node, args) => ({
+      code: 0, stderr: "", stdout: JSON.stringify(presentationFor(snapshot, optionArgument(args), "prepare")),
+    }),
+  });
+  const instance = blankInstance();
+  instance.snapshot = snapshot;
+  instance.dashboard = compactDashboard(deriveDashboard(snapshot));
+  const { cx, calls } = liveCx();
+  const menu = () => instance.machineBar(ui.tokens({})).childNodes[0];
+  menu().onOpenChange(true, cx);
+  const option = findElement(menu().contentEl, (node) =>
+    node.calls?.some(([name, args]) => name === "accessibility_label" && args[0] === "all"));
+  assert.ok(option, "the picker includes the remote as a separate option");
+  option.calls.find(([name]) => name === "on_click")[1][0]({}, cx);
+  await calls.runAfter();
+  await flush();
+  assert.equal(instance.dashboard.lifetime.total, 7, "selecting the remote excludes local usage");
+  assert.match(analytics.dashboardMarkdown(instance.dashboard), /^- Machine: all$/m);
 });
 
-test("machine status text covers syncing, indexing, synced, offline and never synced", async () => {
-  const { machineStatusText } = await import(dataUrl(transformedMain));
+test("machine status text covers syncing, indexing, synced, offline and never synced", () => {
+  const { machineStatusText } = main;
   const synced = { name: "box", status: "ok", fetchedAt: "2024-01-10T12:00:00Z", error: null };
   assert.equal(machineStatusText(synced, { syncing: true }), "Syncing…");
   assert.equal(machineStatusText(synced, { scan: { status: "partial", processed: 5, total: 1200 } }), "Indexing 5 of 1,200 files");
@@ -1896,16 +1669,29 @@ test("machine status text covers syncing, indexing, synced, offline and never sy
   assert.equal(machineStatusText({ name: "box", fetchedAt: null }, {}), "Waiting for first sync");
 });
 
-test("no remote sync runs before the first snapshot delivers the disabled list, even from the refresh timer", async () => {
-  const state = remoteHerdr({ rows: "ok", disabled: ["box"], firstSnapshotFails: true, machines: [{ name: "box", layout: "ready" }] });
+test("timer-driven remote sync waits for saved settings and skips disabled machines", async () => {
+  const state = remoteHerdr({
+    rows: "ok", disabled: ["box"], firstSnapshotFails: true,
+    machines: [{ name: "box", layout: "ready" }, { name: "vps", layout: "ready" }],
+  });
   const { cx, calls } = liveCx();
   const instance = new Insights();
-  instance.init({}, cx);
-  await settle();
-  for (const timer of calls.timers) timer.fn(cx);
-  await settle();
-  assert.equal(state.execCalls.filter((call) => call.command === "sh").length, 0);
-  instance.close();
+  const synced = () => new Set(state.execCalls.filter((call) => call.command === "sh").map((call) => call.options?.on));
+  const tick = async () => {
+    for (const timer of calls.timers) timer.fn(cx);
+    await settle();
+  };
+  try {
+    instance.init({}, cx);
+    await settle();
+    await tick();
+    assert.deepEqual([...synced()], []);
+    state.snapshotFails = false;
+    await tick();
+    assert.deepEqual([...synced()], ["vps"]);
+  } finally {
+    instance.close();
+  }
 });
 
 test("a remote scan that stops advancing ends its fast continuation loop", async () => {

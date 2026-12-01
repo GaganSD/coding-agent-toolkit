@@ -96,7 +96,7 @@ const LEADERBOARD_COLUMN_BASIS = 300;
  * MIN_CELL cannot fit, only the newest `fitWeeks` weeks are drawn (see
  * fitHeatmapWeeks), so the grid never overflows its row.
  */
-export function heatmapMetrics(width, weekCount, zoom = 1, rowPx = null) {
+function heatmapMetrics(width, weekCount, zoom = 1, rowPx = null) {
   const viewWidth = Number.isFinite(width) ? width : 960;
   const weeks = Math.max(1, weekCount);
   const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
@@ -127,7 +127,7 @@ export function heatmapMetrics(width, weekCount, zoom = 1, rowPx = null) {
  * month cut down to one week keeps its span but, like any one-week month, draws
  * no label.
  */
-export function fitHeatmapWeeks(heatmap, count) {
+function fitHeatmapWeeks(heatmap, count) {
   const total = heatmap.weeks.length;
   if (count >= total) return { weeks: heatmap.weeks, months: heatmap.months };
   const start = total - count;
@@ -168,7 +168,7 @@ const PROVIDER_LOGO_FILES = {
   ollama: "ollama.svg",
 };
 
-export function providerLogo(provider) {
+function providerLogo(provider) {
   const key = String(provider ?? "").toLowerCase().trim();
   if (!key || key === "unknown" || key === "unknown provider") return null;
   if (PROVIDER_LOGO_FILES[key]) return PROVIDER_LOGO_FILES[key];
@@ -189,7 +189,7 @@ const MODEL_LOGO_PATTERNS = [
   [/llama/i, "meta.svg"],
 ];
 
-export function modelLogo(model) {
+function modelLogo(model) {
   const key = String(model ?? "").toLowerCase().trim();
   if (!key || key === "unknown" || key === "unknown model") return null;
   const candidates = key.includes("/") ? [key.split("/").at(-1), key] : [key];
@@ -201,7 +201,7 @@ export function modelLogo(model) {
   return null;
 }
 
-export function usageLogo(model, provider) {
+function usageLogo(model, provider) {
   return modelLogo(model) ?? providerLogo(provider);
 }
 const MAX_FACET_OPTIONS = 250;
@@ -544,7 +544,6 @@ export default class Insights extends View {
     this.loading = false;
     this.error = null;
     this.width = 960;
-    this.height = 800;
     this.filters = { provider: "all", model: "all" };
     this.machineFilter = "all";
     this.remote = new Map();
@@ -1794,10 +1793,8 @@ export default class Insights extends View {
         // overflows and clips its newest weeks) and zoom > 1 overestimates it.
         const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
         const width = size.width / zoom;
-        const height = size.height / zoom;
         const changed = Math.abs((this.width || 0) - width) >= 1;
         this.width = width;
-        this.height = height;
         if (changed) sizeCx.notify();
       })
       .child(h_flex().w_full().justify_center().p(padding)
@@ -2308,7 +2305,7 @@ export default class Insights extends View {
           .items_center().justify_center()
           .child(logo
             ? svg(`mods/insights/logos/${logo}`).size(14).text_color(c.mutedForeground)
-            : div().text_size(9).font_semibold().text_color(c.mutedForeground).child(initials(entry.name, 1))))
+            : div().text_size(9).font_semibold().text_color(c.mutedForeground).child(initials(entry.name))))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().text_size(12).font_medium().text_color(c.text).truncate().tooltip(entry.name).child(entry.name))
           .child(div().text_size(10).text_color(c.dim).truncate().child(`by ${entry.sublabel}`)))

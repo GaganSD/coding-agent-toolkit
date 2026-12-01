@@ -44,7 +44,7 @@ function varint(bytes, cursor) {
   }
 }
 
-export function protobufFields(bytes) {
+function protobufFields(bytes) {
   const cursor = { pos: 0 };
   const out = [];
   while (cursor.pos < bytes.length) {
@@ -96,7 +96,7 @@ function provider(model) {
   return "unknown";
 }
 
-export function decodeAntigravityGeneration(bytes) {
+function decodeAntigravityGeneration(bytes) {
   const outer = protobufFields(bytes);
   const packedSteps = blob(outer, 2);
   let step = null;

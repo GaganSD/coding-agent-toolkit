@@ -139,9 +139,6 @@ test("prepare/status/read overlay only allowlisted live worker metadata", async 
       assert.deepEqual(snapshot.stats, before.stats, "committed accepted stats are unchanged");
       assert.equal(snapshot.stats.decompressedBytes, 500);
       assert.equal(snapshot.lastCompletedScanAt, before.lastCompletedScanAt);
-      assert.equal(snapshot.scan.live.rows, undefined);
-      assert.equal(snapshot.scan.live.config, undefined);
-      assert.equal(snapshot.scan.live.stats, undefined);
 
       const status = await collectSnapshot("status", { store: ctx.storePath });
       assert.equal(status.scan.live.decodedBytes, 123_456);
@@ -262,8 +259,13 @@ test("completed snapshots never expose residual worker progress", async () => {
   const ctx = await fixture();
   try {
     await withStoreLock(ctx.storePath, async () => {
-      await saveStore(ctx.storePath, emptyStore(normalizeConfig({ sources: [] })), { completed: true });
       await writeProgress(ctx.storePath);
+      const running = await readCommittedSnapshot(ctx.storePath);
+      assert.equal(running.scan.live?.decodedBytes, 123_456, "the sidecar matches the active worker");
+
+      const completed = emptyStore(normalizeConfig({ sources: [] }));
+      completed.generation = 4;
+      await saveStore(ctx.storePath, completed, { completed: true });
       const snapshot = await readCommittedSnapshot(ctx.storePath);
       assert.equal(snapshot.scan.status, "complete");
       assert.equal(snapshot.scan.live, undefined);

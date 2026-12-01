@@ -3,18 +3,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { braveApiKey, disableStoredCredentials, enableStoredCredentials, resolveCredential } from "../src/env.ts";
 import { applyConfig, parseWebSearchConfig } from "../src/providers/config.ts";
 import { BRAVE_SEARCH_URL, braveSearch } from "../src/providers/brave.ts";
 import { JINA_READER_URL, jinaFetch } from "../src/providers/jina.ts";
 import { listRunnableProviders, providerAvailability, resolveProviderChain, type SearchRequest } from "../src/providers/index.ts";
 import type { FetchLike, RequestInitLike } from "../src/providers/http.ts";
-import { clearRetrievalCache, reuseTransport } from "../src/providers/reuse.ts";
-import { providerError, type StreamResult } from "../src/providers/types.ts";
-import { search } from "../src/search.ts";
+import { providerError } from "../src/providers/types.ts";
 
-const request = (extra: Partial<SearchRequest> = {}): SearchRequest => ({ query: "fixture query", settings: applyConfig("fixture", { maxResults: 2 }), ...extra });
+const request = (extra: Partial<SearchRequest> = {}): SearchRequest => ({ query: "fixture query", settings: applyConfig("fixture", { maxResults: 2, brave: { mode: "web" } }), ...extra });
 const reply = (value: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(value) });
 const page = (url = "https://example.com/", content = "useful page") => ({ code: 200, data: { url, title: "Page", content, httpStatus: 200 } });
 
@@ -64,9 +61,9 @@ test("Brave is key-required, respects stored key rotation and both environment a
 		const dir = await mkdtemp(join(tmpdir(), "brave-auth-"));
 		const path = join(dir, "auth.json");
 		try {
-			await writeFile(path, JSON.stringify({ brave: { key: "old" } })); enableStoredCredentials(path);
+			await writeFile(path, JSON.stringify({ brave: { type: "api_key", key: "old" } })); enableStoredCredentials(path);
 			assert.equal(braveApiKey(), "old");
-			await writeFile(path, JSON.stringify({ brave: { key: "new" } }));
+			await writeFile(path, JSON.stringify({ brave: { type: "api_key", key: "new" } }));
 			assert.equal(braveApiKey(), "new");
 		} finally { disableStoredCredentials(); await rm(dir, { recursive: true, force: true }); }
 	});
@@ -92,22 +89,6 @@ test("Brave preserves HTTP rate/auth failures without echoing the key", async ()
 				return true;
 			});
 		}
-	});
-});
-
-test("Brave cache identity changes when its key rotates", async () => {
-	await withKey("old-key", async () => {
-		clearRetrievalCache();
-		const req = request({ reuseScope: "brave-rotation" });
-		let calls = 0;
-		const transport = async (): Promise<StreamResult> => { calls++; return { text: "", providerKind: "brave", searchResults: [{ url: "https://example.com/", citedText: "evidence" }] }; };
-		try {
-			await reuseTransport("brave", req, transport); await reuseTransport("brave", req, transport);
-			assert.equal(calls, 1);
-			process.env.BRAVE_API_KEY = "new-key";
-			await reuseTransport("brave", req, transport);
-			assert.equal(calls, 2);
-		} finally { clearRetrievalCache(); }
 	});
 });
 
@@ -207,34 +188,4 @@ test("only Brave joins search routing; keyless defaults and code-family isolatio
 		assert.equal(parseWebSearchConfig({ web: { provider: "brave" } }, "fixture").status, "ok");
 		assert.equal(parseWebSearchConfig({ web: { provider: "jina" } }, "fixture").status, "invalid");
 	});
-});
-
-test("URL-only prefers Jina independently of search config and falls back without retrying Jina through Brave", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "jina-execute-"));
-	const old = process.env.PI_WEB_SEARCH_CONFIG;
-	process.env.PI_WEB_SEARCH_CONFIG = join(dir, "config.json");
-	const context = {} as ExtensionContext;
-	const extracted: StreamResult = { text: "", providerKind: "jina", searchResults: [{ url: "https://example.com/", type: "content", citedText: "page" }] };
-	try {
-		await writeFile(process.env.PI_WEB_SEARCH_CONFIG, JSON.stringify({ web: { provider: "brave", fallback: ["exa"] } }));
-		let searches = 0, extracts = 0;
-		const output = await search("url-only", { urls: ["https://example.com/"] }, undefined, undefined, context, {
-			fetchUrls: async () => { extracts++; return extracted; },
-			availability: { brave: true, exa: true },
-			transports: { brave: async () => { searches++; throw new Error("must not run"); }, exa: async () => { searches++; return { ...extracted, providerKind: "exa" }; } },
-		});
-		assert.equal(output.details.provider, "jina"); assert.equal(extracts, 1); assert.equal(searches, 0);
-		const fallback = await search("url-fallback", { urls: ["https://example.com/"] }, undefined, undefined, context, {
-			fetchUrls: async () => { throw providerError("rate_limited", "quota"); }, availability: { brave: true, exa: true },
-			transports: { brave: async () => { throw new Error("must not retry Jina"); }, exa: async () => ({ ...extracted, providerKind: "exa" }) },
-		});
-		assert.equal(fallback.details.provider, "exa");
-		assert.match(fallback.details.warnings!.join(), /Jina.*fallback/);
-		await writeFile(process.env.PI_WEB_SEARCH_CONFIG!, JSON.stringify({ web: { provider: "brave", fallback: [] } }));
-		const strict = await search("strict-url", { urls: ["https://example.com/"] }, undefined, undefined, context, {
-			fetchUrls: async () => { throw providerError("rate_limited", "quota"); },
-			transports: { exa: async () => { throw new Error("must not invent an unconfigured extraction chain"); } },
-		});
-		assert.equal(strict.details.error?.code, "rate_limited");
-	} finally { if (old === undefined) delete process.env.PI_WEB_SEARCH_CONFIG; else process.env.PI_WEB_SEARCH_CONFIG = old; await rm(dir, { recursive: true, force: true }); }
 });

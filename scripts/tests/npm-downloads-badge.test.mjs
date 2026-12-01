@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { npmDownloadTotals, renderBadge } from "../npm-downloads-badge.mjs";
+import { npmDownloadTotals, renderBadge, renderJson } from "../npm-downloads-badge.mjs";
 import { packages } from "../packages.mjs";
 
 const start = "2026-10-26";
@@ -31,4 +31,19 @@ test("renders compact monthly counts with exact totals and the window in the tit
   for (const [downloads, label] of [[0, "0"], [999, "999"], [11_767, "11.77k"], [100_000, "100k"], [1_130_000, "1.13M"]]) {
     assert(renderBadge({ downloads, start, end }).includes(`>${label}/month</text>`));
   }
+});
+
+test("labels the badge for readers that cannot see it and keeps both text runs white", () => {
+  const svg = renderBadge({ downloads: 11_767, start, end });
+  assert.match(svg, /aria-label="npm downloads: 11,767 \(2026-10-26 to 2026-11-24\)"/);
+  assert.equal(svg.match(/<text [^>]*fill="#fff"/g).length, 2);
+});
+
+test("publishes a machine-readable twin with the exact count and window", () => {
+  const json = JSON.parse(renderJson({ downloads: 11_767, start, end }));
+  assert.deepEqual({ ...json, packages: undefined }, {
+    downloads: 11_767, start, end, period: "last-month", packages: undefined,
+    summary: "npm downloads: 11,767 (2026-10-26 to 2026-11-24)",
+  });
+  assert.deepEqual(json.packages, [...new Set(Object.values(packages).map(({ name }) => name))]);
 });

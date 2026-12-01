@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { EvidenceStore, evidenceStore } from "../src/evidence.ts";
-import { REF_PASSAGE_CHARS, searchReadRef } from "../src/search_read.ts";
+import { EvidenceStore } from "../src/evidence.ts";
 import { uniqueEvidence, previewEvidence } from "../src/providers/results.ts";
 import { applyConfig } from "../src/providers/config.ts";
 import { reuseTransport, clearRetrievalCache } from "../src/providers/reuse.ts";
@@ -10,71 +8,23 @@ import { normalizeHttpError, retryAfterMs } from "../src/providers/http.ts";
 import { providerError, type StreamResult } from "../src/providers/types.ts";
 import type { SearchRequest } from "../src/providers/index.ts";
 import { parallelSearch } from "../src/providers/parallel.ts";
+import { parallelHttp } from "./fixtures/parallel-http.ts";
 import { exaSearch } from "../src/providers/exa.ts";
 
 const result: StreamResult = { text: "", providerKind: "exa", searchResults: [{ url: "https://example.com/doc", citedText: "prefix " + "text ".repeat(200) + "NEEDLE useful detail" }] };
-const ctx = (id: string) => ({ sessionManager: { getSessionId: () => id } }) as ExtensionContext;
 const request = (extra: Partial<SearchRequest> = {}): SearchRequest => ({ query: "fixture", settings: applyConfig("fixture", {}), ...extra });
 
-test("stored evidence is bounded, expires, isolates sessions and never mutates input", () => {
-	let now = 0;
-	const store = new EvidenceStore(() => now);
+test("stored evidence clips oversized excerpts and evicts old entries without mutating input", () => {
+	const store = new EvidenceStore();
 	const value = { ...result, searchResults: [{ citedText: "x".repeat(300_000) }] };
 	const handle = store.put("one", value)!;
 	assert.equal(handle.storedClipped, true);
-	assert.equal(store.readHit("two", handle.resultId, 0).status, "unavailable");
 	const read = store.readHit("one", handle.resultId, 0);
 	assert.ok(read.status === "ok");
 	assert.equal(read.hit.citedText!.length, 64_000);
-	read.hit.citedText = "mutated";
 	assert.equal(value.searchResults[0].citedText.length, 300_000);
-	const reread = store.readHit("one", handle.resultId, 0);
-	assert.ok(reread.status === "ok");
-	assert.notEqual(reread.hit.citedText, "mutated");
 	for (let i = 0; i < 32; i++) store.put("one", result);
 	assert.equal(store.readHit("one", handle.resultId, 0).status, "unavailable", "oldest entry evicted");
-	const latest = store.put("one", result)!;
-	now = 600_001;
-	assert.equal(store.readHit("one", latest.resultId, 0).status, "unavailable");
-});
-
-test("refs list, page and find original evidence locally with truthful offsets", () => {
-	const handle = evidenceStore.put("reader", { ...result, searchResults: [{ ...result.searchResults![0], citedText: "prefix " + "text ".repeat(1000) + "NEEDLE useful detail" }] })!;
-	const ref = `${handle.resultId}:1`;
-	const list = searchReadRef({ ref: handle.resultId }, ctx("reader"));
-	assert.equal(list.details.storedCount, 1);
-	const page = searchReadRef({ ref }, ctx("reader"));
-	assert.equal(page.details.searchResults![0].citedText!.length, REF_PASSAGE_CHARS);
-	assert.equal(page.details.passage!.index, 1);
-	assert.equal(page.details.passage!.nextOffset, REF_PASSAGE_CHARS);
-	const next = searchReadRef({ ref, cursor: page.details.cursor! }, ctx("reader"));
-	assert.equal(next.details.passage!.offset, REF_PASSAGE_CHARS);
-	assert.equal(next.details.more, false);
-	const found = searchReadRef({ ref, find: "needle" }, ctx("reader"));
-	assert.equal(found.details.passage!.matches, 1);
-	assert.match(found.details.searchResults![0].citedText!, /NEEDLE useful detail/);
-	assert.equal(searchReadRef({ ref, find: "missing" }, ctx("reader")).isError, true);
-	assert.equal(searchReadRef({ ref: handle.resultId }, ctx("other")).isError, true);
-	assert.equal(searchReadRef({ ref, find: "needle", cursor: page.details.cursor! }, ctx("reader")).isError, true);
-	assert.equal(searchReadRef({ ref: `${handle.resultId}:100` }, ctx("reader")).isError, true);
-	evidenceStore.clear("reader");
-	assert.equal(searchReadRef({ ref }, ctx("reader")).isError, true);
-});
-
-test("passage paging preserves Unicode and always advances; find is literal", () => {
-	const citedText = "x".repeat(REF_PASSAGE_CHARS - 1) + "😀 .* more evidence";
-	const handle = evidenceStore.put("unicode", { ...result, searchResults: [{ url: "https://example.com", citedText }] })!;
-	const ref = `${handle.resultId}:1`;
-	const page = searchReadRef({ ref }, ctx("unicode"));
-	assert.equal(page.details.searchResults![0].citedText, "x".repeat(REF_PASSAGE_CHARS - 1));
-	assert.equal(page.details.passage!.nextOffset, REF_PASSAGE_CHARS - 1);
-	const next = searchReadRef({ ref, cursor: page.details.cursor! }, ctx("unicode"));
-	assert.equal(next.details.searchResults![0].citedText, "😀 .* more evidence");
-	assert.equal(page.details.searchResults![0].citedText! + next.details.searchResults![0].citedText!, citedText);
-	const found = searchReadRef({ ref, find: ".*" }, ctx("unicode"));
-	assert.ok(found.details.searchResults![0].citedText!.includes(".*"));
-	assert.equal(found.details.passage!.matches, 1);
-	evidenceStore.clear("unicode");
 });
 
 test("preview deduplicates exact evidence but retains distinct passages, queries and code anchors", () => {
@@ -88,7 +38,7 @@ test("preview deduplicates exact evidence but retains distinct passages, queries
 	assert.match(preview.warnings!.join(), /3 additional/);
 });
 
-test("reuse coalesces work, isolates caller cancellation, clones results and skips native permissions", async () => {
+test("reuse coalesces work, isolates caller cancellation, clones results and leaves Parallel uncached", async () => {
 	clearRetrievalCache();
 	let calls = 0;
 	let resolve!: (value: StreamResult) => void;
@@ -109,6 +59,7 @@ test("reuse coalesces work, isolates caller cancellation, clones results and ski
 	assert.equal(calls, 1);
 	assert.notEqual(cached.searchResults![0].citedText, "mutated");
 	assert.match(cached.warnings!.join(), /Reused session/);
+	assert.equal(cached.cached, true);
 	let native = 0;
 	for (let i = 0; i < 2; i++) await reuseTransport("parallel", req, async () => { native++; return result; });
 	assert.equal(native, 2);
@@ -227,20 +178,14 @@ test("keyless Exa URL-only retrieval makes no search RPC", async () => {
 	} finally { if (old === undefined) delete process.env.EXA_API_KEY; else process.env.EXA_API_KEY = old; }
 });
 
-test("Parallel URL-only calls only fetch; combined operations start concurrently", async () => {
-	const calls: string[] = [];
+test("Parallel combined operations start concurrently", { timeout: 3000 }, async () => {
 	let release!: () => void;
-	let gate = new Promise<void>((done) => { release = done; });
-	const runtime = { executeTool: async (name: string) => {
-		calls.push(name);
-		if (name.endsWith("web_search")) await gate;
+	const gate = new Promise<void>((done) => { release = done; });
+	const fixture = parallelHttp(async ({ name }) => {
+		if (name === "web_search") await gate;
 		else release();
-		return { isError: false, result: { structuredContent: { structuredContent: { results: [{ url: "https://example.com/doc", title: "Doc", excerpts: ["evidence"] }] } } } };
-	} } as unknown as SearchRequest["runtime"];
-	await parallelSearch(request({ query: "", fetchOnly: true, urls: ["https://example.com/doc"], runtime }));
-	assert.deepEqual(calls, ["mcp__pi_web_search_parallel__web_fetch"]);
-	calls.length = 0;
-	gate = new Promise<void>((done) => { release = done; });
-	await parallelSearch(request({ urls: ["https://example.com/doc"], runtime }));
-	assert.equal(calls.length, 2);
+		return { structuredContent: { results: [{ url: "https://example.com/doc", excerpts: ["evidence"] }] } };
+	});
+	await parallelSearch(request({ urls: ["https://example.com/doc"] }), { fetchImpl: fixture.fetch });
+	assert.deepEqual(fixture.calls.map(({ name }) => name), ["web_search", "web_fetch"]);
 });

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-	createAgentSession, createCodemodeExtension, createMcpExtension, DefaultResourceLoader,
+	createAgentSession, DefaultResourceLoader,
 	ModelRuntime, SessionManager, SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isolatedEnvironment, runCommand, withTemporaryDirectory } from "./validation.ts";
@@ -35,7 +36,6 @@ if (process.argv[2] !== "--child") {
 	const loader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager,
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
 		additionalExtensionPaths: [artifact],
-		extensionFactories: [createMcpExtension(), createCodemodeExtension()],
 	});
 	await loader.reload();
 	assert.deepEqual(loader.getExtensions().errors, []);
@@ -47,12 +47,12 @@ if (process.argv[2] !== "--child") {
 		const cases: Array<{ name: string; tool: string; provider?: string; config: object; args: Record<string, string | string[]> }> = [
 			{ name: "default web", tool: "search", provider: "exa", config: {},
 				args: { query: "Node.js AbortSignal.timeout documentation" } },
-			{ name: "URL-only keyless Jina extraction", tool: "search", provider: "jina", config: {},
-				args: { urls: ["https://example.com"] } },
+			{ name: "URL-only local reading", tool: "search", provider: "local", config: { fetch: { jinaFallback: false } },
+				args: { urls: ["https://nodejs.org/api/http.html"] } },
 			{ name: "default code", tool: "search", provider: "grep", config: {}, args: { query: "useSyncExternalStore", scope: "code" } },
 			{ name: "scoped Sourcegraph", tool: "search", provider: "sourcegraph", config: { code: { provider: "sourcegraph", fallback: [] } },
 				args: { query: "createServer repo:nodejs/node", scope: "code" } },
-			{ name: "native Parallel search", tool: "search", provider: "parallel", config: { web: { provider: "parallel", fallback: [] } },
+			{ name: "direct Parallel search", tool: "search", provider: "parallel", config: { web: { provider: "parallel", fallback: [] } },
 				args: { query: "Node.js AbortSignal.timeout documentation" } },
 			{ name: "multi-source code", tool: "search", config: { research: { enabled: true } },
 				args: { query: "useSyncExternalStore", scope: "code", effort: "thorough" } },
@@ -100,6 +100,26 @@ if (process.argv[2] !== "--child") {
 			if (sample.name === "scoped Sourcegraph") {
 				assert.ok(data.searchResults?.every((hit) => hit.url?.startsWith("https://github.com/nodejs/node/blob/")));
 			}
+		}
+		if (!process.env.PI_WEB_SEARCH_SMOKE_FILTER || "URL-only Jina fallback".includes(process.env.PI_WEB_SEARCH_SMOKE_FILTER)) {
+			save({ timeoutMs: 15_000 });
+			const [{ readUrls }, { resolveSettings }] = await Promise.all([
+				import(pathToFileURL(join(artifact, "src/read/index.ts")).href),
+				import(pathToFileURL(join(artifact, "src/providers/config.ts")).href),
+			]);
+			const settings = await resolveSettings();
+			assert.ok(!("error" in settings), "Jina smoke settings are invalid");
+			const jina = await readUrls({
+				query: "", urls: ["https://example.com/"], fetchOnly: true, settings,
+			}, {
+				transport: {
+					resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+					connect: async () => ({ status: 503, headers: { "content-type": "text/plain" },
+						body: Readable.from(["Synthetic local failure."]) }),
+				},
+			});
+			assert.equal(jina.searchResults?.[0]?.source, "jina", "Jina fallback did not read the page");
+			console.log(JSON.stringify({ check: "URL-only Jina fallback", status: "passed" }));
 		}
 	} finally {
 		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });

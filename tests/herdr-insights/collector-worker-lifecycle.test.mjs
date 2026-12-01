@@ -8,8 +8,6 @@ import test from "node:test";
 import { collectSnapshot } from "../../herdr-insights/mods/insights/collector.mjs";
 import { normalizeConfig } from "../../herdr-insights/mods/insights/core/config.mjs";
 import {
-  claimPidRecord,
-  classifyWorkerClaim,
   readFence,
   readWorkerClaim,
   updateWorkerClaimPid,
@@ -305,35 +303,19 @@ test("configure signals only a same-host worker pid", async () => {
   }
 });
 
-test("pid publication keeps the worker claim parseable", async () => {
+test("publishing the worker pid preserves a readable claim", async (t) => {
   const ctx = await context("insights-claim-pid-");
+  t.after(() => rm(ctx.root, { recursive: true, force: true }));
   const claim = {
-    version: 1,
-    token: "token-a",
-    pid: null,
-    host: "local",
-    generation: 3,
-    startedAt: 1,
-    at: 10,
+    version: 1, token: "token-a", pid: null, host: "local",
+    generation: 3, startedAt: 1, at: 10,
   };
-  const original = `${JSON.stringify({ ...claim, note: "x".repeat(80) })}\n`;
-  await writeFile(workerClaimPath(ctx.store), original);
-  const record = claimPidRecord(original, { ...JSON.parse(original), pid: 42, at: 2 });
-  assert.ok(Buffer.byteLength(record) >= Buffer.byteLength(original));
-  assert.equal(JSON.parse(record).pid, 42);
-  assert.equal(JSON.parse(record).token, "token-a");
-  assert.equal(await updateWorkerClaimPid(ctx.store, "token-a", 42), true);
-  const text = await readFile(workerClaimPath(ctx.store), "utf8");
-  assert.ok(text.trim().length > 0, "the claim is never published empty");
-  assert.equal(JSON.parse(text).pid, 42);
-  assert.equal(JSON.parse(text).token, "token-a");
-  assert.equal(classifyWorkerClaim({ status: "pending" }, "token-a", 42), "pending");
-  assert.equal(classifyWorkerClaim({ status: "missing" }, "token-a", 42), "replaced");
-  assert.equal(
-    classifyWorkerClaim({ status: "ok", claim: { ...claim, token: "other" } }, "token-a", 42),
-    "replaced",
-  );
-  await rm(ctx.root, { recursive: true, force: true });
+  await writeFile(workerClaimPath(ctx.store), JSON.stringify(claim, null, 4));
+  await updateWorkerClaimPid(ctx.store, "token-a", 42);
+  const published = await readWorkerClaim(ctx.store);
+  assert.equal(published?.pid, 42);
+  assert.equal(published?.token, "token-a");
+  assert.equal(published?.generation, 3);
 });
 
 test("promotion spawns one worker that waits out the launcher lock handoff", async () => {

@@ -1,0 +1,21 @@
+{
+  "name": "pi-web-search-research",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/benchmark-harness.test.ts tests/research-replay.test.ts",
+    "research:record": "node --experimental-strip-types harness/run.ts record",
+    "research:offline": "node --experimental-strip-types harness/run.ts offline",
+    "research:offtopic": "node --experimental-strip-types offtopic.ts",
+    "research:urls": "node --experimental-strip-types harness/run.ts urls",
+    "research:brave": "node --experimental-strip-types live-brave.ts",
+    "research:context7": "node --experimental-strip-types harness/run.ts context7"
+  },
+  "dependencies": {
+    "js-tiktoken": "1.0.21"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.3.0",
+    "@earendil-works/pi-coding-agent": "1.3.0"
+  }
+}

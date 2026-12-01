@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 400 104" width="400" height="104" role="img" aria-label="coding-agent-toolkit: a small laptop showing the prompt /> π_, for Pi and Herdr">
+  <style>
+    text{fill:#24292f;font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}
+    @media (prefers-color-scheme:dark){text{fill:#e6edf3}}
+  </style>
+  <text x="8" y="20">&#160;.-----------.</text>
+  <text x="8" y="38">&#160;|&#160;/&gt;&#160;π_&#160;&#160;&#160;&#160;&#160;|&#160;&#160;&#160;&#160;&#160;&#160;&#160;coding-agent-toolkit</text>
+  <text x="8" y="56">&#160;|&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;|&#160;&#160;&#160;&#160;&#160;&#160;&#160;────────────────────</text>
+  <text x="8" y="74">&#160;'-----------'&#160;&#160;&#160;&#160;&#160;&#160;&#160;Pi&#160;·&#160;Herdr</text>
+  <text x="8" y="92">/_____________\</text>
+</svg>

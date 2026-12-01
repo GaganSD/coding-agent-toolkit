@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "sourceSha": "f12b20b0bd3120a006bafe909744eace1dc556cf",
-  "notes": "Automode 0.2.1\n\n- Add command and path permission rules with exact, glob, and restricted regex matching.\n- Add optional model review, locally confirmed reusable permissions, and inline settings.\n- Verify the extension and launcher against Pi 1.6.1.",
+  "sourceSha": "26963cdbc96eb6b925c6156d106c751d03bd8361",
+  "notes": "- Read HTML, text, and public GitHub pages directly, with an optional Jina Reader fallback. PDFs are unsupported.\n- Search up to three queries per call with web recency and domain filters; previews select query-relevant passages.\n- Add Context7 versioned documentation and optional off-topic fallback for fast web search.\n- Brave now uses LLM Context; set `brave.mode: \"web\"` for the previous endpoint.\n- Show per-query counts and provider names, copyable saved refs and continuations, and preview length markers. Scope conflicts and blocked private addresses have distinct error codes.\n- `/web-search` opens a settings panel for provider order, thorough search, results, accounts, and classifier pins. Search shows provider progress, compact result summaries, and a readable expanded view without changing model-facing evidence.\n- Parallel runs directly behind `search`, without a separate Pi MCP registration.",
   "packages": [
     {
-      "path": "pi-automode",
-      "name": "@gagansd/pi-automode",
-      "from": "0.2.0",
-      "to": "0.2.1",
-      "bump": "patch"
+      "path": "pi-web-search",
+      "name": "@gagansd/pi-web-search",
+      "from": "0.4.0",
+      "to": "0.5.0",
+      "bump": "minor"
     }
   ]
 }

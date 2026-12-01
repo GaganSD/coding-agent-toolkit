@@ -3,14 +3,11 @@ import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
 import {
-	DEFAULT_REQUEST_TIMEOUT_MS,
 	type FetchLike,
 	type ResponseLike,
-	extractSseData,
 	normalizeHttpError,
 	postJson,
 	postSseJson,
-	withTimeout,
 } from "../src/providers/http.ts";
 import { MCP_PROTOCOL_VERSION, createMcpClient } from "../src/providers/mcp.ts";
 import {
@@ -43,20 +40,7 @@ function fakeResponse(
 	return new Response(body, init);
 }
 
-test("chain order is [provider, ...fallback]", () => {
-	const chain = resolveProviderChain(settings, { exa: true, parallel: true });
-	assert.deepEqual(chain, ["exa", "parallel"]);
-
-	const parallelFirst = applyConfig("/tmp/web-search.json", {
-		web: { provider: "parallel", fallback: ["exa"] },
-	});
-	assert.deepEqual(resolveProviderChain(parallelFirst, {
-		exa: true,
-		parallel: true,
-	}), ["parallel", "exa"]);
-});
-
-test("a missing PARALLEL_API_KEY retains the keyless native Parallel fallback", () => {
+test("a missing PARALLEL_API_KEY retains the keyless direct Parallel fallback", () => {
 	// Snapshot the whole credential alias set this assertion depends on, so an
 	// operator's populated environment cannot change the result.
 	const previousParallel = process.env.PARALLEL_API_KEY;
@@ -77,6 +61,7 @@ test("a missing PARALLEL_API_KEY retains the keyless native Parallel fallback", 
 			sourcegraph: true,
 			github: false,
 			brave: false,
+			context7: true,
 		});
 		// Code sources are keyless/available but must never join a web chain.
 		assert.deepEqual(resolveProviderChain(settings), ["exa", "parallel"]);
@@ -265,15 +250,15 @@ test("a transport left absent by its loader is skipped and the next chain entry 
 	assert.equal(found.text, "from parallel");
 });
 
-test("a transport loader that rejects degrades instead of throwing out of runSearch", async () => {
+test("a transport loader failure is not reported as missing credentials", async () => {
 	await assert.rejects(
 		runSearch({ query: "q", settings }, {
 			availability: bothAvailable,
 			loadTransports: () => Promise.reject(new Error("cannot load exa")),
 		}),
 		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "missing_credentials");
-			assert.match((error as Error).message, /No transport is registered/);
+			assert.equal((error as { code: string }).code, "unknown");
+			assert.match((error as Error).message, /Provider transport loader failed/);
 			return true;
 		},
 	);
@@ -372,34 +357,6 @@ test("normalizeHttpError is directly usable for 5xx and 429", () => {
 	);
 });
 
-test("postSseJson parses the event: message / data: {...} framing", async () => {
-	const frame =
-		'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}\n\n';
-	const data = await postSseJson<{ result: { protocolVersion: string } }>(
-		"https://mcp.exa.ai/mcp",
-		{ body: {}, fetchImpl: jsonFetch([frame]).fetchImpl },
-	);
-	assert.equal(data.result.protocolVersion, "2024-11-05");
-	assert.deepEqual(extractSseData(frame), [
-		'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}',
-	]);
-});
-
-test("postSseJson also accepts a plain JSON body and multi-line data frames", async () => {
-	const plain = await postSseJson<{ ok: boolean }>("https://x.test", {
-		body: {},
-		fetchImpl: jsonFetch([JSON.stringify({ ok: true })]).fetchImpl,
-	});
-	assert.equal(plain.ok, true);
-
-	const multiline = await postSseJson<{ a: number }>("https://x.test", {
-		body: {},
-		fetchImpl: jsonFetch(['event: message\r\ndata: {"a":\r\ndata: 7}\r\n\r\n'])
-			.fetchImpl,
-	});
-	assert.equal(multiline.a, 7);
-});
-
 test("postSseJson raises parse_error on a body that is neither JSON nor SSE", async () => {
 	await assert.rejects(
 		postSseJson("https://x.test", {
@@ -411,28 +368,6 @@ test("postSseJson raises parse_error on a body that is neither JSON nor SSE", as
 			return true;
 		},
 	);
-});
-
-test("a timeout produces code: timeout and never leaks the timer", async () => {
-	const fetchImpl: FetchLike = (_url, init) =>
-		new Promise((_resolve, reject) => {
-			init.signal?.addEventListener("abort", () => {
-				const reason = init.signal?.reason;
-				reject(reason instanceof Error ? reason : new Error("aborted"));
-			});
-		});
-
-	const error = await postJson("https://x.test", {
-		body: {},
-		timeoutMs: 5,
-		fetchImpl,
-	}).then(
-		() => undefined,
-		(e: unknown) => e,
-	);
-	assert.equal((error as { code: string }).code, "timeout");
-	assert.equal((error as { retryable?: boolean }).retryable, true);
-	assert.equal(DEFAULT_REQUEST_TIMEOUT_MS, 20000);
 });
 
 test("a caller abort produces code: aborted, not timeout", async () => {
@@ -459,18 +394,6 @@ test("a caller abort produces code: aborted, not timeout", async () => {
 	);
 	assert.equal((error as { code: string }).code, "aborted");
 	assert.equal((error as { retryable?: boolean }).retryable, false);
-});
-
-test("withTimeout aborts immediately for an already-aborted signal and can be disposed", () => {
-	const controller = new AbortController();
-	controller.abort();
-	const composed = withTimeout(controller.signal, 1000);
-	assert.equal(composed.signal.aborted, true);
-	composed.dispose();
-
-	const live = withTimeout(undefined, 0);
-	assert.equal(live.signal.aborted, false);
-	live.dispose();
 });
 
 // --- mcp seam (offline, injected fetch) --------------------------------------

@@ -3,21 +3,35 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { Theme, ToolExecutionEndEvent, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth, type Component, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SidebarSplit } from "../extensions/pi-slate/sidebar-split.ts";
 import { Sidebar, DOUBLE_CLICK_MS } from "../extensions/pi-slate/sidebar.ts";
 import { perfFixture } from "./perf-fixture.ts";
 import { EMPTY_PERF } from "../extensions/pi-slate/perf-stats.ts";
 import { sidebarUsage, SidebarMcpFiles, type SidebarResources, type SidebarSession, type SidebarUsage } from "../extensions/pi-slate/sidebar-data.ts";
+import { WAVE_STEP_MS } from "../extensions/pi-slate/working-wave.ts";
 import { DiffWorkspaceView, type WorkspaceView } from "../extensions/pi-slate/workspace.ts";
 import { dashboardColumnWidth } from "../extensions/pi-slate/layout.ts";
+import { sidebarPerfColumns } from "../extensions/pi-slate/sidebar-layout.ts";
 
 const theme = (code = 32) => ({ fg: (_tone: string, text: string) => `\x1b[${code}m${text}\x1b[0m`, bold: (text: string) => text }) as Theme;
+const toneCodes: Record<string, number> = { accent: 36, warning: 33, success: 32, error: 31, muted: 90, dim: 2, text: 37, mdHeading: 35 };
+const toneTheme = () => ({ fg: (tone: string, text: string) => `\x1b[${toneCodes[tone] ?? 0}m${text}\x1b[0m`, bold: (text: string) => text }) as Theme;
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
 const plain = (lines: string[]) => lines.map(line => stripAnsi(line).replace(/^│ ?/, "").replace(/ ?│$/, "").trimEnd());
 const session: SidebarSession = { id: "session-a", pid: 8421, cwd: "/tmp/project", model: "sonnet-4.6", thinking: "medium", tokens: 31600, percent: 16, contextWindow: 200000, estimated: false, rate: 82, startedAt: 1000, lastTurnMs: 5000, working: true, turns: 2, messages: 5, usage: { input: 61400, output: 876, total: 62276, cacheRead: 48000, cacheWrite: 6100, uncached: 7300, cost: 0.12 }, perf: perfFixture(1000) };
 const noUsage: SidebarUsage = { input: null, output: null, total: null, cacheRead: null, cacheWrite: null, uncached: null, cost: null };
+const mcpEnded = (id: string, extra: Partial<ToolExecutionEndEvent> = {}): ToolExecutionEndEvent => ({
+  type: "tool_execution_end", toolCallId: id, toolName: "mcp__docs__search", result: {}, isError: false, ...extra,
+});
+const mcpTool = (server: string): ToolInfo => ({
+  name: "mcp__docs__search", description: "", parameters: {}, exposure: "direct",
+  namespace: { name: "mcp__docs", aliases: [server] },
+  sourceInfo: { path: "/host/mcp.ts", source: "fixture", scope: "user", origin: "top-level" },
+});
+const mcpStarted = (sidebar: Sidebar, id: string, server: string): void =>
+  sidebar.mcpCallStarted(id, "mcp__docs__search", () => [mcpTool(server)]);
 const resources: SidebarResources = {
   mcp: Array.from({ length: 7 }, (_, i) => ({ name: `server-${i}`, enabled: i !== 2, source: "global" })),
   skills: Array.from({ length: 6 }, (_, i) => ({ name: `skill-${i}`, path: `/tmp/skills/${i}/SKILL.md`, loaded: i === 0, source: "project" })),
@@ -31,6 +45,21 @@ function fixture(rows = 60) {
   sidebar.attach({ terminal, requestRender() { renders++; }, showOverlay() { return { hide() {} }; } } as unknown as TUI, theme());
   sidebar.setSession(session); sidebar.setResources(resources);
   return { sidebar, terminal, advance: (ms: number) => { clock += ms; }, renders: () => renders };
+}
+function liveFixture(rows = 60) {
+  let clock = 4000;
+  const sidebar = new Sidebar(() => clock);
+  const tui = {
+    [Symbol.for("@earendil-works/pi-tui/viewport")]: true,
+    layoutRoot: new Text("chat", 0, 0) as Component | undefined,
+    setLayoutRoot(component: Component | undefined) { this.layoutRoot = component; },
+    terminal: { rows, columns: 140 },
+    requestRender() {},
+    requestViewRender() {},
+  };
+  sidebar.attach(tui as unknown as TUI, theme());
+  sidebar.setSession(session); sidebar.setResources(resources);
+  return { sidebar, advance: (ms: number) => { clock += ms; } };
 }
 function mouse(y: number, extra: Partial<TuiMouseEvent> = {}): TuiMouseEvent {
   return { type: "click", button: "left", x: 2, y, screenX: 112, screenY: y, width: 40, height: 60, shift: false, alt: false, ctrl: false, ...extra };
@@ -76,24 +105,29 @@ for (const method of ["view", "legacy", "throwing"] as const) {
     sidebar.setSession(live);
     assert.equal(pane() === first, method === "legacy", "supported view renders renew only the sidebar leaf");
     assert.equal(split.children[0], chat);
-    assert.match(plain(pane().render(40))[1]!, /0:00$/);
+    assert.match(plain(pane().render(40))[1]!, /2 turns\s+0:00\s+\$0\.12$/);
     sidebar.setSession({ ...live, cwd: "/different-detail-only-path" });
     assert.deepEqual([view, full, forced], method === "view" ? [1, 0, 0] : method === "legacy" ? [0, 1, 0] : [1, 0, 1]);
     now += 1000;
     sidebar.tick();
-    assert.match(plain(pane().render(40))[1]!, /0:01$/);
+    assert.match(plain(pane().render(40))[1]!, /2 turns\s+0:01\s+\$0\.12$/);
     assert.deepEqual([view, full, forced], method === "view" ? [2, 0, 0] : method === "legacy" ? [0, 2, 0] : [1, 0, 2]);
 
     sidebar.setResources(resources);
     assert.equal(pane().handleMouse?.(mouse(row(sidebar, "MCP")))?.render, false, "fold clicks schedule their own repaint");
     const serverRow = row(sidebar, "server-0");
-    const counts = [view, full, forced];
+    const beforeResources = [view, full, forced];
     sidebar.setResources({ ...resources, mcp: resources.mcp.map(server => ({ ...server, source: "project" })) });
-    assert.deepEqual([view, full, forced], counts);
+    assert.deepEqual([view, full, forced], beforeResources);
     let detail = "";
     sidebar.setActions({ copy() {}, openFile() {}, inspect(_title, text) { detail = text; } });
+    const beforeClick = [view, full, forced];
     pane().handleMouse?.(mouse(serverRow));
     assert.match(detail, /Source: project/, "unchanged rows still get current details and hit regions");
+    assert.deepEqual([view - beforeClick[0]!, full - beforeClick[1]!, forced - beforeClick[2]!],
+      method === "view" ? [1, 0, 0] : method === "legacy" ? [0, 1, 0] : [0, 0, 1],
+      "the hint schedules its own repaint");
+    const counts = [view, full, forced];
     const wheel = mouse(row(sidebar, "server-0"), { type: "wheel", wheelDelta: -1 });
     assert.equal(split.handleMouse(wheel), undefined);
     assert.deepEqual(pane().handleMouse?.(wheel)?.render, false, "do not ask dispatch for a full frame");
@@ -183,7 +217,7 @@ test("a throwing view getter does not escape or disable ordinary layout retries"
 test("quiet session rail merges usage into context and hides empty shelves", () => {
   const { sidebar } = fixture();
   const lines = plain(sidebar.render(80));
-  for (const label of ["Working", "session-", "sonnet-4.6", "16%", "31.6k/200k", "SPEED", "CACHE", "78.18% hit", "MCP · 6 Enabled", "Skills · 1 Loaded", "Prompts · 6"])
+  for (const label of ["2 turns", "session-", "sonnet-4.6", "16%", "31.6k/200k", "SPEED", "CACHE", "78.18% hit", "MCP · 6 Enabled", "Skills · 1 Loaded", "Prompts · 6"])
     assert(lines.some(line => line.includes(label)), label);
   for (const label of ["Stats", "Tokens · branch", "Commands ·", "Preview", "no selection", "/run-0", "prompt-0"])
     assert(!lines.some(line => line.includes(label)), label);
@@ -303,16 +337,18 @@ test("the two-column header height stays fixed across terminal tiers", () => {
   sidebar.setSession({ ...session, name: "Slate session title" });
   for (const rows of [60, 44, 43, 30]) {
     terminal.rows = rows;
-    assert.equal(plain(sidebar.render(40)).findIndex(line => /^├─+┤$/.test(line)), 14, `rows ${rows}`);
+    assert.equal(plain(sidebar.render(40)).findIndex((line, index) => index > 0 && /^├─+┤$/.test(line)), 14, `rows ${rows}`);
   }
   terminal.rows = 60;
   const lines = plain(sidebar.render(40));
   assert.match(lines[0]!, /^┌─+┐$/, "top bar");
   assert.match(lines.at(-1)!, /^└─+┘$/, "bottom bar");
-  assert.match(lines[1]!, /^○ Idle|^● Working/);
+  assert.match(lines[1]!, /2 turns/);
   assert(lines[2]!.startsWith("Slate session title") && lines[2]!.endsWith("session-"));
   assert(lines[5]!.startsWith("CONTEXT") && lines[5]!.includes("16%") && lines[5]!.includes("31.6k/200k"));
-  assert(/^[█-▏░]+$/.test(lines[6]!) && lines[7] === "", "one-row context bar");
+  assert(/^[█-▏░]+$/.test(lines[6]!), "one-row context bar");
+  assert.equal(lines[7], "", "blank row separates context from performance");
+  assert(lines[8]!.startsWith("SPEED"), "performance starts after the gap");
 });
 
 test("context row keeps the heading grammar and degrades gracefully when narrow", () => {
@@ -426,6 +462,157 @@ test("resource status glyphs distinguish unknown MCP state without color or redu
     assert(lines.some(line => line.trim() === expected), expected);
   sidebar.handleMouse(mouse(row(sidebar, "unknown-server")));
   assert.match(details[0]!, /^— \(configuration, not connection status\)/);
+});
+
+test("MCP activity keeps the config glyph and puts a spinner or warning in the status slot", () => {
+  const { sidebar, advance } = fixture();
+  sidebar.setThemeProvider(() => toneTheme());
+  sidebar.setResources({ ...resources, mcp: [{ name: "enabled-server", enabled: true, source: "global" }] });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  const painted = () => sidebar.render(80).find(line => stripAnsi(line).includes("enabled-server"))!;
+  const text = () => plain([painted()])[0]!;
+
+  assert.match(text(), /^● enabled-server$/);
+  assert.doesNotMatch(painted(), /\x1b\[(?:31|32|33|36)m/);
+
+  mcpStarted(sidebar, "a", "enabled-server");
+  assert.match(text(), /^● [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] enabled-server$/);
+  assert.match(painted(), /\x1b\[36m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m/);
+  assert.doesNotMatch(painted(), /\x1b\[(?:31|32|33)m/);
+
+  sidebar.mcpCallEnded(mcpEnded("a", { durationMs: 5 }), false);
+  advance(1_500);
+  mcpStarted(sidebar, "b", "enabled-server");
+  sidebar.mcpCallEnded(mcpEnded("b", { durationMs: 5, isError: true, result: { content: [{ type: "text", text: "lookup failed" }] } }), false);
+  assert.match(text(), /^● ! enabled-server$/);
+  assert.match(painted(), /\x1b\[33m!\x1b\[0m/);
+  assert.doesNotMatch(painted(), /\x1b\[(?:31|32|36)m/);
+
+  advance(59_999);
+  assert.match(text(), /^● ! enabled-server$/);
+  advance(1);
+  assert.match(text(), /^● enabled-server$/);
+});
+
+test("clicking an MCP row shows a used hint for three seconds and still opens activity details", () => {
+  const { sidebar, advance } = fixture();
+  const details: string[] = [];
+  sidebar.setActions({ copy() {}, openFile() {}, inspect: (_title, text) => details.push(text) });
+  sidebar.setResources({ ...resources, mcp: [{ name: "server-0", enabled: true, source: "global" }] });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  const hint = () => plain(sidebar.render(80)).find(line => line.includes("server-0"))!;
+  const click = () => sidebar.handleMouse(mouse(row(sidebar, "server-0")));
+
+  advance(1_500);
+  click();
+  assert.match(hint(), /not used yet$/);
+  advance(2_999);
+  assert.match(hint(), /not used yet$/);
+  advance(1);
+  assert.doesNotMatch(hint(), /not used yet$/);
+
+  mcpStarted(sidebar, "a", "server-0");
+  sidebar.mcpCallEnded(mcpEnded("a", { durationMs: 5 }), false);
+  advance(120_000);
+  click();
+  assert.match(hint(), /used 2m ago$/);
+  assert.match(details.at(-1)!, /Last used: 2m ago/);
+  assert.match(details.at(-1)!, /Calls this session: 1/);
+  assert.match(details.at(-1)!, /Last error: none/);
+  assert.match(details.at(-1)!, /Slate does not validate MCP/);
+  assert.match(details.at(-1)!, /Use \/mcp/);
+
+  mcpStarted(sidebar, "b", "server-0");
+  sidebar.mcpCallEnded(mcpEnded("b", { durationMs: 5, isError: true, result: { content: [{ type: "text", text: "lookup failed" }] } }), false);
+  advance(2_000);
+  click();
+  assert.match(details.at(-1)!, /Last error: lookup failed \(2s ago\)/);
+  assert.match(details.at(-1)!, /Calls this session: 2/);
+});
+
+test("narrow MCP rows keep the spinner and warning and truncate only the name", t => {
+  const { sidebar } = fixture();
+  t.after(() => sidebar.dispose());
+  const name = "a".repeat(30);
+  sidebar.setResources({ ...resources, mcp: [{ name, enabled: true, source: "global" }] });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+
+  mcpStarted(sidebar, "a", name);
+  const active = plain(sidebar.render(28)).find(line => line.includes("…"))!;
+  assert.equal(visibleWidth(active), 24, "the row uses the 24 inner columns of a 28-column rail");
+  assert.match(active, /^● [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] a+…$/);
+
+  sidebar.mcpCallEnded(mcpEnded("a", { durationMs: 5 }), false);
+  mcpStarted(sidebar, "b", name);
+  sidebar.mcpCallEnded(mcpEnded("b", { durationMs: 5, isError: true, result: { content: [{ type: "text", text: "boom" }] } }), false);
+  const warning = plain(sidebar.render(28)).find(line => line.includes("…"))!;
+  assert.equal(visibleWidth(warning), 24);
+  assert.match(warning, /^● ! a+…$/);
+});
+
+test("the click hint only uses spare columns and never truncates the server name", t => {
+  const { sidebar } = fixture();
+  t.after(() => sidebar.dispose());
+  sidebar.setActions({ copy() {}, openFile() {}, inspect() {} });
+  sidebar.setResources({ ...resources, mcp: [{ name: "pi_web_search_parallel", enabled: true, source: "global" }, { name: "docs", enabled: true, source: "global" }] });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  const line = (name: string) => plain(sidebar.render(32)).find(text => text.includes(name.slice(0, 4)))!;
+
+  sidebar.handleMouse(mouse(row(sidebar, "pi_web_search_parallel")));
+  assert.equal(line("pi_web_search_parallel").trim(), "● pi_web_search_parallel", "no room: the hint is skipped");
+  sidebar.handleMouse(mouse(row(sidebar, "docs")));
+  assert.match(line("docs"), /^● docs +not used yet$/, "spare room: the hint shows beside the full name");
+});
+
+test("only an active MCP row that is painted advances the 120 ms frame phase", t => {
+  const { sidebar, advance } = fixture();
+  t.after(() => sidebar.dispose());
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  sidebar.render(40);
+  sidebar.handleMouse(mouse(row(sidebar, "server-0"), { type: "wheel", wheelDelta: -1 }));
+  mcpStarted(sidebar, "a", "server-0");
+  const scrolledOut = sidebar.render(40);
+  advance(WAVE_STEP_MS);
+  assert.equal(sidebar.render(40), scrolledOut, "an active row outside the five visible rows does not animate");
+
+  sidebar.handleMouse(mouse(row(sidebar, "server-1"), { type: "wheel", wheelDelta: 1 }));
+  const visible = sidebar.render(40);
+  advance(WAVE_STEP_MS);
+  assert.notEqual(sidebar.render(40), visible, "the painted active row advances with the wave phase");
+
+  sidebar.setFolds({ mcp: false, skills: false, prompts: false });
+  const folded = sidebar.render(40);
+  advance(WAVE_STEP_MS);
+  assert.equal(sidebar.render(40), folded, "a folded MCP section does not animate");
+});
+
+test("cropped MCP rows schedule no wake-up", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sidebar } = liveFixture(12);
+  t.after(() => { sidebar.dispose(); t.mock.timers.reset(); });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  sidebar.render(40);
+  mcpStarted(sidebar, "a", "server-0");
+  sidebar.render(40);
+  const ticks = t.mock.method(sidebar, "tick");
+  t.mock.timers.tick(WAVE_STEP_MS * 2);
+  assert.equal(ticks.mock.callCount(), 0, "the middle pane has no room for the active row");
+});
+
+test("the painted MCP spinner advances on its wake-up", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sidebar, advance } = liveFixture();
+  t.after(() => { sidebar.dispose(); t.mock.timers.reset(); });
+  sidebar.setResources({ ...resources, mcp: [{ name: "server-0", enabled: true, source: "global" }] });
+  sidebar.setFolds({ mcp: true, skills: false, prompts: false });
+  const spinner = () => plain(sidebar.render(80)).find(line => line.includes("server-0"))!;
+  mcpStarted(sidebar, "a", "server-0");
+  const before = spinner();
+  const ticks = t.mock.method(sidebar, "tick");
+  advance(WAVE_STEP_MS);
+  t.mock.timers.tick(WAVE_STEP_MS);
+  assert.equal(ticks.mock.callCount(), 1);
+  assert.notEqual(spinner(), before, "the next frame is painted by the wake-up");
 });
 
 test("MCP is limited to five rows; list wheel scroll does not move the session header", () => {
@@ -607,15 +794,15 @@ test("sidebar closes both rails and joins every horizontal divider at the right 
 test("working status shows the running turn's elapsed time and ticks each second", () => {
   const { sidebar, advance } = fixture();
   sidebar.setSession({ ...session, working: true, turnStartedAt: 4000 - 42_000 });
-  assert.match(plain(sidebar.render(44))[1]!, /● Working\s+\$0\.12 · 0:42$/);
-  assert.match(plain(sidebar.render(24))[1]!, /● Working\s+0:42$/);
+  assert.match(plain(sidebar.render(44))[1]!, /2 turns\s+0:42\s+\$0\.12$/);
+  assert.match(plain(sidebar.render(24))[1]!, /2 turns\s+0:42\s+\$0\.12$/);
   advance(1000);
-  assert.match(plain(sidebar.render(44))[1]!, /0:43$/);
+  assert.match(plain(sidebar.render(44))[1]!, /2 turns\s+0:43\s+\$0\.12$/);
   sidebar.setSession({ ...session, working: false, turnStartedAt: null });
-  assert.match(plain(sidebar.render(44))[1]!, /○ Idle · 2 turns\s+\$0\.12 · last 5s$/);
+  assert.match(plain(sidebar.render(44))[1]!, /2 turns\s+last 5s\s+\$0\.12$/);
 });
 
-test("status spend is normal text, shown only for positive known cost", () => {
+test("status spend is normal text, shown for known cost", () => {
   const { sidebar } = fixture();
   const tinted = (tone: string, text: string) => tone === "text" ? `\x1b[37m${text}\x1b[0m` : tone === "dim" ? `\x1b[90m${text}\x1b[0m` : text;
   sidebar.setThemeProvider(() => ({ fg: tinted, bold: (text: string) => text }) as Theme);
@@ -623,26 +810,30 @@ test("status spend is normal text, shown only for positive known cost", () => {
     sidebar.setSession({ ...session, working: false, turns: 1, lastTurnMs: 95_000, usage: { ...session.usage, cost } });
     const lines = sidebar.render(44);
     const status = lines[1]!;
-    assert.equal(status.includes(tinted("text", "$0.09")), cost === 0.09);
     assert(status.includes(tinted("dim", "last 1m 35s")));
     assert.equal(lines.slice(2).some(line => line.includes("$")), false);
-    if (cost === 0.09) {
-      const narrow = sidebar.render(28);
-      assert.match(plain(narrow)[1]!, /^○ Idle · 1 turn +\$0\.09$/);
-      assert.equal(visibleWidth(narrow[1]!), 28);
-    } else assert(!status.includes("$"));
+    if (cost === null) {
+      assert(!status.includes("$"), "unknown cost stays hidden");
+    } else {
+      const value = cost === 0 ? "$0.00" : "$0.09";
+      assert(status.includes(tinted("text", value)), value);
+      if (cost === 0.09) {
+        const narrow = sidebar.render(28);
+        assert.match(plain(narrow)[1]!, /^1 turn\s+last 1m 35s\s+\$0\.09$/);
+        assert.equal(visibleWidth(narrow[1]!), 28);
+      }
+    }
   }
 });
 
-test("sub-cent spend that rounds to zero does not displace the last turn", () => {
+test("sub-cent spend rounds to $0.00 without displacing the last turn", () => {
   const { sidebar } = fixture();
   const status = (cost: number, width: number) => {
     sidebar.setSession({ ...session, working: false, turns: 1, lastTurnMs: 95_000, usage: { ...session.usage, cost } });
     return plain(sidebar.render(width))[1]!;
   };
   for (const width of [28, 44]) {
-    assert.match(status(0.0049, width), /last 1m 35s$/);
-    assert.doesNotMatch(status(0.0049, width), /\$/);
+    assert.match(status(0.0049, width), /1 turn\s+last 1m 35s\s+\$0\.00$/);
     assert.match(status(0.005, width), /\$0\.01\b/);
   }
 });
@@ -655,7 +846,7 @@ test("the first reply does not shift MCP at 100×30 with a preview", () => {
   sidebar.setSession({ ...session, usage: sidebarUsage([]), perf: EMPTY_PERF });
   const mcp = row(sidebar, "MCP", width);
   sidebar.setSession(session);
-  assert(row(sidebar, "read 48k", width) > 0);
+  assert(row(sidebar, "read  48k", width) > 0);
   assert.equal(row(sidebar, "MCP", width), mcp);
 });
 
@@ -670,7 +861,7 @@ test("the first reply fills the performance charts without shifting the resource
     assert(empty.some(line => line.includes("—% hit")));
     assert(empty.some(line => /read +0/.test(line)));
     assert(empty.some(line => /new +0/.test(line)));
-    assert(!empty[1]!.includes("$"));
+    assert(empty[1]!.includes("$0.00"), "$0.00 stays visible before the first reply");
     sidebar.setSession(session);
     const full = plain(sidebar.render(width)).map(line => line.replace(/ {2,}/g, " "));
     assert.equal(full.findIndex(line => line.includes("MCP")), mcp, `${width}×${height}`);
@@ -685,12 +876,12 @@ const perfPreviewSession: SidebarSession = { ...session, working: false, lastTur
   perf: { timedReplies: 10, rates: [9, 16, 12, 20, 21, 17, 24, 20, 27.2, 22.4], peak: 27.2,
     turn: { output: 1700, rate: 20.9 }, cache: { lastHit: 0.74 } } };
 
-test("performance cards switch at 28 inner columns and align within the painted rails", () => {
+test("performance cards switch at 23 inner columns and align within the painted rails", () => {
   const { sidebar } = fixture(38);
   const populated = perfPreviewSession;
   const empty: SidebarSession = { ...session, working: false, lastTurnMs: null, turns: 0, usage: sidebarUsage([]), perf: EMPTY_PERF };
   const dividers = new Map<number, number>();
-  for (const inner of [24, 27, 28, 32, 40]) for (const [state, data] of [["empty", empty], ["populated", populated]] as const) {
+  for (const inner of [23, 24, 27, 28, 32, 40]) for (const [state, data] of [["empty", empty], ["populated", populated]] as const) {
     sidebar.setSession(data);
     const painted = sidebar.render(inner + 4);
     assert(painted.every(line => visibleWidth(line) === inner + 4));
@@ -698,30 +889,32 @@ test("performance cards switch at 28 inner columns and align within the painted 
     const speed = lines.findIndex(line => line.startsWith("SPEED"));
     const cache = lines.findIndex(line => line.includes("CACHE"));
     const track = state === "empty" ? "─" : "━";
-    if (inner < 28) {
-      assert(cache > speed);
-      assert.equal(lines[cache - 1], "");
-      assert.equal(lines[cache + 1], track.repeat(inner));
-    } else {
-      const left = Math.floor((inner - 2) / 2);
-      const offset = left + 2;
-      const half = (row: number) => [lines[speed + row]!.slice(0, left).trimEnd(), lines[speed + row]!.slice(offset)];
-      assert.equal(cache, speed);
-      assert.equal(lines[speed]!.indexOf("CACHE"), offset);
-      assert.deepEqual(half(1), state === "empty" ? ["— tok/s", "—% hit"] : ["22.4 tok/s", "74% hit"]);
-      assert.match(half(2)[0]!, state === "empty" ? /^─+$/ : /^[▁-█]+$/);
-      assert.equal(half(2)[1], track.repeat(inner - offset));
-      assert.deepEqual([3, 4].map(half), state === "empty"
-        ? [["avg  —", "read  0"], ["peak —", "new   0"]]
-        : [["avg  20.9", "read  87.6k"], ["peak 27.2", "new   30.2k"]]);
-    }
-    const divider = lines.findIndex(line => line.startsWith("├"));
+    const columns = sidebarPerfColumns(inner)!;
+    const left = columns.speed, offset = left + columns.gap.length;
+    const half = (row: number) => [lines[speed + row]!.slice(0, left).trimEnd(), lines[speed + row]!.slice(offset)];
+    assert.equal(cache, speed);
+    assert.equal(lines[speed]!.indexOf("CACHE"), offset);
+    assert.deepEqual(half(1), state === "empty" ? ["— tok/s", "—% hit"] : ["22.4 tok/s", "74% hit"]);
+    assert.match(half(2)[0]!, state === "empty" ? /^─+$/ : /^[ ▁-█]+$/);
+    assert.equal(half(2)[1], track.repeat(columns.cache));
+    assert.deepEqual([3, 4].map(half), state === "empty"
+      ? [["avg  —", "read  0"], ["peak —", "new   0"]]
+      : [["avg  20.9", "read  87.6k"], ["peak 27.2", "new   30.2k"]]);
+    const divider = lines.findIndex((line, index) => index > 0 && line.startsWith("├"));
     if (state === "empty") dividers.set(inner, divider);
     else assert.equal(divider, dividers.get(inner), `header height at ${inner}`);
     assert.equal(lines[divider - 1], "");
     assert.notEqual(lines[divider - 2], "");
     assert.doesNotMatch(lines.slice(speed, divider).join("\n"), /\bwrite\b/);
   }
+  const narrow = fixture(38);
+  narrow.sidebar.setSession(populated);
+  const stacked = plain(narrow.sidebar.render(22 + 4));
+  const narrowSpeed = stacked.findIndex(line => line.startsWith("SPEED"));
+  const narrowCache = stacked.findIndex(line => line.includes("CACHE"));
+  assert(narrowCache > narrowSpeed, "22 inner columns stack");
+  assert.equal(stacked[narrowCache - 1], "");
+  assert.equal(stacked[narrowCache + 1], "━".repeat(22));
 });
 
 test("full-tier performance previews show no cache savings estimate", () => {
@@ -731,7 +924,7 @@ test("full-tier performance previews show no cache savings estimate", () => {
     const painted = sidebar.render(inner + 4);
     const lines = plain(painted);
     const speed = lines.findIndex(line => line.startsWith("SPEED"));
-    const divider = lines.findIndex(line => line.startsWith("├"));
+    const divider = lines.findIndex((line, index) => index > 0 && line.startsWith("├"));
     assert.doesNotMatch(lines.slice(speed, divider).join("\n"), /\bsaved\b/);
     assert(painted.every(line => visibleWidth(line) === inner + 4));
   }
