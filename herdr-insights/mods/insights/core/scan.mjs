@@ -978,7 +978,13 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
     // Never open an external source writable, including on recovery errors.
     db = new sqlite.DatabaseSync(filePath, { readOnly: true });
     // Node 22.15 iterators do not keep their prepared statement alive across GC.
-    const query = db.prepare("SELECT session_id, id, time_created, data FROM message");
+    const query = db.prepare(`
+      SELECT CASE WHEN session_id IS NULL THEN 'unknown'
+                  WHEN octet_length(session_id) <= ${MAX_LINE_BYTES} THEN session_id END AS session_id,
+             CASE WHEN octet_length(id) <= ${MAX_LINE_BYTES} THEN id END AS id,
+             CASE WHEN octet_length(time_created) <= ${MAX_LINE_BYTES} THEN time_created END AS time_created,
+             CASE WHEN octet_length(data) <= ${MAX_LINE_BYTES} THEN data END AS data
+      FROM message`);
     const records = Object.assign(query.iterate(), { statementOwner: query });
     resetFileEntry(store, entry);
     delete entry.state.unsupported;
@@ -987,6 +993,10 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
         throw new ScanStopError("budget");
       }
       rowsSeen += 1;
+      if (typeof record.data !== "string" || record.session_id === null || record.id === null) {
+        malformedRows += 1;
+        continue;
+      }
       let data;
       try {
         data = JSON.parse(record.data);
@@ -1012,7 +1022,7 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
       if (tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite <= 0) continue;
       const created = openCodeInt(data.time?.created) || openCodeInt(record.time_created);
       if (created <= 0 || !Number.isFinite(new Date(created).getTime())) { malformedRows += 1; continue; }
-      const session = String(record.session_id ?? "unknown");
+      const session = String(record.session_id);
       const result = addUsage(store, entry, {
         day: localDay(created),
         session,

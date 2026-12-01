@@ -855,10 +855,14 @@ export default class Insights extends View {
     return `${appHome()}/data/insights/remote.json`;
   }
 
-  async writeRemoteFile(file, text, kind = "data") {
+  async writeRemoteFile(file, text, { kind = "data", shouldSkip } = {}) {
     const temp = `${file}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       await writeFile(temp, text);
+      if (shouldSkip?.()) {
+        await unlink(temp);
+        return;
+      }
       // Herdr's fs module has no rename. Pass only the paths to local Node.
       const result = await exec(this.nodeBinary, [
         this.presenterPath(), "publish-remote", temp, file, kind,
@@ -910,6 +914,7 @@ export default class Insights extends View {
   }
 
   syncMachine(cx, name, offline) {
+    if (this.closed || this.remoteDisabled.includes(name)) return;
     const timeZone = this.remoteTimeZone;
     const key = JSON.stringify([name, timeZone]);
     let entry = this.remote.get(name);
@@ -917,7 +922,7 @@ export default class Insights extends View {
       entry = { task: null, timer: null, error: null, scan: null, progress: null, stalls: 0 };
       this.remote.set(name, entry);
     }
-    if (entry.task || this.closed) return;
+    if (entry.task) return;
     try { entry.timer?.cancel(); } catch { /* already gone */ }
     entry.timer = null;
     let task = null;
@@ -936,7 +941,7 @@ export default class Insights extends View {
       } finally {
         if (entry.task === task) entry.task = null;
       }
-      if (this.closed || this.remote.get(name) !== entry) return;
+      if (this.closed || this.remote.get(name) !== entry || this.remoteDisabled.includes(name)) return;
       entry.error = failure ? sanitizeError(failure) : null;
       if (envelope) {
         entry.scan = envelope.scan;
@@ -947,10 +952,10 @@ export default class Insights extends View {
       this.remoteRevision = (this.remoteRevision ?? 0) + 1;
       this.scheduleDashboard(syncCx, { force: true });
       const delay = envelope ? REMOTE_CONTINUE_MS[envelope.scan?.status] : undefined;
-      if (delay && entry.stalls < REMOTE_MAX_STALLS && !(this.remoteDisabled ?? []).includes(name)) {
+      if (delay && entry.stalls < REMOTE_MAX_STALLS) {
         entry.timer = syncCx.timer.after(delay, (timerCx) => {
           entry.timer = null;
-          if (this.remote.get(name) !== entry || (this.remoteDisabled ?? []).includes(name)) return;
+          if (this.remote.get(name) !== entry) return;
           this.syncMachine(timerCx, name, false);
         });
       }
@@ -963,22 +968,31 @@ export default class Insights extends View {
   // Only aggregated rows are written, beside the store, for the presenter to
   // merge. A failed attempt keeps the last rows file and records the error.
   async fetchMachine(name, offline, timeZone) {
+    const shouldSkip = () => this.remoteDisabled.includes(name);
+    if (shouldSkip()) return null;
     const dir = this.machinesDir(timeZone);
     const stem = machineFileStem(name);
     const attemptedAt = new Date().toISOString();
     await mkdir(dir, { recursive: true });
+    if (shouldSkip()) return null;
+    const statePath = `${dir}/${stem}.state.json`;
     try {
       if (offline) throw new Error("The machine is offline.");
-      const { envelope } = await syncMachine({
+      const result = await syncMachine({
         exec: (command, args, options) => exec(command, args, { ...options, on: name }),
         bundle: () => this.loadBundle(),
         timeZone,
+        shouldSkip,
       });
-      await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }));
-      await this.writeRemoteFile(`${dir}/${stem}.state.json`, stateFileText({ machine: name, attemptedAt, error: null }));
+      if (!result || shouldSkip()) return null;
+      const { envelope } = result;
+      await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }), { shouldSkip });
+      if (shouldSkip()) return null;
+      await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: null }), { shouldSkip });
       return envelope;
     } catch (error) {
-      await this.writeRemoteFile(`${dir}/${stem}.state.json`, stateFileText({ machine: name, attemptedAt, error: sanitizeError(error) }));
+      if (shouldSkip()) return null;
+      await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: sanitizeError(error) }), { shouldSkip });
       throw error;
     }
   }
@@ -1008,7 +1022,7 @@ export default class Insights extends View {
         try {
           await mkdir(`${appHome()}/data/insights`, { recursive: true });
           const staged = JSON.stringify({ writer: remoteSettingsWriter, changes });
-          savedDisabled = JSON.parse(await this.writeRemoteFile(this.remoteSettingsPath(), staged, "settings"));
+          savedDisabled = JSON.parse(await this.writeRemoteFile(this.remoteSettingsPath(), staged, { kind: "settings" }));
           for (const change of changes) {
             if (this.remoteMachineChanges.get(change.name) === change) this.remoteMachineChanges.delete(change.name);
           }
@@ -1940,11 +1954,13 @@ export default class Insights extends View {
 
   // This computer, then every remote seen in saved data or live this session.
   machineList() {
-    const list = Array.isArray(this.dashboard?.machines) ? [...this.dashboard.machines] : [];
+    const disabled = new Set(this.remoteDisabled);
+    const machines = this.dashboard?.machines;
+    const list = Array.isArray(machines) ? machines.filter((machine) => !disabled.has(machine?.name)) : [];
     if (!list.some((machine) => machine?.name === null)) list.unshift({ name: null });
     const known = new Set(list.map((machine) => machine?.name));
     for (const name of this.remote?.keys() ?? []) {
-      if (!known.has(name) && !(this.remoteDisabled ?? []).includes(name)) list.push({ name, status: "error", fetchedAt: null, error: null });
+      if (!known.has(name) && !disabled.has(name)) list.push({ name, status: "error", fetchedAt: null, error: null });
     }
     return list;
   }

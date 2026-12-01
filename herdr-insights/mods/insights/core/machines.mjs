@@ -2,11 +2,14 @@
 // remote.mjs installs, and turns the files main.js saved after each fetch
 // into merge.mjs records. Saved files are untrusted; a bad one is skipped.
 import { createHash } from "node:crypto";
-import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REMOTE_RECORD_VERSION } from "../merge.mjs";
-import { machineFileStem } from "../remote.mjs";
+import {
+  checkEncodedRows, machineFileStem, MAX_REMOTE_METADATA_BYTES, MAX_ROW_COUNT, MAX_ROWS_BYTES, MAX_ROWS_ENVELOPE_BYTES,
+} from "../remote.mjs";
 import { isPlainObject, toNonNegInt, withStoreLock } from "./util.mjs";
 
 const BUNDLE_ROOT_FILES = ["collector.mjs", "indexer.mjs", "remote-entry.mjs", "remote.mjs"];
@@ -73,20 +76,68 @@ const KINDS = {
   state: "insights-remote-machine-state",
 };
 
-// The worker caps encoded rows at MAX_ROWS_CHARS, about 5 MB of gzip. Typical
-// usage rows gzip about 5-7x, so this is about twice what such a history inflates
-// to at that limit.
-const MAX_ROWS_BYTES = 64 * 1024 * 1024;
+async function readBoundedFile(file, limit) {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error("not a regular file");
+    if (info.size > limit) throw new Error(`file exceeds the ${limit}-byte limit`);
+    const buffer = Buffer.allocUnsafe(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset);
+      if (!bytesRead) return buffer.toString("utf8", 0, offset);
+      offset += bytesRead;
+    }
+    throw new Error("file grew during read");
+  } finally {
+    await handle.close();
+  }
+}
 
-function parseFile(text, kind) {
+// A byte limit alone still allows millions of small objects. Worker rows use
+// fewer than 20 structural tokens per row, with one nested tokens object.
+const MAX_ROWS_STRUCTURE = 20 * MAX_ROW_COUNT;
+const MAX_ROWS_DEPTH = 16;
+
+function checkRowsStructure(bytes) {
+  let quoted = false;
+  let depth = 0;
+  let tokens = 0;
+  let separators = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const byte = bytes[i];
+    if (byte === 0x22) quoted = !quoted;
+    if (quoted) {
+      if (byte === 0x5c) i += 1;
+      continue;
+    }
+    if (byte === 0x7b || byte === 0x5b) {
+      depth += 1;
+      tokens += 1;
+    } else if (byte === 0x7d || byte === 0x5d) {
+      depth -= 1;
+    } else if (byte === 0x2c) {
+      tokens += 1;
+      if (depth === 1 && ++separators >= MAX_ROW_COUNT) throw new Error("usage rows exceed the row limit");
+    }
+    if (depth > MAX_ROWS_DEPTH || tokens > MAX_ROWS_STRUCTURE) throw new Error("usage rows exceed the JSON complexity limit");
+  }
+}
+
+function parseFile(text, kind, skip) {
   const value = JSON.parse(text);
   if (!isPlainObject(value) || value.version !== 1 || value.kind !== KINDS[kind] || typeof value.machine !== "string" || !value.machine) {
     throw new Error("unexpected contents");
   }
+  if (skip.has(value.machine)) return null;
   if (kind === "rows") {
     const envelope = value.envelope;
-    if (!isPlainObject(envelope) || typeof envelope.rows !== "string") throw new Error("missing usage rows");
-    const rows = JSON.parse(gunzipSync(Buffer.from(envelope.rows, "base64"), { maxOutputLength: MAX_ROWS_BYTES }).toString("utf8"));
+    if (!isPlainObject(envelope)) throw new Error("missing usage rows");
+    checkEncodedRows(envelope.rows);
+    const bytes = gunzipSync(Buffer.from(envelope.rows, "base64"), { maxOutputLength: MAX_ROWS_BYTES });
+    checkRowsStructure(bytes);
+    const rows = JSON.parse(bytes.toString("utf8"));
     if (!Array.isArray(rows)) throw new Error("usage rows are not a list");
     return {
       machine: value.machine,
@@ -123,12 +174,13 @@ export async function loadMachineRecords(dir, { disabled = [] } = {}) {
     if (!kind || skipStems.has(name.slice(0, -`.${kind}.json`.length))) continue;
     let parsed;
     try {
-      parsed = parseFile(await readFile(path.join(dir, name), "utf8"), kind);
+      const limit = kind === "rows" ? MAX_ROWS_ENVELOPE_BYTES : MAX_REMOTE_METADATA_BYTES;
+      parsed = parseFile(await readBoundedFile(path.join(dir, name), limit), kind, skip);
     } catch (error) {
       warnings.push(`${name}: ${error?.message ?? error}; skipped.`);
       continue;
     }
-    if (skip.has(parsed.machine)) continue;
+    if (!parsed) continue;
     const entry = byMachine.get(parsed.machine) ?? { machine: parsed.machine };
     Object.assign(entry, parsed);
     byMachine.set(parsed.machine, entry);

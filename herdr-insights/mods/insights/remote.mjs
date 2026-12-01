@@ -5,6 +5,14 @@
 // remote; only aggregated usage rows travel back.
 
 export const MAX_INSTALL_PAYLOAD = 120_000;
+// The uncompressed worker sources are about 250 KiB.
+export const MAX_INSTALL_BYTES = 2 * 1024 * 1024;
+export const MAX_ROWS_CHARS = 7_000_000;
+export const MAX_REMOTE_METADATA_BYTES = 16 * 1024;
+export const MAX_ROWS_ENVELOPE_BYTES = MAX_ROWS_CHARS + MAX_REMOTE_METADATA_BYTES;
+// The transfer limit is about 5 MB of gzip; typical usage rows inflate 5–7x.
+export const MAX_ROWS_BYTES = 64 * 1024 * 1024;
+export const MAX_ROW_COUNT = 250_000;
 const PROBE_TIMEOUT_MS = 20_000;
 const INSTALL_TIMEOUT_MS = 60_000;
 const ROWS_TIMEOUT_MS = 45_000;
@@ -34,7 +42,7 @@ try {
   else if (done()) ready(true);
   else if (!payload) ready(false);
   else {
-    const files = JSON.parse(zlib.gunzipSync(Buffer.from(payload, "base64")).toString("utf8")).files;
+    const files = JSON.parse(zlib.gunzipSync(Buffer.from(payload, "base64"), { maxOutputLength: ${MAX_INSTALL_BYTES} }).toString("utf8")).files;
     const keys = Object.keys(files || {}).sort();
     const digest = crypto.createHash("sha256").update(JSON.stringify(keys.map((k) => [k, files[k]]))).digest("hex").slice(0, 16);
     if (digest !== hash) fail("bundle hash mismatch");
@@ -103,12 +111,14 @@ export function rowsCommand(probe, timeZone) {
   };
 }
 
-function lastJsonLine(stdout) {
-  const lines = String(stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
-  if (!lines.length) throw new Error("The remote command printed nothing.");
+function lastJsonLine(stdout, limit) {
+  const text = String(stdout ?? "");
+  if (text.length > limit) throw new Error("The remote command output exceeds the transfer limit.");
+  const trimmed = text.trimEnd();
+  if (!trimmed) throw new Error("The remote command printed nothing.");
   let value;
   try {
-    value = JSON.parse(lines[lines.length - 1]);
+    value = JSON.parse(trimmed.slice(trimmed.lastIndexOf("\n") + 1).trimStart());
   } catch {
     throw new Error("The remote command printed invalid JSON.");
   }
@@ -120,7 +130,7 @@ const isText = (value) => typeof value === "string" && value.length > 0;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 export function parseProbe(stdout) {
-  const value = lastJsonLine(stdout);
+  const value = lastJsonLine(stdout, MAX_REMOTE_METADATA_BYTES);
   if (value.ok !== true) {
     return {
       ok: false, installed: false, dir: null, node: null, version: null,
@@ -139,24 +149,38 @@ export function parseProbe(stdout) {
   };
 }
 
-const nullableText = (value) => value === null || value === undefined || typeof value === "string";
+const shortText = (value) => typeof value === "string" && value.length <= 300;
+const nullableText = (value) => value === null || value === undefined || shortText(value);
+
+export function checkEncodedRows(rows) {
+  if (typeof rows !== "string") throw new Error("Missing encoded usage rows");
+  if (rows.length > MAX_ROWS_CHARS) throw new Error("Encoded usage rows exceed the transfer limit");
+  if (/[^A-Za-z0-9+/=]/.test(rows)) throw new Error("Usage rows are not base64 encoded");
+}
 
 export function parseRows(stdout) {
-  const value = lastJsonLine(stdout);
+  const value = lastJsonLine(stdout, MAX_ROWS_ENVELOPE_BYTES);
   if (value.kind !== "insights-remote-rows" || value.version !== 1) throw new Error("The remote helper returned an unexpected payload.");
   if (isText(value.error)) throw new Error(value.error.slice(0, 300));
   const scan = value.scan;
   if (
-    typeof value.rows !== "string"
-    || !isCount(value.rowCount)
-    || !scan || typeof scan !== "object" || typeof scan.status !== "string"
+    !isCount(value.rowCount)
+    || !scan || typeof scan !== "object" || !shortText(scan.status)
     || !Array.isArray(value.warnings)
     || ![value.generatedAt, value.lastScanAt, value.lastCompletedScanAt].every(nullableText)
   ) {
     throw new Error("The remote helper returned an invalid usage payload.");
   }
+  checkEncodedRows(value.rows);
+  if (value.rowCount > MAX_ROW_COUNT) throw new Error("Usage rows exceed the row limit.");
   return {
-    ...value,
+    kind: value.kind,
+    version: value.version,
+    generatedAt: value.generatedAt,
+    lastScanAt: value.lastScanAt,
+    lastCompletedScanAt: value.lastCompletedScanAt,
+    rowCount: value.rowCount,
+    rows: value.rows,
     scan: progressCounters(scan),
     warnings: [],
     warningCount: finiteCount(value.warningCount ?? value.warnings.length),
@@ -179,7 +203,7 @@ function progressCounters(scan) {
     processed: finiteCount(scan.processed),
     total: finiteCount(scan.total),
     live: live && {
-      phase: typeof live.phase === "string" ? live.phase : null,
+      phase: shortText(live.phase) ? live.phase : null,
       processed: finiteCount(live.processed),
       total: finiteCount(live.total),
       decodedBytes: finiteCount(live.decodedBytes),
@@ -188,30 +212,41 @@ function progressCounters(scan) {
 }
 
 function failure(result, step) {
-  const lines = String(result.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
-  const detail = lines.length ? lines[lines.length - 1].slice(0, 300) : `exit code ${result.code}`;
+  const stderr = String(result.stderr ?? "");
+  if (stderr.length > MAX_REMOTE_METADATA_BYTES) return new Error(`Remote ${step} failed: error output exceeds the transfer limit.`);
+  const trimmed = stderr.trimEnd();
+  const detail = trimmed ? trimmed.slice(trimmed.lastIndexOf("\n") + 1).trimStart().slice(0, 300) : `exit code ${result.code}`;
   return new Error(`Remote ${step} failed: ${detail}`);
 }
 
-async function runStep(exec, { command, args, timeout }, step) {
-  const result = await exec(command, args, { timeout });
+function runStep(exec, { command, args, timeout }) {
+  return exec(command, args, { timeout });
+}
+
+function stepOutput(result, step) {
   if (result.code !== 0) throw failure(result, step);
   return result.stdout;
 }
 
 /** Probe, install when this bundle version is missing, then fetch usage rows. */
-export async function syncMachine({ exec, bundle, timeZone }) {
+export async function syncMachine({ exec, bundle, timeZone, shouldSkip = () => false }) {
+  if (shouldSkip()) return null;
   const { hash, payload } = await bundle();
+  if (shouldSkip()) return null;
   if (!HASH.test(String(hash))) throw new Error("The Insights worker bundle has an invalid hash.");
-  let probe = parseProbe(await runStep(exec, probeCommand(hash), "check"));
+  const checked = await runStep(exec, probeCommand(hash));
+  if (shouldSkip()) return null;
+  let probe = parseProbe(stepOutput(checked, "check"));
   if (!probe.ok) throw new Error(probe.error);
   if (!probe.installed) {
-    probe = parseProbe(await runStep(exec, installCommand(hash, payload), "install"));
+    const installed = await runStep(exec, installCommand(hash, payload));
+    if (shouldSkip()) return null;
+    probe = parseProbe(stepOutput(installed, "install"));
     if (!probe.ok) throw new Error(probe.error);
     if (!probe.installed) throw new Error("Remote install did not complete.");
   }
-  const envelope = parseRows(await runStep(exec, rowsCommand(probe, timeZone), "scan"));
-  return { probe, envelope };
+  const scanned = await runStep(exec, rowsCommand(probe, timeZone));
+  return shouldSkip() ? null : { probe, envelope: parseRows(stepOutput(scanned, "scan")) };
 }
 
 // Lowercase only: macOS disks ignore case, so "Box" and "box" need two files.

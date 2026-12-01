@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { promisify } from "node:util";
+import { MAX_LINE_BYTES } from "../../herdr-insights/mods/insights/core/util.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const collector = path.join(here, "../../herdr-insights", "mods", "insights", "collector.mjs");
@@ -117,6 +118,28 @@ test("OpenCode adapter reads assistant usage from the SQLite store", async () =>
   const sesOneTotals = sesOne.reduce((sum, row) => sum + row.tokens.input + row.tokens.output, 0);
   assert.equal(sesOneTotals, 100 + 40 + 50 + 10);
   assert.equal(third.stats.filesRead, 1);
+});
+
+test("OpenCode skips oversized message fields before pulling them into JavaScript", async (t) => {
+  const context = await env();
+  t.after(() => rm(context.root, { recursive: true, force: true }));
+  const message = assistantMessage("m");
+  context.db.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run("valid", null, 1790400000000, message);
+  context.db.prepare("INSERT INTO message VALUES ('large', 'ses', 1790400000000, printf('%.*c', ?, ' ') || ?)")
+    .run(MAX_LINE_BYTES, message);
+  context.db.prepare("INSERT INTO message VALUES (printf('%.*c', ?, 'a'), 'ses', 1790400000000, ?)")
+    .run(MAX_LINE_BYTES + 1, message);
+  context.db.prepare("INSERT INTO message VALUES ('session', printf('%.*c', ?, 'a'), 1790400000000, ?)")
+    .run(MAX_LINE_BYTES + 1, message);
+  context.db.prepare("INSERT INTO message VALUES ('timestamp', 'ses', printf('%.*c', ?, 'a'), ?)")
+    .run(MAX_LINE_BYTES + 1, assistantMessage("timestamp", { time: {} }));
+  context.db.close();
+
+  const result = await snapshot(context);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].messages, 1);
+  assert.equal(result.rows[0].session, "unknown");
+  assert.match(result.warnings.join("\n"), /4 malformed message rows/);
 });
 
 test("OpenCode malformed message rows report bounded warnings, including on unchanged scans", async (t) => {

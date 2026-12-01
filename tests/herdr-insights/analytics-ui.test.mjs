@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { applyMachineSettings } from "../../herdr-insights/mods/insights/core/machines.mjs";
 
 import * as analytics from "../../herdr-insights/mods/insights/analytics.js";
-import { timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
+import { MAX_ROWS_CHARS, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
 
 const { buildHeatmap, compactDashboard, deriveDashboard } = analytics;
 const remoteTimeZone = "America/Los_Angeles";
@@ -1431,10 +1431,10 @@ test("running worker status shows current file and decoded bytes", () => {
   assert.match(label, /decoded/, "in-progress decoded bytes are visible");
 });
 
-function remoteHerdr({ machines, rows = "fail", disabled = [], scan = null, firstSnapshotFails = false } = {}) {
+function remoteHerdr({ machines, rows = "fail", encodedRows, disabled = [], scan = null, firstSnapshotFails = false } = {}) {
   const envelope = {
     kind: "insights-remote-rows", version: 1, generatedAt: null, lastScanAt: null, lastCompletedScanAt: null,
-    rowCount: 0, rows: "H4sIAAAAAAAAA4uOBQApu0wNAgAAAA==", scan: { status: "complete", processed: 1, total: 1 }, warnings: [],
+    rowCount: 0, rows: encodedRows ?? "H4sIAAAAAAAAA4uOBQApu0wNAgAAAA==", scan: { status: "complete", processed: 1, total: 1 }, warnings: [],
   };
   const state = useHerdr({
     readTextFile: () => null,
@@ -1521,6 +1521,22 @@ test("a failed remote keeps its last rows and records the error for the machine"
   } finally {
     instance.close();
   }
+});
+
+test("an oversized remote response never replaces the last saved rows", async () => {
+  const state = remoteHerdr({
+    rows: "ok", encodedRows: "A".repeat(MAX_ROWS_CHARS + 1), machines: [{ name: "box", layout: "ready" }],
+  });
+  const rowsPath = `${remoteFilesDir}/box.rows.json`;
+  state.files = { [rowsPath]: "previous rows" };
+  const { cx } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  await settle();
+  assert.equal(state.files[rowsPath], "previous rows");
+  assert.match(instance.remoteView("box").error, /Encoded usage rows exceed the transfer limit/);
+  assert.match(JSON.parse(state.files[`${remoteFilesDir}/box.state.json`]).error, /transfer limit/);
+  instance.close();
 });
 
 test("remote rows and settings survive an interrupted write to any published file", async () => {
@@ -1726,6 +1742,44 @@ test("disabling a machine cancels its pending continuation", async () => {
   assert.equal(state.execCalls.filter((call) => call.command === "sh").length, before);
   assert.deepEqual(JSON.parse(state.files["/app/data/insights/remote.json"]).disabled, ["box"]);
   instance.close();
+});
+
+test("disabling a machine stops an in-flight sync before more work or a publish", async () => {
+  for (const phase of ["probe", "rows", "staging"]) {
+    const state = remoteHerdr({ rows: "ok", machines: [{ name: "box", layout: "ready" }] });
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const exec = state.herdr.exec;
+    const write = state.herdr.writeFile;
+    state.herdr.exec = async (...args) => {
+      const result = await exec(...args);
+      if (args[0] === "sh" && phase === (args[1].at(-1) === "rows" ? "rows" : "probe")) {
+        entered.resolve();
+        await resume.promise;
+      }
+      return result;
+    };
+    state.herdr.writeFile = async (file, text) => {
+      await write(file, text);
+      if (phase === "staging" && file.includes("box.rows.json.tmp-")) {
+        entered.resolve();
+        await resume.promise;
+      }
+    };
+    const { cx } = liveCx();
+    const instance = new Insights();
+    instance.init({}, cx);
+    await entered.promise;
+    instance.dashboard = { ...instance.dashboard, machines: [{ name: "box" }] };
+    instance.setMachineEnabled("box", false, cx);
+    assert.equal(instance.machineList().some(({ name }) => name === "box"), false);
+    resume.resolve();
+    await settle();
+    const remoteCalls = state.execCalls.filter(({ command }) => command === "sh");
+    assert.equal(remoteCalls.length, phase === "probe" ? 1 : 2, phase);
+    assert.deepEqual(Object.keys(state.files).filter((file) => file.startsWith(remoteFilesDir)), [], phase);
+    instance.close();
+  }
 });
 
 test("older refresh and configure results cannot undo a new machine toggle", async () => {
