@@ -5,7 +5,6 @@
 // the pure analytics derivation stay in Node, where a filter change can also be
 // prepared from the existing store without scanning transcripts again.
 import { realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +14,7 @@ import {
   deriveDashboard,
 } from "./analytics.js";
 import { collectSnapshot, readCommittedSnapshot } from "./collector.mjs";
-import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
+import { buildRemoteBundle, disabledMachineNames, loadMachineRecords, publishRemoteFile, readRemoteSettings } from "./core/machines.mjs";
 import { mergeSnapshots } from "./merge.mjs";
 import { timeZoneStoreKey } from "./remote.mjs";
 
@@ -105,7 +104,7 @@ function compactSnapshot(snapshot, rowCount = 0) {
     scan: scan && typeof scan === "object" ? scan : null,
     warnings: Array.isArray(warnings) ? warnings : [],
     machines: Array.isArray(machines) ? machines : [],
-    remoteDisabled: Array.isArray(remoteDisabled) ? remoteDisabled : [],
+    remoteDisabled: Array.isArray(remoteDisabled) ? remoteDisabled : null,
     remoteTimeZone,
     remoteWarnings,
   };
@@ -114,19 +113,13 @@ function compactSnapshot(snapshot, rowCount = 0) {
 // Remote files live beside the store: machines/<timezone>/<stem>.{rows,state}.json
 // written by main.js, and remote.json {disabled: [names]} from Settings.
 async function disabledMachines(dataDir, warnings) {
-  let text;
   try {
-    text = await readFile(path.join(dataDir, "remote.json"), "utf8");
+    return disabledMachineNames(await readRemoteSettings(path.join(dataDir, "remote.json")));
   } catch (error) {
-    if (error?.code !== "ENOENT") warnings.push(`remote.json: ${error.message}; ignored.`);
-    return [];
-  }
-  try {
-    const disabled = JSON.parse(text)?.disabled;
-    return Array.isArray(disabled) ? disabled.filter((name) => typeof name === "string") : [];
-  } catch {
-    warnings.push("remote.json is not valid JSON; ignored.");
-    return [];
+    if (error?.code === "ENOENT") return [];
+    if (error instanceof SyntaxError) warnings.push("remote.json is not valid JSON; ignored.");
+    else warnings.push(`remote.json: ${error.message}; remote machine records skipped.`);
+    return null;
   }
 }
 
@@ -140,9 +133,11 @@ async function withMachines(snapshot, storePath) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   try {
     disabled = await disabledMachines(dataDir, warnings);
-    const loaded = await loadMachineRecords(path.join(dataDir, "machines", timeZoneStoreKey(timeZone)), { disabled });
-    records = loaded.records;
-    warnings.push(...loaded.warnings);
+    if (disabled !== null) {
+      const loaded = await loadMachineRecords(path.join(dataDir, "machines", timeZoneStoreKey(timeZone)), { disabled });
+      records = loaded.records;
+      warnings.push(...loaded.warnings);
+    }
   } catch (error) {
     warnings.push(`remote machines: ${error.message}; ignored.`);
   }
@@ -178,8 +173,12 @@ export async function run(argv, environment = {}) {
   if (argv[0] === "publish-remote") {
     const [, staged, destination, kind] = argv;
     if (!staged || !destination || !["settings", "data"].includes(kind)) throw new Error("Missing remote publish arguments.");
-    const disabled = await publishRemoteFile(staged, destination, kind);
-    return { exitCode: 0, stdout: `${JSON.stringify(disabled)}\n`, stderr: "" };
+    try {
+      const disabled = await publishRemoteFile(staged, destination, kind);
+      return { exitCode: 0, stdout: `${JSON.stringify(disabled)}\n`, stderr: "" };
+    } catch (error) {
+      return { exitCode: error.exitCode ?? 1, stdout: "", stderr: `insights presenter: ${error.message}\n` };
+    }
   }
   const { command, options } = parseArgs(argv);
   if (options.help || !command) {

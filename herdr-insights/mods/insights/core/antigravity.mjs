@@ -20,10 +20,9 @@ import {
   resetFileEntry,
   dedupKeyFor as makeDedupKey,
 } from "./store.mjs";
-import { localDay } from "./util.mjs";
+import { localDay, MAX_LINE_BYTES } from "./util.mjs";
 
 const VERSION = 2;
-const MAX_BLOB = 16 * 1024 * 1024;
 const MAX_FIELDS = 100_000;
 
 export function antigravityConversation(file) {
@@ -192,15 +191,15 @@ export async function scanAntigravityDb(store, source, file, sink, stats, option
     db = new sqlite.DatabaseSync(file, { readOnly: true });
     db.exec("BEGIN");
     // SQLite limits the returned blob before it crosses into JS memory.
-    const limited = `CASE WHEN length(data) <= ${MAX_BLOB} THEN data ELSE NULL END`;
+    const limited = `CASE WHEN octet_length(data) <= ${MAX_LINE_BYTES} THEN data ELSE NULL END`;
     let session = {};
     const meta = db.prepare(`SELECT ${limited} AS data FROM trajectory_metadata_blob WHERE id = 'main'`).get();
     if (meta?.data) {
       try { session = sessionMetadata(meta.data); } catch { counts.malformed += 1; }
     } else if (meta) counts.oversized += 1;
-    const stepQuery = db.prepare(`SELECT CASE WHEN length(metadata) <= ${MAX_BLOB} THEN metadata ELSE NULL END AS data FROM steps WHERE idx = ?`);
+    const stepQuery = db.prepare(`SELECT CASE WHEN octet_length(metadata) <= ${MAX_LINE_BYTES} THEN metadata ELSE NULL END AS data FROM steps WHERE idx = ?`);
     // Node 22.15 iterators do not retain their prepared statement across garbage collection.
-    const query = db.prepare(`SELECT idx, ${limited} AS data FROM gen_metadata ORDER BY idx`);
+    const query = db.prepare(`SELECT CASE WHEN typeof(idx) = 'integer' THEN idx END AS idx, ${limited} AS data FROM gen_metadata ORDER BY gen_metadata.idx`);
     const records = Object.assign(query.iterate(), { statementOwner: query });
     if (!entry) entry = newFileEntry(store, {
       sourceId: source.id, adapter: source.adapter, path: file,
@@ -229,6 +228,10 @@ export async function scanAntigravityDb(store, source, file, sink, stats, option
       decodedRows += 1;
       for (let index = 0; index < generations.length; index += 1) {
         const generation = generations[index];
+        if (!generation.responseId && !Number.isInteger(record.idx)) {
+          counts.malformed += 1;
+          continue;
+        }
         let created = null;
         if (generation.step !== null && generation.responseId) {
           const step = stepQuery.get(generation.step);

@@ -87,6 +87,25 @@ test("remote output is capped before parsing and encoded rows have their own lim
   await assert.rejects(syncMachine({ exec, bundle, timeZone: "UTC" }), /error output exceeds the transfer limit/);
 });
 
+test("remote output limits only the last non-empty stdout or stderr line", async () => {
+  const preamble = `${"#".repeat(MAX_ROWS_ENVELOPE_BYTES)}\n`;
+  assert.equal(parseProbe(`${preamble}${probeLine()}\r\n  \n`).ok, true);
+  assert.equal(parseRows(`${preamble}${JSON.stringify(envelope())}\r\n  \n`).rowCount, 0);
+  const { exec } = fakeExec([{ code: 1, stderr: `${preamble}  Error: disk full\r\n \n` }]);
+  await assert.rejects(syncMachine({ exec, bundle, timeZone: "UTC" }), /disk full$/);
+});
+
+test("remote output rejects over-complex envelopes within the byte limit", () => {
+  const crowded = Array(1000).fill({});
+  const probe = probeLine({ extra: crowded });
+  const rows = JSON.stringify(envelope([], { warnings: crowded }));
+  assert.ok(Buffer.byteLength(probe) < MAX_REMOTE_METADATA_BYTES);
+  assert.ok(Buffer.byteLength(rows) < MAX_ROWS_ENVELOPE_BYTES);
+  assert.throws(() => parseProbe(probe), /JSON complexity limit/);
+  assert.throws(() => parseRows(rows), /JSON complexity limit/);
+  assert.throws(() => parseRows(`]${rows}`), /unbalanced structure/);
+});
+
 test("machineFileStem is filesystem-safe and injective on tricky names", () => {
   const names = ["box", "a/b", "a_2f_b", "x-0061", "a", "..", ".", "機器", "x-", "A"];
   const stems = names.map(machineFileStem);
@@ -430,6 +449,46 @@ test("loadMachineRecords skips oversized file and encoded row inputs independent
   ]);
 });
 
+test("loadMachineRecords rejects over-complex rows and state envelopes within the byte limit", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-envelope-cap-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const extra = Array(1000).fill({});
+  const rows = rowsFileText({ machine: "box", envelope: envelope([], { extra }) });
+  const state = JSON.stringify({ ...JSON.parse(stateFileText({ machine: "box" })), extra });
+  assert.ok(Buffer.byteLength(rows) < MAX_ROWS_ENVELOPE_BYTES);
+  assert.ok(Buffer.byteLength(state) < MAX_REMOTE_METADATA_BYTES);
+  await writeFile(path.join(dir, "box.rows.json"), rows);
+  await writeFile(path.join(dir, "box.state.json"), state);
+  const { records, warnings } = await loadMachineRecords(dir);
+  assert.deepEqual(records, []);
+  assert.deepEqual(warnings, [
+    "box.rows.json: payload exceeds the JSON complexity limit; skipped.",
+    "box.state.json: payload exceeds the JSON complexity limit; skipped.",
+  ]);
+});
+
+for (const type of ["directory", "FIFO"]) {
+  test(`loadMachineRecords skips an enabled machine's ${type} without blocking`, {
+    skip: type === "FIFO" && process.platform === "win32",
+  }, async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-special-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "box.rows.json");
+    if (type === "directory") await mkdir(file);
+    else assert.equal((await run({ command: "mkfifo", args: [file], timeout: 5_000 }, process.env)).code, 0);
+    const script = `
+      import { loadMachineRecords } from ${JSON.stringify(new URL("../../herdr-insights/mods/insights/core/machines.mjs", import.meta.url).href)};
+      console.log(JSON.stringify(await loadMachineRecords(process.argv[1])));
+    `;
+    const result = await run({ command: process.execPath, args: ["--input-type=module", "-e", script, dir], timeout: 5_000 }, process.env);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      records: [],
+      warnings: ["box.rows.json: not a regular file; skipped."],
+    });
+  });
+}
+
 test("loadMachineRecords limits the structure of inflated JSON before parsing", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-structure-cap-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -448,8 +507,8 @@ test("loadMachineRecords limits the structure of inflated JSON before parsing", 
   assert.deepEqual(records.map(({ machine }) => machine), ["quoted"]);
   assert.deepEqual(warnings, [
     "count.rows.json: usage rows exceed the row limit; skipped.",
-    "dense.rows.json: usage rows exceed the JSON complexity limit; skipped.",
-    "nested.rows.json: usage rows exceed the JSON complexity limit; skipped.",
+    "dense.rows.json: payload exceeds the JSON complexity limit; skipped.",
+    "nested.rows.json: payload exceeds the JSON complexity limit; skipped.",
   ]);
 });
 

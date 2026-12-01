@@ -50,7 +50,7 @@ import {
   toggleSwitch,
   tokens,
 } from "./ui.js";
-import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
+import { hasScanFailure, isTimeZoneId, machineFileStem, REMOTE_DISABLED_EXIT_CODE, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
 
 const MIN_CELL = 12;
 const MAX_CELL = 20;
@@ -861,12 +861,13 @@ export default class Insights extends View {
       await writeFile(temp, text);
       if (shouldSkip?.()) {
         await unlink(temp);
-        return;
+        return null;
       }
       // Herdr's fs module has no rename. Pass only the paths to local Node.
       const result = await exec(this.nodeBinary, [
         this.presenterPath(), "publish-remote", temp, file, kind,
       ]);
+      if (result.code === REMOTE_DISABLED_EXIT_CODE) return null;
       if (result.code !== 0) throw new Error(resultError(result));
       return result.stdout;
     } catch (error) {
@@ -914,7 +915,7 @@ export default class Insights extends View {
   }
 
   syncMachine(cx, name, offline) {
-    if (this.closed || this.remoteDisabled.includes(name)) return;
+    if (this.closed || (this.remoteDisabled ?? []).includes(name)) return;
     const timeZone = this.remoteTimeZone;
     const key = JSON.stringify([name, timeZone]);
     let entry = this.remote.get(name);
@@ -941,7 +942,7 @@ export default class Insights extends View {
       } finally {
         if (entry.task === task) entry.task = null;
       }
-      if (this.closed || this.remote.get(name) !== entry || this.remoteDisabled.includes(name)) return;
+      if (this.closed || this.remote.get(name) !== entry || (this.remoteDisabled ?? []).includes(name)) return;
       entry.error = failure ? sanitizeError(failure) : null;
       if (envelope) {
         entry.scan = envelope.scan;
@@ -968,8 +969,12 @@ export default class Insights extends View {
   // Only aggregated rows are written, beside the store, for the presenter to
   // merge. A failed attempt keeps the last rows file and records the error.
   async fetchMachine(name, offline, timeZone) {
-    const shouldSkip = () => this.remoteDisabled.includes(name);
+    const shouldSkip = () => (this.remoteDisabled ?? []).includes(name);
     if (shouldSkip()) return null;
+    try {
+      const disabled = JSON.parse(await readTextFile(this.remoteSettingsPath()))?.disabled;
+      if (Array.isArray(disabled) && disabled.includes(name)) return null;
+    } catch { /* Missing or invalid settings: use the cached list. */ }
     const dir = this.machinesDir(timeZone);
     const stem = machineFileStem(name);
     const attemptedAt = new Date().toISOString();
@@ -986,13 +991,14 @@ export default class Insights extends View {
       });
       if (!result || shouldSkip()) return null;
       const { envelope } = result;
-      await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }), { shouldSkip });
-      if (shouldSkip()) return null;
-      await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: null }), { shouldSkip });
-      return envelope;
+      const rows = await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }), { shouldSkip });
+      if (rows === null || shouldSkip()) return null;
+      const state = await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: null }), { shouldSkip });
+      return state === null || shouldSkip() ? null : envelope;
     } catch (error) {
       if (shouldSkip()) return null;
-      await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: sanitizeError(error) }), { shouldSkip });
+      const state = await this.writeRemoteFile(statePath, stateFileText({ machine: name, attemptedAt, error: sanitizeError(error) }), { shouldSkip });
+      if (state === null || shouldSkip()) return null;
       throw error;
     }
   }
@@ -1032,7 +1038,7 @@ export default class Insights extends View {
         if (this.closed) return;
         if (generation !== this.remoteSettingsGeneration) continue;
         if (failure) this.saveError = sanitizeError(failure);
-        else this.remoteDisabled = savedDisabled;
+        else if (Array.isArray(savedDisabled)) this.remoteDisabled = savedDisabled;
         this.remoteSettingsTask = null;
         // Invalidate results from requests that began while the write was pending.
         this.remoteSettingsGeneration += 1;
@@ -1954,7 +1960,7 @@ export default class Insights extends View {
 
   // This computer, then every remote seen in saved data or live this session.
   machineList() {
-    const disabled = new Set(this.remoteDisabled);
+    const disabled = new Set(this.remoteDisabled ?? []);
     const machines = this.dashboard?.machines;
     const list = Array.isArray(machines) ? machines.filter((machine) => !disabled.has(machine?.name)) : [];
     if (!list.some((machine) => machine?.name === null)) list.unshift({ name: null });

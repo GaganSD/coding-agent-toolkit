@@ -9,10 +9,15 @@ export const MAX_INSTALL_PAYLOAD = 120_000;
 export const MAX_INSTALL_BYTES = 2 * 1024 * 1024;
 export const MAX_ROWS_CHARS = 7_000_000;
 export const MAX_REMOTE_METADATA_BYTES = 16 * 1024;
+export const MAX_REMOTE_SETTINGS_BYTES = 1024 * 1024;
 export const MAX_ROWS_ENVELOPE_BYTES = MAX_ROWS_CHARS + MAX_REMOTE_METADATA_BYTES;
 // The transfer limit is about 5 MB of gzip; typical usage rows inflate 5–7x.
 export const MAX_ROWS_BYTES = 64 * 1024 * 1024;
 export const MAX_ROW_COUNT = 250_000;
+export const ENVELOPE_STRUCTURE_LIMITS = { maxDepth: 8, maxTokens: 256 };
+// Worker rows use fewer than 20 structural tokens per row, with one nested tokens object.
+export const ROWS_STRUCTURE_LIMITS = { maxDepth: 16, maxTokens: 20 * MAX_ROW_COUNT, maxRows: MAX_ROW_COUNT };
+export const REMOTE_DISABLED_EXIT_CODE = 3;
 const PROBE_TIMEOUT_MS = 20_000;
 const INSTALL_TIMEOUT_MS = 60_000;
 const ROWS_TIMEOUT_MS = 45_000;
@@ -111,14 +116,50 @@ export function rowsCommand(probe, timeZone) {
   };
 }
 
+export function checkJsonStructure(text, { maxDepth, maxTokens, maxRows = Infinity }) {
+  let quoted = false;
+  let depth = 0;
+  let tokens = 0;
+  let separators = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x22) quoted = !quoted;
+    if (quoted) {
+      if (code === 0x5c) i += 1;
+      continue;
+    }
+    if (code === 0x7b || code === 0x5b) {
+      depth += 1;
+      tokens += 1;
+    } else if (code === 0x7d || code === 0x5d) {
+      if (--depth < 0) throw new Error("invalid JSON (unbalanced structure)");
+    } else if (code === 0x2c) {
+      tokens += 1;
+      if (depth === 1 && ++separators >= maxRows) throw new Error("usage rows exceed the row limit");
+    }
+    if (depth > maxDepth || tokens > maxTokens) throw new Error("payload exceeds the JSON complexity limit");
+  }
+}
+
+function lastLine(output, limit) {
+  const text = String(output ?? "");
+  let last = text.length - 1;
+  while (last >= 0 && /\s/.test(text[last])) last -= 1;
+  if (last < 0) return "";
+  const start = text.lastIndexOf("\n", last) + 1;
+  const end = text.indexOf("\n", last);
+  if ((end < 0 ? text.length : end) - start > limit) return null;
+  return text.slice(start, last + 1).trimStart();
+}
+
 function lastJsonLine(stdout, limit) {
-  const text = String(stdout ?? "");
-  if (text.length > limit) throw new Error("The remote command output exceeds the transfer limit.");
-  const trimmed = text.trimEnd();
-  if (!trimmed) throw new Error("The remote command printed nothing.");
+  const line = lastLine(stdout, limit);
+  if (line === null) throw new Error("The remote command output exceeds the transfer limit.");
+  if (!line) throw new Error("The remote command printed nothing.");
+  checkJsonStructure(line, ENVELOPE_STRUCTURE_LIMITS);
   let value;
   try {
-    value = JSON.parse(trimmed.slice(trimmed.lastIndexOf("\n") + 1).trimStart());
+    value = JSON.parse(line);
   } catch {
     throw new Error("The remote command printed invalid JSON.");
   }
@@ -212,10 +253,9 @@ function progressCounters(scan) {
 }
 
 function failure(result, step) {
-  const stderr = String(result.stderr ?? "");
-  if (stderr.length > MAX_REMOTE_METADATA_BYTES) return new Error(`Remote ${step} failed: error output exceeds the transfer limit.`);
-  const trimmed = stderr.trimEnd();
-  const detail = trimmed ? trimmed.slice(trimmed.lastIndexOf("\n") + 1).trimStart().slice(0, 300) : `exit code ${result.code}`;
+  const line = lastLine(result.stderr, MAX_REMOTE_METADATA_BYTES);
+  if (line === null) return new Error(`Remote ${step} failed: error output exceeds the transfer limit.`);
+  const detail = line ? line.slice(0, 300) : `exit code ${result.code}`;
   return new Error(`Remote ${step} failed: ${detail}`);
 }
 

@@ -3,12 +3,13 @@
 // into merge.mjs records. Saved files are untrusted; a bad one is skipped.
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REMOTE_RECORD_VERSION } from "../merge.mjs";
 import {
-  checkEncodedRows, machineFileStem, MAX_REMOTE_METADATA_BYTES, MAX_ROW_COUNT, MAX_ROWS_BYTES, MAX_ROWS_ENVELOPE_BYTES,
+  checkEncodedRows, checkJsonStructure, ENVELOPE_STRUCTURE_LIMITS, machineFileStem, MAX_REMOTE_METADATA_BYTES,
+  MAX_REMOTE_SETTINGS_BYTES, MAX_ROWS_BYTES, MAX_ROWS_ENVELOPE_BYTES, REMOTE_DISABLED_EXIT_CODE, ROWS_STRUCTURE_LIMITS,
 } from "../remote.mjs";
 import { isPlainObject, toNonNegInt, withStoreLock } from "./util.mjs";
 
@@ -37,8 +38,25 @@ export async function buildRemoteBundle(modDir) {
   return { hash: bundleHash(files), payload: gzipSync(JSON.stringify({ files })).toString("base64") };
 }
 
+export async function readRemoteSettings(file) {
+  return JSON.parse(await readBoundedFile(file, MAX_REMOTE_SETTINGS_BYTES));
+}
+
+export function disabledMachineNames(settings) {
+  return Array.isArray(settings?.disabled) ? settings.disabled.filter((name) => typeof name === "string") : [];
+}
+
+async function savedMachineSettings(file) {
+  try {
+    return await readRemoteSettings(file);
+  } catch (error) {
+    if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
 export function applyMachineSettings(saved, { writer, changes }) {
-  const disabled = new Set(Array.isArray(saved?.disabled) ? saved.disabled.filter((name) => typeof name === "string") : []);
+  const disabled = new Set(disabledMachineNames(saved));
   const orders = new Map(saved?.writer === writer && Array.isArray(saved.orders) ? saved.orders : []);
   for (const { name, enabled, order } of changes) {
     if ((orders.get(name) ?? 0) >= order) continue;
@@ -50,31 +68,44 @@ export function applyMachineSettings(saved, { writer, changes }) {
 }
 
 export async function publishRemoteFile(staged, destination, kind) {
-  if (kind !== "settings") {
-    await rename(staged, destination);
-    return null;
+  const settingsPath = kind === "settings" ? destination : path.resolve(path.dirname(destination), "../../remote.json");
+  try {
+    return await withStoreLock(settingsPath, async () => {
+      const saved = await savedMachineSettings(settingsPath);
+      if (kind === "settings") {
+        const settings = applyMachineSettings(saved, await readRemoteSettings(staged));
+        const text = `${JSON.stringify(settings, null, 2)}\n`;
+        if (Buffer.byteLength(text) > MAX_REMOTE_SETTINGS_BYTES) throw new Error("Remote settings exceed the size limit.");
+        await writeFile(staged, text);
+        await rename(staged, destination);
+        return settings.disabled;
+      }
+      const name = path.basename(destination);
+      const fileKind = machineFileKind(name);
+      if (!fileKind) throw new Error("Unexpected remote machine filename.");
+      const disabled = disabledMachineNames(saved);
+      const stem = name.slice(0, -`.${fileKind}.json`.length);
+      if (disabled.some((machine) => machineFileStem(machine) === stem)
+          || !await readMachineFile(staged, fileKind, new Set(disabled))) {
+        throw Object.assign(new Error("The machine is disabled."), { exitCode: REMOTE_DISABLED_EXIT_CODE });
+      }
+      await rename(staged, destination);
+      return null;
+    });
+  } catch (error) {
+    await unlink(staged).catch(() => {});
+    throw error;
   }
-  // The pane may have read Settings before another dashboard copy changed it.
-  // Merge only the requested toggles while holding the writer lock.
-  return withStoreLock(destination, async () => {
-    const pending = JSON.parse(await readFile(staged, "utf8"));
-    let saved;
-    try {
-      saved = JSON.parse(await readFile(destination, "utf8"));
-    } catch (error) {
-      if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    }
-    const settings = applyMachineSettings(saved, pending);
-    await writeFile(staged, `${JSON.stringify(settings, null, 2)}\n`);
-    await rename(staged, destination);
-    return settings.disabled;
-  });
 }
 
 const KINDS = {
   rows: "insights-remote-machine-rows",
   state: "insights-remote-machine-state",
 };
+
+function machineFileKind(name) {
+  return name.endsWith(".rows.json") ? "rows" : name.endsWith(".state.json") ? "state" : null;
+}
 
 async function readBoundedFile(file, limit) {
   const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -95,37 +126,8 @@ async function readBoundedFile(file, limit) {
   }
 }
 
-// A byte limit alone still allows millions of small objects. Worker rows use
-// fewer than 20 structural tokens per row, with one nested tokens object.
-const MAX_ROWS_STRUCTURE = 20 * MAX_ROW_COUNT;
-const MAX_ROWS_DEPTH = 16;
-
-function checkRowsStructure(bytes) {
-  let quoted = false;
-  let depth = 0;
-  let tokens = 0;
-  let separators = 0;
-  for (let i = 0; i < bytes.length; i += 1) {
-    const byte = bytes[i];
-    if (byte === 0x22) quoted = !quoted;
-    if (quoted) {
-      if (byte === 0x5c) i += 1;
-      continue;
-    }
-    if (byte === 0x7b || byte === 0x5b) {
-      depth += 1;
-      tokens += 1;
-    } else if (byte === 0x7d || byte === 0x5d) {
-      depth -= 1;
-    } else if (byte === 0x2c) {
-      tokens += 1;
-      if (depth === 1 && ++separators >= MAX_ROW_COUNT) throw new Error("usage rows exceed the row limit");
-    }
-    if (depth > MAX_ROWS_DEPTH || tokens > MAX_ROWS_STRUCTURE) throw new Error("usage rows exceed the JSON complexity limit");
-  }
-}
-
 function parseFile(text, kind, skip) {
+  checkJsonStructure(text, ENVELOPE_STRUCTURE_LIMITS);
   const value = JSON.parse(text);
   if (!isPlainObject(value) || value.version !== 1 || value.kind !== KINDS[kind] || typeof value.machine !== "string" || !value.machine) {
     throw new Error("unexpected contents");
@@ -135,9 +137,9 @@ function parseFile(text, kind, skip) {
     const envelope = value.envelope;
     if (!isPlainObject(envelope)) throw new Error("missing usage rows");
     checkEncodedRows(envelope.rows);
-    const bytes = gunzipSync(Buffer.from(envelope.rows, "base64"), { maxOutputLength: MAX_ROWS_BYTES });
-    checkRowsStructure(bytes);
-    const rows = JSON.parse(bytes.toString("utf8"));
+    const json = gunzipSync(Buffer.from(envelope.rows, "base64"), { maxOutputLength: MAX_ROWS_BYTES }).toString("utf8");
+    checkJsonStructure(json, ROWS_STRUCTURE_LIMITS);
+    const rows = JSON.parse(json);
     if (!Array.isArray(rows)) throw new Error("usage rows are not a list");
     return {
       machine: value.machine,
@@ -157,6 +159,11 @@ function parseFile(text, kind, skip) {
   };
 }
 
+async function readMachineFile(file, kind, skip) {
+  const limit = kind === "rows" ? MAX_ROWS_ENVELOPE_BYTES : MAX_REMOTE_METADATA_BYTES;
+  return parseFile(await readBoundedFile(file, limit), kind, skip);
+}
+
 export async function loadMachineRecords(dir, { disabled = [] } = {}) {
   let names;
   try {
@@ -170,12 +177,11 @@ export async function loadMachineRecords(dir, { disabled = [] } = {}) {
   const byMachine = new Map();
   const warnings = [];
   for (const name of names.sort()) {
-    const kind = name.endsWith(".rows.json") ? "rows" : name.endsWith(".state.json") ? "state" : null;
+    const kind = machineFileKind(name);
     if (!kind || skipStems.has(name.slice(0, -`.${kind}.json`.length))) continue;
     let parsed;
     try {
-      const limit = kind === "rows" ? MAX_ROWS_ENVELOPE_BYTES : MAX_REMOTE_METADATA_BYTES;
-      parsed = parseFile(await readBoundedFile(path.join(dir, name), limit), kind, skip);
+      parsed = await readMachineFile(path.join(dir, name), kind, skip);
     } catch (error) {
       warnings.push(`${name}: ${error?.message ?? error}; skipped.`);
       continue;

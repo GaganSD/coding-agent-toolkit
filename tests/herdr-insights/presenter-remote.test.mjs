@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { dashboardMarkdown, THIS_COMPUTER } from "../../herdr-insights/mods/insights/analytics.js";
 import { run } from "../../herdr-insights/mods/insights/presenter.mjs";
-import { rowsFileText, stateFileText, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
+import { MAX_REMOTE_METADATA_BYTES, MAX_REMOTE_SETTINGS_BYTES, REMOTE_DISABLED_EXIT_CODE, rowsFileText, stateFileText, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
 
 function row(day, session, total) {
   return {
@@ -123,12 +123,15 @@ test("disabled machines in remote.json are left out", async (t) => {
   assert.deepEqual(payload.snapshot.remoteDisabled, ["vps"], "main.js reads the disabled list from the presenter");
 });
 
-test("publishing machine settings merges concurrent saves and rejects older toggles", async (t) => {
+test("publishing large machine settings merges concurrent saves and rejects older toggles", async (t) => {
   const ctx = await context(t);
   const dataDir = path.dirname(ctx.store);
   const settingsPath = path.join(dataDir, "remote.json");
   await mkdir(dataDir);
-  await writeFile(settingsPath, JSON.stringify({ disabled: ["existing"] }));
+  const existing = Array.from({ length: 1_000 }, (_, index) => `existing-machine-${index}`);
+  const saved = JSON.stringify({ disabled: existing });
+  assert.ok(Buffer.byteLength(saved) > MAX_REMOTE_METADATA_BYTES);
+  await writeFile(settingsPath, saved);
   const publish = async (name, enabled, order) => {
     const stage = `${settingsPath}.tmp-${order}`;
     await writeFile(stage, JSON.stringify({ writer: "test", changes: [{ name, enabled, order }] }));
@@ -139,21 +142,57 @@ test("publishing machine settings merges concurrent saves and rejects older togg
   await publish("box", true, 4);
   await publish("box", false, 3);
   const { snapshot } = await prepare(ctx);
-  assert.deepEqual(snapshot.remoteDisabled, ["existing", "vps"]);
+  assert.deepEqual(snapshot.remoteDisabled, [...existing, "vps"].sort());
   assert.deepEqual(await readdir(dataDir), ["remote.json"]);
 });
 
-test("a corrupt machine file or remote.json never breaks the dashboard", async (t) => {
+test("publish-remote refuses staged rows and state for a machine disabled in remote.json", async (t) => {
+  const ctx = await context(t);
+  await ctx.save("box", [row("2026-11-13", "a", 7)]);
+  await writeFile(path.join(path.dirname(ctx.store), "remote.json"), JSON.stringify({ disabled: ["box"] }));
+  for (const kind of ["rows", "state"]) {
+    const destination = path.join(ctx.machines, `box.${kind}.json`);
+    const previous = await readFile(destination, "utf8");
+    const stage = `${destination}.tmp-test`;
+    await writeFile(stage, "not JSON");
+    const result = await run(["publish-remote", stage, destination, "data"]);
+    assert.equal(result.exitCode, REMOTE_DISABLED_EXIT_CODE);
+    assert.match(result.stderr, /machine is disabled/);
+    assert.equal(await readFile(destination, "utf8"), previous);
+  }
+  assert.deepEqual((await readdir(ctx.machines)).sort(), ["box.rows.json", "box.state.json"]);
+});
+
+test("a corrupt machine file never breaks the dashboard", async (t) => {
   const ctx = await context(t);
   await ctx.save("box", [row("2026-11-12", "a", 7)]);
   await writeFile(path.join(ctx.machines, "bad.rows.json"), "{");
-  await writeFile(path.join(path.dirname(ctx.store), "remote.json"), "nope");
   const payload = await prepare(ctx);
   assert.equal(payload.error, null);
   assert.equal(payload.dashboard.lifetime.total, 7);
   assert.ok(payload.snapshot.warnings.some((w) => w.includes("bad.rows.json")));
   assert.ok(payload.snapshot.remoteWarnings.some((w) => w.includes("bad.rows.json")));
 });
+
+for (const [type, save, warning] of [
+  ["oversized", (file) => writeFile(file, `{"disabled":["box"]}${" ".repeat(MAX_REMOTE_SETTINGS_BYTES)}`), /file exceeds the .*byte limit/],
+  ["unreadable", (file) => mkdir(file), /not a regular file/],
+  ["invalid JSON", (file) => writeFile(file, "nope"), /^remote\.json is not valid JSON; ignored\.$/],
+]) {
+  test(`prepare skips all remote records when remote.json is ${type}`, async (t) => {
+    const ctx = await context(t);
+    await ctx.save("box", [row("2026-11-12", "a", 7)]);
+    await ctx.save("vps", [row("2026-11-13", "a", 3)]);
+    await save(path.join(path.dirname(ctx.store), "remote.json"));
+    const payload = await prepare(ctx);
+    assert.equal(payload.error, null);
+    assert.equal(payload.dashboard.lifetime.total, 0);
+    assert.deepEqual(payload.snapshot.machines.map(({ name }) => name), [null]);
+    assert.equal(payload.snapshot.remoteDisabled, null, "do not replace the pane's cached list");
+    assert.equal(payload.snapshot.remoteWarnings.length, 1);
+    assert.match(payload.snapshot.remoteWarnings[0], warning);
+  });
+}
 
 test("snapshot also merges remote machines", async (t) => {
   const ctx = await context(t);
