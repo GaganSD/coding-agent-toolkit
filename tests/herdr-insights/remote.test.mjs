@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import {
   installCommand,
   machineFileStem,
   MAX_INSTALL_BYTES,
+  MAX_INSTALL_PAYLOAD,
   MAX_ROWS_BYTES,
   MAX_ROWS_CHARS,
   parseProbe,
@@ -99,6 +100,12 @@ test("install command keeps the payload in one bounded argument", () => {
   assert.deepEqual(command.args.slice(-2), ["0123456789abcdef", "QUJD"]);
   assert.equal(probeCommand("0123456789abcdef").args.at(-1), "0123456789abcdef");
   assert.throws(() => installCommand("0123456789abcdef", "A".repeat(120000)), /too large/);
+});
+
+test("the real worker bundle stays below 90% of the install payload cap", async () => {
+  const { payload } = await buildRemoteBundle(modDir);
+  const limit = MAX_INSTALL_PAYLOAD * 0.9;
+  assert.ok(payload.length < limit, `Install payload is ${payload.length} characters; must be below ${limit}.`);
 });
 
 test("rows command accepts named timezones and rejects shell syntax", () => {
@@ -257,12 +264,24 @@ test("end to end: install, collect, and merge on this machine through the shell 
   assert.match(tooLarge.error, /larger than/);
   const cacheBase = path.join(home, ".cache/herdr-insights");
   assert.equal(await exists(path.join(cacheBase, hash)), false);
+  const oldBundle = path.join(cacheBase, "0123456789abcdef");
+  const otherBundle = path.join(cacheBase, "fedcba9876543210");
+  const storeDir = path.join(cacheBase, "store");
+  await mkdir(oldBundle, { recursive: true });
+  await utimes(oldBundle, 1, 1);
+  await mkdir(otherBundle);
+  await mkdir(storeDir);
 
   const installed = parseProbe((await run(installCommand(hash, payload), env)).stdout);
   assert.equal(installed.installed, true);
   assert.equal(installed.dir, path.join(cacheBase, hash));
+  assert.equal(await exists(oldBundle), false);
+  assert.equal(await exists(otherBundle), true, "the newest other version is kept for another dashboard");
+  assert.equal(await exists(storeDir), true);
+  await mkdir(oldBundle);
   const again = parseProbe((await run(installCommand(hash, payload), env)).stdout);
   assert.equal(again.installed, true);
+  assert.equal(await exists(oldBundle), true);
   assert.deepEqual((await readdir(cacheBase)).filter((name) => name.includes(".tmp-")), []);
 
   const rowsResult = await run(rowsCommand(installed, "America/Los_Angeles"), env);
