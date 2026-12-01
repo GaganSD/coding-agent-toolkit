@@ -57,6 +57,11 @@ try {
         fs.writeFileSync(path.join(tmp, ".complete"), hash + "\n");
         try {
           fs.renameSync(tmp, dir);
+          try {
+            for (const name of fs.readdirSync(base)) {
+              if (name !== hash && ${HASH}.test(name)) fs.rmSync(path.join(base, name), { recursive: true, force: true });
+            }
+          } catch {}
         } catch (error) {
           if (!done()) throw error;
         }
