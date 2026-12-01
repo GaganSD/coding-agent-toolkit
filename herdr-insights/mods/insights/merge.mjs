@@ -10,10 +10,15 @@ export const REMOTE_RECORD_VERSION = 1;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TEXT_FIELDS = ["harness", "provider", "model", "project"];
+const MAX_LABEL_LENGTH = 200;
 const TOKEN_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning"];
 
 function text(value) {
   return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+}
+
+function labels(raw) {
+  return Object.fromEntries(TEXT_FIELDS.map((field) => [field, text(raw[field]).slice(0, MAX_LABEL_LENGTH)]));
 }
 
 // No "/": session ids are scoped as `<machine>/<session>` and must not collide.
@@ -35,7 +40,7 @@ function remoteRow(raw, machine) {
   for (const field of TOKEN_FIELDS) tokens[field] = toNonNegInt(raw.tokens?.[field]);
   tokens.total = tokenTotal(tokens);
   const session = text(raw.session);
-  const row = {
+  return {
     day: raw.day,
     session: session ? `${machine}/${session}` : "",
     machine,
@@ -43,9 +48,8 @@ function remoteRow(raw, machine) {
     messages: toNonNegInt(raw.messages),
     activeMs: toNonNegInt(raw.activeMs),
     longestTaskMs: toNonNegInt(raw.longestTaskMs),
+    ...labels(raw),
   };
-  for (const field of TEXT_FIELDS) row[field] = text(raw[field]);
-  return row;
 }
 
 /** "ok": last fetch succeeded; "offline": last fetch failed, older rows kept; "error": no rows yet. */
@@ -84,7 +88,7 @@ function validRecords(records, warnings) {
 export function mergeSnapshots(local, records) {
   const base = isPlainObject(local) ? local : {};
   const warnings = Array.isArray(base.warnings) ? [...base.warnings] : [];
-  const localRows = (Array.isArray(base.rows) ? base.rows : []).map((row) => ({ ...row, machine: null }));
+  const localRows = (Array.isArray(base.rows) ? base.rows : []).map((row) => ({ ...row, ...labels(row), machine: null }));
   const rows = [...localRows];
   const machines = [{
     name: null,

@@ -125,11 +125,17 @@ test("OpenCode malformed message rows report bounded warnings, including on unch
   const insert = context.db.prepare("INSERT INTO message VALUES (?, ?, ?, ?)");
   insert.run("valid", "ses", 1790400000000, assistantMessage("valid"));
   for (let index = 0; index < 100; index += 1) insert.run(`bad-${index}`, "ses", 1790400000000, "{SECRET_CORRUPT_ROW");
+  const oversized = " ".repeat(16 * 1024 * 1024 + 1);
+  const message = assistantMessage("oversized");
+  insert.run("large-data", "ses", 1790400000000, message + oversized);
+  insert.run(oversized, "ses", 1790400000000, message);
+  insert.run("large-session", oversized, 1790400000000, message);
   context.db.close();
   const first = await snapshot(context);
   assert.equal(first.sourceStats.opencode.status, "error");
   assert.equal(first.sourceStats.opencode.errors, 1, "aggregate corrupt rows into one bounded warning");
-  assert.match(first.warnings.join("\n"), /100 malformed message rows/);
+  assert.match(first.warnings.join("\n"), /103 malformed message rows/);
+  assert.equal(first.rows[0].messages, 1);
   assert.equal(JSON.stringify(first).includes("SECRET_CORRUPT_ROW"), false);
   const warm = await snapshot(context);
   assert.equal(warm.stats.filesRead, 0);

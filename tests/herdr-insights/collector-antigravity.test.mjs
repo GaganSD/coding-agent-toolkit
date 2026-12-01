@@ -245,13 +245,13 @@ test("Antigravity warns for malformed/oversized blobs and missing IDs/times, rep
   const { db } = database(context, "conv", [
     { idx: 0, ...unknown },
     { idx: 1, data: Buffer.from([10,255]) },
-    { idx: 2, data: Buffer.alloc(16 * 1024 * 1024 + 1) },
+    { idx: 2, data: "é".repeat(8 * 1024 * 1024 + 1) },
   ]); db.close();
   const first = await run(context, true);
   assert.equal(total(first), 40); assert.equal(first.rows[0].model, "unknown");
   assert.equal(first.rows[0].day, "2026-09-26"); // session-created, not mismatched step
   assert.match(first.warnings.join(" "), /malformed/);
-  assert.match(first.warnings.join(" "), /16 MiB/);
+  assert.ok(first.warnings.includes("[agy] Antigravity conv.db: 1 blobs exceed the 16 MiB limit; skipped."));
   assert.match(first.warnings.join(" "), /session time/);
   assert.match(first.warnings.join(" "), /no response ID/);
   const warm = await run(context); assert.equal(warm.stats.filesRead, 0); assert.deepEqual(warm.warnings, first.warnings);

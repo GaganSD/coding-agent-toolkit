@@ -977,8 +977,11 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
   try {
     // Never open an external source writable, including on recovery errors.
     db = new sqlite.DatabaseSync(filePath, { readOnly: true });
+    const [sessionId, id, payload] = ["session_id", "id", "data"].map(
+      (col) => `CASE WHEN octet_length(${col}) <= ${MAX_LINE_BYTES} THEN ${col} END AS ${col}`,
+    );
     // Node 22.15 iterators do not keep their prepared statement alive across GC.
-    const query = db.prepare("SELECT session_id, id, time_created, data FROM message");
+    const query = db.prepare(`SELECT ${sessionId}, ${id}, time_created, ${payload} FROM message`);
     const records = Object.assign(query.iterate(), { statementOwner: query });
     resetFileEntry(store, entry);
     delete entry.state.unsupported;
@@ -987,6 +990,7 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
         throw new ScanStopError("budget");
       }
       rowsSeen += 1;
+      if (record.session_id === null || record.id === null) { malformedRows += 1; continue; }
       let data;
       try {
         data = JSON.parse(record.data);
