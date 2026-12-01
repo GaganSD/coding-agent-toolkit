@@ -192,13 +192,13 @@ export async function scanAntigravityDb(store, source, file, sink, stats, option
     db = new sqlite.DatabaseSync(file, { readOnly: true });
     db.exec("BEGIN");
     // SQLite limits the returned blob before it crosses into JS memory.
-    const limited = `CASE WHEN length(data) <= ${MAX_BLOB} THEN data ELSE NULL END`;
+    const limited = `CASE WHEN octet_length(data) <= ${MAX_BLOB} THEN data ELSE NULL END`;
     let session = {};
     const meta = db.prepare(`SELECT ${limited} AS data FROM trajectory_metadata_blob WHERE id = 'main'`).get();
     if (meta?.data) {
       try { session = sessionMetadata(meta.data); } catch { counts.malformed += 1; }
     } else if (meta) counts.oversized += 1;
-    const stepQuery = db.prepare(`SELECT CASE WHEN length(metadata) <= ${MAX_BLOB} THEN metadata ELSE NULL END AS data FROM steps WHERE idx = ?`);
+    const stepQuery = db.prepare(`SELECT CASE WHEN octet_length(metadata) <= ${MAX_BLOB} THEN metadata ELSE NULL END AS data FROM steps WHERE idx = ?`);
     // Node 22.15 iterators do not retain their prepared statement across garbage collection.
     const query = db.prepare(`SELECT idx, ${limited} AS data FROM gen_metadata ORDER BY idx`);
     const records = Object.assign(query.iterate(), { statementOwner: query });

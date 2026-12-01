@@ -58,6 +58,16 @@ test("remote rows are appended, tagged, and session ids are machine-scoped", () 
   assert.equal(dashboard.lifetime.sessions, 2, "same id on two machines is two sessions");
 });
 
+test("local and remote usage labels are capped", () => {
+  const long = "x".repeat(201);
+  const fields = ["harness", "provider", "model", "project"];
+  const entry = row("2026-11-10", "s", 1, Object.fromEntries(fields.map((field) => [field, long])));
+  const merged = mergeSnapshots(localSnapshot([entry]), [record("box", [entry])]);
+  for (const result of merged.rows) {
+    for (const field of fields) assert.equal(result[field], long.slice(0, 200));
+  }
+});
+
 test("rows without session ids contribute usage without increasing the dashboard session count", () => {
   const missing = row("2026-11-10", "unused", 4);
   delete missing.session;
