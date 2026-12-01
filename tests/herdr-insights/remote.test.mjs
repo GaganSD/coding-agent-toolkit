@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -194,26 +194,30 @@ async function exists(file) {
   }
 }
 
-test("the remote worker flags a failed scan without disclosing its error path", async (t) => {
+test("the remote worker redacts scan failures and rejects rows over the UTF-8 byte limit", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "insights-remote-failed-scan-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await Promise.all([
     copyFile(path.join(modDir, "remote-entry.mjs"), path.join(root, "remote-entry.mjs")),
-    copyFile(path.join(modDir, "remote.mjs"), path.join(root, "remote.mjs")),
+    writeFile(path.join(root, "remote.mjs"), `export const MAX_ROWS_BYTES = 5, MAX_ROWS_CHARS = ${MAX_ROWS_CHARS}, timeZoneStoreKey = (zone) => zone;`),
     writeFile(path.join(root, "collector.mjs"), `
       export async function collectSnapshot() {
-        return { rows: [], scan: { status: "partial", error: "Read failed at /private/transcript.jsonl" } };
+        const rows = process.env.LARGE_ROWS === "1" ? ["é"] : [];
+        return { rows, scan: { status: "partial", error: "Read failed at /private/transcript.jsonl" } };
       }
     `),
   ]);
-  const result = await run({
+  const invoke = (large = "0") => run({
     command: process.execPath,
     args: [path.join(root, "remote-entry.mjs"), "rows", "--home", root, "--store", path.join(root, "insights.json")],
     timeout: 5_000,
-  }, { ...process.env, TZ: "UTC" });
+  }, { ...process.env, TZ: "UTC", LARGE_ROWS: large });
+  const result = await invoke();
   assert.equal(result.code, 0, result.stderr);
   assert.doesNotMatch(result.stdout, /\/private\/transcript/);
   assert.equal(parseRows(result.stdout).scan.failed, true);
+  const { stdout } = await invoke("1");
+  assert.throws(() => parseRows(stdout), /usage rows exceed the transfer limit/);
 });
 
 test("the remote worker counts warnings beyond the local display limit", async (t) => {
@@ -298,7 +302,19 @@ test("end to end: install, collect, and merge on this machine through the shell 
   const machinesDir = path.join(root, "machines");
   await mkdir(machinesDir);
   const fetchedAt = "2026-11-13T01:00:00.000Z";
-  await writeFile(path.join(machinesDir, `${machineFileStem("box")}.rows.json`), rowsFileText({ machine: "box", envelope: remote, fetchedAt }));
+  const destination = path.join(machinesDir, `${machineFileStem("box")}.rows.json`);
+  const staged = `${destination}.tmp`;
+  const publish = () => runPresenter(["publish-remote", staged, destination, "data"]);
+  const good = rowsFileText({ machine: "box", envelope: remote, fetchedAt });
+  await writeFile(staged, good);
+  await publish();
+  for (const rows of ["AAAA", gzipSync("{").toString("base64")]) {
+    await writeFile(staged, rowsFileText({ machine: "box", envelope: { ...remote, rows }, fetchedAt }));
+    await assert.rejects(publish());
+  }
+  await writeFile(staged, good + " ".repeat(MAX_ROWS_CHARS + 64 * 1024));
+  await assert.rejects(publish(), /saved file exceeds the size limit/);
+  assert.equal(await readFile(destination, "utf8"), good);
   await writeFile(path.join(machinesDir, `${machineFileStem("box")}.state.json`), stateFileText({ machine: "box", attemptedAt: fetchedAt, error: null }));
   const { records, warnings } = await loadMachineRecords(machinesDir);
   assert.deepEqual(warnings, []);
@@ -354,7 +370,7 @@ test("a refreshed Codex machine replaces its draft overcount in the same timezon
   assert.equal(await dashboardTotal(), 660);
 });
 
-test("loadMachineRecords skips rows that inflate past the size cap", async (t) => {
+test("loadMachineRecords skips rows that exceed the inflated size or value cap", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-cap-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   for (const [machine, size] of [["big", MAX_ROWS_BYTES + 1], ["fits", MAX_ROWS_BYTES]]) {
@@ -364,22 +380,28 @@ test("loadMachineRecords skips rows that inflate past the size cap", async (t) =
     const padded = envelope([], { rows: gzipSync(json).toString("base64") });
     await writeFile(path.join(dir, `${machine}.rows.json`), rowsFileText({ machine, envelope: padded, fetchedAt: "2026-11-13T01:00:00.000Z" }));
   }
+  const dense = gzipSync(`[${"[],".repeat(Math.ceil(MAX_ROWS_BYTES / 20))}[]]`).toString("base64");
+  await writeFile(path.join(dir, "dense.rows.json"), rowsFileText({ machine: "dense", envelope: envelope([], { rows: dense }) }));
 
   const { records, warnings } = await loadMachineRecords(dir);
   assert.deepEqual(records.map((record) => record.machine), ["fits"]);
-  assert.equal(warnings.length, 1);
+  assert.equal(warnings.length, 2);
   assert.match(warnings[0], /^big\.rows\.json: .*skipped\.$/);
+  assert.equal(warnings[1], "dense.rows.json: usage rows contain too many values; skipped.");
 });
 
-test("loadMachineRecords skips saved rows that exceed the encoded transfer limit", async (t) => {
+test("loadMachineRecords skips oversized saved files", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-encoded-cap-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const oversized = envelope([], { rows: "A".repeat(MAX_ROWS_CHARS + 1) });
-  await writeFile(path.join(dir, "big.rows.json"), rowsFileText({ machine: "big", envelope: oversized, fetchedAt: "2026-11-13T01:00:00.000Z" }));
-
+  const rows = path.join(dir, "big.rows.json");
+  const state = path.join(dir, "big.state.json");
+  await writeFile(rows, rowsFileText({ machine: "big", envelope: envelope([], { rows: "A".repeat(MAX_ROWS_CHARS + 1) }) }));
+  assert.deepEqual((await loadMachineRecords(dir)).warnings, ["big.rows.json: usage rows exceed the transfer limit; skipped."]);
+  await truncate(rows, MAX_ROWS_CHARS + 64 * 1024 + 1);
+  await writeFile(state, Buffer.alloc(64 * 1024 + 1));
   const { records, warnings } = await loadMachineRecords(dir);
   assert.deepEqual(records, []);
-  assert.deepEqual(warnings, ["big.rows.json: usage rows exceed the transfer limit; skipped."]);
+  assert.deepEqual(warnings, ["rows", "state"].map((kind) => `big.${kind}.json: saved file exceeds the size limit; skipped.`));
 });
 
 test("loadMachineRecords never reads a disabled machine's files", async (t) => {
