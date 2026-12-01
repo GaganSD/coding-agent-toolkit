@@ -15,6 +15,9 @@ import { addUsage, dedupKeyFor, emptyStore, newFileEntry, saveStore, snapshotRow
 import {
   installCommand,
   machineFileStem,
+  MAX_INSTALL_BYTES,
+  MAX_ROWS_BYTES,
+  MAX_ROWS_CHARS,
   parseProbe,
   parseRows,
   probeCommand,
@@ -63,6 +66,7 @@ test("parseRows validates the envelope and surfaces remote errors", () => {
   assert.throws(() => parseRows(JSON.stringify({ ...good, kind: "other" })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, version: 2 })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, rows: 5 })));
+  assert.throws(() => parseRows(JSON.stringify({ ...good, rows: "A".repeat(MAX_ROWS_CHARS + 1) })), /transfer limit/);
   assert.throws(() => parseRows(JSON.stringify({ ...good, rowCount: -1 })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, scan: null })));
   assert.throws(() => parseRows("{"));
@@ -247,6 +251,10 @@ test("end to end: install, collect, and merge on this machine through the shell 
   const rejected = parseProbe((await run(installCommand(hash, tampered), env)).stdout);
   assert.equal(rejected.ok, false);
   assert.match(rejected.error, /hash mismatch/);
+  const oversized = gzipSync(JSON.stringify({ files: { "collector.mjs": " ".repeat(MAX_INSTALL_BYTES) } })).toString("base64");
+  const tooLarge = parseProbe((await run(installCommand(hash, oversized), env)).stdout);
+  assert.equal(tooLarge.ok, false);
+  assert.match(tooLarge.error, /larger than/);
   const cacheBase = path.join(home, ".cache/herdr-insights");
   assert.equal(await exists(path.join(cacheBase, hash)), false);
 
@@ -325,4 +333,45 @@ test("a refreshed Codex machine replaces its draft overcount in the same timezon
   assert.deepEqual(rows.map((row) => [row.tokens.input, row.tokens.output, row.messages]), [[600, 60, 3]]);
   await writeFile(rowsPath, rowsFileText({ machine: "box", envelope: corrected, fetchedAt }));
   assert.equal(await dashboardTotal(), 660);
+});
+
+test("loadMachineRecords skips rows that inflate past the size cap", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-cap-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [machine, size] of [["big", MAX_ROWS_BYTES + 1], ["fits", MAX_ROWS_BYTES]]) {
+    // An empty list padded with whitespace: valid rows of an exact inflated size.
+    const json = Buffer.alloc(size, " ");
+    json.write("[]");
+    const padded = envelope([], { rows: gzipSync(json).toString("base64") });
+    await writeFile(path.join(dir, `${machine}.rows.json`), rowsFileText({ machine, envelope: padded, fetchedAt: "2026-11-13T01:00:00.000Z" }));
+  }
+
+  const { records, warnings } = await loadMachineRecords(dir);
+  assert.deepEqual(records.map((record) => record.machine), ["fits"]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^big\.rows\.json: .*skipped\.$/);
+});
+
+test("loadMachineRecords skips saved rows that exceed the encoded transfer limit", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-encoded-cap-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const oversized = envelope([], { rows: "A".repeat(MAX_ROWS_CHARS + 1) });
+  await writeFile(path.join(dir, "big.rows.json"), rowsFileText({ machine: "big", envelope: oversized, fetchedAt: "2026-11-13T01:00:00.000Z" }));
+
+  const { records, warnings } = await loadMachineRecords(dir);
+  assert.deepEqual(records, []);
+  assert.deepEqual(warnings, ["big.rows.json: usage rows exceed the transfer limit; skipped."]);
+});
+
+test("loadMachineRecords never reads a disabled machine's files", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-off-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Reading a directory fails with a warning, so no warning means no read.
+  const disabled = ["off", "Build Box"];
+  for (const machine of disabled) {
+    await mkdir(path.join(dir, `${machineFileStem(machine)}.rows.json`));
+    await mkdir(path.join(dir, `${machineFileStem(machine)}.state.json`));
+  }
+
+  assert.deepEqual(await loadMachineRecords(dir, { disabled }), { records: [], warnings: [] });
 });

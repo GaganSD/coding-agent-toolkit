@@ -6,9 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { collectSnapshot } from "./collector.mjs";
-import { timeZoneStoreKey } from "./remote.mjs";
-
-const MAX_ROWS_CHARS = 7_000_000;
+import { MAX_ROWS_CHARS, timeZoneStoreKey } from "./remote.mjs";
 
 function errorEnvelope(message) {
   return { kind: "insights-remote-rows", version: 1, error: String(message).slice(0, 300) };

@@ -5,6 +5,13 @@
 // remote; only aggregated usage rows travel back.
 
 export const MAX_INSTALL_PAYLOAD = 120_000;
+export const MAX_INSTALL_BYTES = 2 * 1024 * 1024;
+export const MAX_ROWS_CHARS = 7_000_000;
+// The worker caps encoded rows at MAX_ROWS_CHARS, about 5 MB of gzip. Typical
+// usage rows gzip about 5-7x, so this is about twice what such a history inflates
+// to at that limit.
+export const MAX_ROWS_BYTES = 64 * 1024 * 1024;
+
 const PROBE_TIMEOUT_MS = 20_000;
 const INSTALL_TIMEOUT_MS = 60_000;
 const ROWS_TIMEOUT_MS = 45_000;
@@ -34,7 +41,7 @@ try {
   else if (done()) ready(true);
   else if (!payload) ready(false);
   else {
-    const files = JSON.parse(zlib.gunzipSync(Buffer.from(payload, "base64")).toString("utf8")).files;
+    const files = JSON.parse(zlib.gunzipSync(Buffer.from(payload, "base64"), { maxOutputLength: ${MAX_INSTALL_BYTES} }).toString("utf8")).files;
     const keys = Object.keys(files || {}).sort();
     const digest = crypto.createHash("sha256").update(JSON.stringify(keys.map((k) => [k, files[k]]))).digest("hex").slice(0, 16);
     if (digest !== hash) fail("bundle hash mismatch");
@@ -155,6 +162,7 @@ export function parseRows(stdout) {
   ) {
     throw new Error("The remote helper returned an invalid usage payload.");
   }
+  if (value.rows.length > MAX_ROWS_CHARS) throw new Error("The remote usage rows exceed the transfer limit.");
   return {
     ...value,
     scan: progressCounters(scan),
