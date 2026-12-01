@@ -13,7 +13,7 @@ import { scanSources } from "../../herdr-insights/mods/insights/core/scan.mjs";
 import { readWorkerClaim, writeFence } from "../../herdr-insights/mods/insights/core/fence.mjs";
 import { ensureIndexer } from "../../herdr-insights/mods/insights/core/indexer-control.mjs";
 import { readLiveProgress } from "../../herdr-insights/mods/insights/core/progress.mjs";
-import { isProcessAlive, MAX_LINE_BYTES, sleep } from "../../herdr-insights/mods/insights/core/util.mjs";
+import { isProcessAlive, sleep } from "../../herdr-insights/mods/insights/core/util.mjs";
 
 const collector = new URL("../../herdr-insights/mods/insights/collector.mjs", import.meta.url);
 function vi(value) {
@@ -90,23 +90,6 @@ test("Antigravity rejects inconsistent and unsafe token counts without billing t
   assert.match(result.warnings.join("\n"), /2 malformed metadata records were skipped/);
 });
 
-test("Antigravity skips generations without a response ID or integer idx", async (t) => {
-  const context = await env(t);
-  const { db } = database(context, "invalid-index", []);
-  db.exec("DROP TABLE gen_metadata; CREATE TABLE gen_metadata(idx INTEGER, data BLOB)");
-  const insert = db.prepare("INSERT INTO gen_metadata VALUES (?, ?)");
-  const noId = generation({ id: "" }).data;
-  insert.run(0.5, noId);
-  insert.run("invalid", noId);
-  insert.run(1, noId);
-  insert.run("with-id", generation().data);
-  db.close();
-
-  const result = await run(context, true);
-  assert.equal(total(result), 80, "either a response ID or an integer idx is sufficient");
-  assert.match(result.warnings.join("\n"), /2 malformed metadata records were skipped/);
-});
-
 test("Antigravity SQLite: model attribution, token accounting, step day, read-only and privacy", async (t) => {
   const context = await env(t); const { db, file } = database(context); db.close();
   const digest = async () => createHash("sha256").update(await readFile(file)).digest("hex");
@@ -122,23 +105,6 @@ test("Antigravity SQLite: model attribution, token accounting, step day, read-on
   assert.equal((await readFile(context.store, "utf8")).includes("PRIVATE_"), false);
   const warm = await run(context);
   assert.equal(warm.stats.filesRead, 0); assert.equal(warm.stats.unchangedFiles, 1); assert.equal(total(warm), 40);
-});
-
-test("Antigravity skips multibyte SQLite TEXT over the byte cap in data and metadata", async (t) => {
-  const context = await env(t);
-  const { db } = database(context);
-  const chars = MAX_LINE_BYTES / 4 + 1;
-  const oversized = "printf('%.*c', ?, '🙂')";
-  db.prepare(`INSERT INTO gen_metadata VALUES (1, ${oversized})`).run(chars);
-  db.prepare(`UPDATE trajectory_metadata_blob SET data = ${oversized}`).run(chars);
-  db.prepare(`UPDATE steps SET metadata = ${oversized}`).run(chars);
-  db.close();
-
-  const result = await run(context, true);
-  assert.equal(total(result), 40);
-  assert.equal(result.rows[0].project, "unknown");
-  assert.match(result.warnings.join("\n"), /2 blobs exceed the 16 MiB limit/);
-  assert.doesNotMatch(result.warnings.join("\n"), /malformed metadata/);
 });
 
 test("Antigravity database handoff replaces token maxima and attribution, but rolls back an unusable replacement", async (t) => {

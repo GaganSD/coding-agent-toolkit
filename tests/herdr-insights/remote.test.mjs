@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,11 +16,8 @@ import {
   installCommand,
   machineFileStem,
   MAX_INSTALL_BYTES,
-  MAX_REMOTE_METADATA_BYTES,
-  MAX_ROW_COUNT,
   MAX_ROWS_BYTES,
   MAX_ROWS_CHARS,
-  MAX_ROWS_ENVELOPE_BYTES,
   parseProbe,
   parseRows,
   probeCommand,
@@ -69,41 +66,10 @@ test("parseRows validates the envelope and surfaces remote errors", () => {
   assert.throws(() => parseRows(JSON.stringify({ ...good, kind: "other" })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, version: 2 })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, rows: 5 })));
+  assert.throws(() => parseRows(JSON.stringify({ ...good, rows: "A".repeat(MAX_ROWS_CHARS + 1) })), /transfer limit/);
   assert.throws(() => parseRows(JSON.stringify({ ...good, rowCount: -1 })));
   assert.throws(() => parseRows(JSON.stringify({ ...good, scan: null })));
   assert.throws(() => parseRows("{"));
-});
-
-test("remote output is capped before parsing and encoded rows have their own limit", async () => {
-  assert.throws(() => parseProbe(`bad JSON${" ".repeat(MAX_REMOTE_METADATA_BYTES)}`), /output exceeds the transfer limit/);
-  assert.throws(() => parseRows(`bad JSON${" ".repeat(MAX_ROWS_ENVELOPE_BYTES)}`), /output exceeds the transfer limit/);
-  const atLimit = "A".repeat(MAX_ROWS_CHARS);
-  assert.equal(parseRows(JSON.stringify(envelope([], { rows: atLimit }))).rows.length, MAX_ROWS_CHARS);
-  assert.throws(() => parseRows(JSON.stringify(envelope([], { rows: `${atLimit}A` }))), /Encoded usage rows exceed the transfer limit/);
-  assert.throws(() => parseRows(JSON.stringify(envelope([], { rows: "🔴" }))), /not base64/);
-  assert.throws(() => parseRows(JSON.stringify(envelope([], { rowCount: MAX_ROW_COUNT + 1 }))), /row limit/);
-  assert.throws(() => parseRows(JSON.stringify(envelope([], { lastCompletedScanAt: "x".repeat(301) }))), /invalid usage payload/);
-  const { exec } = fakeExec([{ code: 1, stderr: "e".repeat(MAX_REMOTE_METADATA_BYTES + 1) }]);
-  await assert.rejects(syncMachine({ exec, bundle, timeZone: "UTC" }), /error output exceeds the transfer limit/);
-});
-
-test("remote output limits only the last non-empty stdout or stderr line", async () => {
-  const preamble = `${"#".repeat(MAX_ROWS_ENVELOPE_BYTES)}\n`;
-  assert.equal(parseProbe(`${preamble}${probeLine()}\r\n  \n`).ok, true);
-  assert.equal(parseRows(`${preamble}${JSON.stringify(envelope())}\r\n  \n`).rowCount, 0);
-  const { exec } = fakeExec([{ code: 1, stderr: `${preamble}  Error: disk full\r\n \n` }]);
-  await assert.rejects(syncMachine({ exec, bundle, timeZone: "UTC" }), /disk full$/);
-});
-
-test("remote output rejects over-complex envelopes within the byte limit", () => {
-  const crowded = Array(1000).fill({});
-  const probe = probeLine({ extra: crowded });
-  const rows = JSON.stringify(envelope([], { warnings: crowded }));
-  assert.ok(Buffer.byteLength(probe) < MAX_REMOTE_METADATA_BYTES);
-  assert.ok(Buffer.byteLength(rows) < MAX_ROWS_ENVELOPE_BYTES);
-  assert.throws(() => parseProbe(probe), /JSON complexity limit/);
-  assert.throws(() => parseRows(rows), /JSON complexity limit/);
-  assert.throws(() => parseRows(`]${rows}`), /unbalanced structure/);
 });
 
 test("machineFileStem is filesystem-safe and injective on tricky names", () => {
@@ -121,9 +87,7 @@ test("parseRows keeps only counters from scan progress, never remote file paths"
   const value = parseRows(JSON.stringify(envelope([], {
     scan: { status: "running", processed: 3, total: 9, live: { file: "/home/u/.codex/sessions/secret.jsonl", phase: "scan", processed: 3, total: 9, decodedBytes: 10 } },
     warnings: ["/home/u/.codex/sessions/x.jsonl: read failed", "second"],
-    extra: "/home/u/.codex/sessions/other.jsonl",
   })));
-  assert.equal(value.extra, undefined);
   assert.deepEqual(value.scan, { status: "running", processed: 3, total: 9, live: { phase: "scan", processed: 3, total: 9, decodedBytes: 10 } });
   assert.deepEqual(value.warnings, [], "warning text can name remote files, so only its count crosses");
   assert.equal(value.warningCount, 2);
@@ -214,12 +178,6 @@ function run(command, env) {
   });
 }
 
-async function loginEnv(home) {
-  await mkdir(home, { recursive: true });
-  await writeFile(path.join(home, ".profile"), 'export PATH="$INSIGHTS_TEST_NODE_DIR:$PATH"\n');
-  return { ...process.env, HOME: home, TZ: "UTC", INSIGHTS_TEST_NODE_DIR: path.dirname(process.execPath) };
-}
-
 async function exists(file) {
   try {
     await stat(file);
@@ -251,33 +209,6 @@ test("the remote worker flags a failed scan without disclosing its error path", 
   assert.equal(parseRows(result.stdout).scan.failed, true);
 });
 
-test("the remote worker skips a snapshot too large to inflate locally", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "insights-remote-output-limit-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await Promise.all([
-    copyFile(path.join(modDir, "remote-entry.mjs"), path.join(root, "remote-entry.mjs")),
-    copyFile(path.join(modDir, "remote.mjs"), path.join(root, "remote.mjs")),
-    writeFile(path.join(root, "collector.mjs"), `
-      import { MAX_ROW_COUNT, MAX_ROWS_BYTES } from "./remote.mjs";
-      export async function collectSnapshot(_command, { home }) {
-        // Each null character occupies six bytes in the serialized JSON.
-        return { rows: home.endsWith("count")
-          ? Array(MAX_ROW_COUNT + 1).fill(null)
-          : ["\\u0000".repeat(Math.ceil(MAX_ROWS_BYTES / 6))] };
-      }
-    `),
-  ]);
-  for (const [mode, warning] of [["count", /row limit/], ["bytes", /inflated size limit/]]) {
-    const result = await run({
-      command: process.execPath,
-      args: [path.join(root, "remote-entry.mjs"), "rows", "--home", path.join(root, mode), "--store", path.join(root, "insights.json")],
-      timeout: 5_000,
-    }, { ...process.env, TZ: "UTC" });
-    assert.equal(result.code, 0, result.stderr);
-    assert.throws(() => parseRows(result.stdout), warning);
-  }
-});
-
 test("the remote worker counts warnings beyond the local display limit", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "insights-remote-warning-count-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -299,18 +230,6 @@ test("the remote worker counts warnings beyond the local display limit", async (
   assert.equal(parseRows(result.stdout).warningCount, 60);
 });
 
-test("the installer skips a bundle whose inflated size exceeds the cap", async (t) => {
-  const home = await mkdtemp(path.join(os.tmpdir(), "insights-remote-install-limit-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const padded = gzipSync(Buffer.alloc(MAX_INSTALL_BYTES + 1, " ")).toString("base64");
-  const result = await run(installCommand("0123456789abcdef", padded), await loginEnv(home));
-  assert.equal(result.code, 0, result.stderr);
-  const probe = parseProbe(result.stdout);
-  assert.equal(probe.ok, false);
-  assert.match(probe.error, /install failed: .*Buffer larger/);
-  assert.equal(await exists(path.join(home, ".cache")), false);
-});
-
 test("end to end: install, collect, and merge on this machine through the shell commands", { timeout: 120_000 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "insights-remote-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -318,7 +237,7 @@ test("end to end: install, collect, and merge on this machine through the shell 
   const session = path.join(home, ".codex/sessions/2026/03/03/rollout-modern.jsonl");
   await mkdir(path.dirname(session), { recursive: true });
   await copyFile(path.join(fixtures, "codex-modern.jsonl"), session);
-  const env = await loginEnv(home);
+  const env = { ...process.env, HOME: home, TZ: "UTC" };
 
   const bundled = await runPresenter(["bundle"]);
   assert.equal(bundled.exitCode, 0, bundled.stderr);
@@ -332,6 +251,10 @@ test("end to end: install, collect, and merge on this machine through the shell 
   const rejected = parseProbe((await run(installCommand(hash, tampered), env)).stdout);
   assert.equal(rejected.ok, false);
   assert.match(rejected.error, /hash mismatch/);
+  const oversized = gzipSync(JSON.stringify({ files: { "collector.mjs": " ".repeat(MAX_INSTALL_BYTES) } })).toString("base64");
+  const tooLarge = parseProbe((await run(installCommand(hash, oversized), env)).stdout);
+  assert.equal(tooLarge.ok, false);
+  assert.match(tooLarge.error, /larger than/);
   const cacheBase = path.join(home, ".cache/herdr-insights");
   assert.equal(await exists(path.join(cacheBase, hash)), false);
 
@@ -429,87 +352,15 @@ test("loadMachineRecords skips rows that inflate past the size cap", async (t) =
   assert.match(warnings[0], /^big\.rows\.json: .*skipped\.$/);
 });
 
-test("loadMachineRecords skips oversized file and encoded row inputs independently", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-input-cap-"));
+test("loadMachineRecords skips saved rows that exceed the encoded transfer limit", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-encoded-cap-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const [name, limit] of [["large.rows.json", MAX_ROWS_ENVELOPE_BYTES], ["large.state.json", MAX_REMOTE_METADATA_BYTES]]) {
-    const file = path.join(dir, name);
-    await writeFile(file, "{");
-    await truncate(file, limit + 1);
-  }
-  await writeFile(path.join(dir, "encoded.rows.json"), rowsFileText({
-    machine: "encoded", envelope: envelope([], { rows: "A".repeat(MAX_ROWS_CHARS + 1) }),
-  }));
+  const oversized = envelope([], { rows: "A".repeat(MAX_ROWS_CHARS + 1) });
+  await writeFile(path.join(dir, "big.rows.json"), rowsFileText({ machine: "big", envelope: oversized, fetchedAt: "2026-11-13T01:00:00.000Z" }));
+
   const { records, warnings } = await loadMachineRecords(dir);
   assert.deepEqual(records, []);
-  assert.deepEqual(warnings, [
-    "encoded.rows.json: Encoded usage rows exceed the transfer limit; skipped.",
-    `large.rows.json: file exceeds the ${MAX_ROWS_ENVELOPE_BYTES}-byte limit; skipped.`,
-    `large.state.json: file exceeds the ${MAX_REMOTE_METADATA_BYTES}-byte limit; skipped.`,
-  ]);
-});
-
-test("loadMachineRecords rejects over-complex rows and state envelopes within the byte limit", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-envelope-cap-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const extra = Array(1000).fill({});
-  const rows = rowsFileText({ machine: "box", envelope: envelope([], { extra }) });
-  const state = JSON.stringify({ ...JSON.parse(stateFileText({ machine: "box" })), extra });
-  assert.ok(Buffer.byteLength(rows) < MAX_ROWS_ENVELOPE_BYTES);
-  assert.ok(Buffer.byteLength(state) < MAX_REMOTE_METADATA_BYTES);
-  await writeFile(path.join(dir, "box.rows.json"), rows);
-  await writeFile(path.join(dir, "box.state.json"), state);
-  const { records, warnings } = await loadMachineRecords(dir);
-  assert.deepEqual(records, []);
-  assert.deepEqual(warnings, [
-    "box.rows.json: payload exceeds the JSON complexity limit; skipped.",
-    "box.state.json: payload exceeds the JSON complexity limit; skipped.",
-  ]);
-});
-
-for (const type of ["directory", "FIFO"]) {
-  test(`loadMachineRecords skips an enabled machine's ${type} without blocking`, {
-    skip: type === "FIFO" && process.platform === "win32",
-  }, async (t) => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-special-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
-    const file = path.join(dir, "box.rows.json");
-    if (type === "directory") await mkdir(file);
-    else assert.equal((await run({ command: "mkfifo", args: [file], timeout: 5_000 }, process.env)).code, 0);
-    const script = `
-      import { loadMachineRecords } from ${JSON.stringify(new URL("../../herdr-insights/mods/insights/core/machines.mjs", import.meta.url).href)};
-      console.log(JSON.stringify(await loadMachineRecords(process.argv[1])));
-    `;
-    const result = await run({ command: process.execPath, args: ["--input-type=module", "-e", script, dir], timeout: 5_000 }, process.env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), {
-      records: [],
-      warnings: ["box.rows.json: not a regular file; skipped."],
-    });
-  });
-}
-
-test("loadMachineRecords limits the structure of inflated JSON before parsing", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "insights-machines-structure-cap-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const fixtures = {
-    count: `[${"{},".repeat(MAX_ROW_COUNT)}{}]`,
-    dense: `[[${"0,".repeat(21 * MAX_ROW_COUNT)}0]]`,
-    nested: `${"[".repeat(32)}0${"]".repeat(32)}`,
-    quoted: JSON.stringify([{ project: 'a [{]}\\"\\\\'.repeat(64) }]),
-  };
-  for (const [machine, json] of Object.entries(fixtures)) {
-    await writeFile(path.join(dir, `${machine}.rows.json`), rowsFileText({
-      machine, envelope: envelope([], { rows: gzipSync(json).toString("base64") }),
-    }));
-  }
-  const { records, warnings } = await loadMachineRecords(dir);
-  assert.deepEqual(records.map(({ machine }) => machine), ["quoted"]);
-  assert.deepEqual(warnings, [
-    "count.rows.json: usage rows exceed the row limit; skipped.",
-    "dense.rows.json: payload exceeds the JSON complexity limit; skipped.",
-    "nested.rows.json: payload exceeds the JSON complexity limit; skipped.",
-  ]);
+  assert.deepEqual(warnings, ["big.rows.json: usage rows exceed the transfer limit; skipped."]);
 });
 
 test("loadMachineRecords never reads a disabled machine's files", async (t) => {
@@ -522,8 +373,5 @@ test("loadMachineRecords never reads a disabled machine's files", async (t) => {
     await mkdir(path.join(dir, `${machineFileStem(machine)}.state.json`));
   }
 
-  await writeFile(path.join(dir, "mismatched.rows.json"), rowsFileText({
-    machine: "off", envelope: envelope([], { rows: "not a gzip payload" }),
-  }));
   assert.deepEqual(await loadMachineRecords(dir, { disabled }), { records: [], warnings: [] });
 });

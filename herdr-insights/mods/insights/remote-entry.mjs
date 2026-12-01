@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { collectSnapshot } from "./collector.mjs";
-import { MAX_ROW_COUNT, MAX_ROWS_BYTES, MAX_ROWS_CHARS, timeZoneStoreKey } from "./remote.mjs";
+import { MAX_ROWS_CHARS, timeZoneStoreKey } from "./remote.mjs";
 
 function errorEnvelope(message) {
   return { kind: "insights-remote-rows", version: 1, error: String(message).slice(0, 300) };
@@ -36,11 +36,7 @@ async function rows(argv) {
   const store = path.resolve(options.store ?? path.join(os.homedir(), ".cache", "herdr-insights", "store", key, "insights.json"));
   await mkdir(path.dirname(store), { recursive: true });
   const snapshot = await collectSnapshot("snapshot", { store, home });
-  const collectedRows = snapshot.rows ?? [];
-  if (collectedRows.length > MAX_ROW_COUNT) return errorEnvelope("usage rows exceed the row limit");
-  const json = JSON.stringify(collectedRows);
-  if (Buffer.byteLength(json) > MAX_ROWS_BYTES) return errorEnvelope("usage rows exceed the inflated size limit");
-  const encoded = gzipSync(json).toString("base64");
+  const encoded = gzipSync(JSON.stringify(snapshot.rows ?? [])).toString("base64");
   if (encoded.length > MAX_ROWS_CHARS) return errorEnvelope("usage rows exceed the transfer limit");
   const scan = snapshot.scan ?? {};
   return {
@@ -49,7 +45,7 @@ async function rows(argv) {
     generatedAt: snapshot.generatedAt ?? null,
     lastScanAt: snapshot.lastScanAt ?? null,
     lastCompletedScanAt: snapshot.lastCompletedScanAt ?? null,
-    rowCount: collectedRows.length,
+    rowCount: Array.isArray(snapshot.rows) ? snapshot.rows.length : 0,
     rows: encoded,
     scan: {
       status: typeof scan.status === "string" ? scan.status : "idle",

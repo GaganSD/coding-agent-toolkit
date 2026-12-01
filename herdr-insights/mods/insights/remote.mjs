@@ -5,19 +5,13 @@
 // remote; only aggregated usage rows travel back.
 
 export const MAX_INSTALL_PAYLOAD = 120_000;
-// The uncompressed worker sources are about 250 KiB.
 export const MAX_INSTALL_BYTES = 2 * 1024 * 1024;
 export const MAX_ROWS_CHARS = 7_000_000;
-export const MAX_REMOTE_METADATA_BYTES = 16 * 1024;
-export const MAX_REMOTE_SETTINGS_BYTES = 1024 * 1024;
-export const MAX_ROWS_ENVELOPE_BYTES = MAX_ROWS_CHARS + MAX_REMOTE_METADATA_BYTES;
-// The transfer limit is about 5 MB of gzip; typical usage rows inflate 5–7x.
+// The worker caps encoded rows at MAX_ROWS_CHARS, about 5 MB of gzip. Typical
+// usage rows gzip about 5-7x, so this is about twice what such a history inflates
+// to at that limit.
 export const MAX_ROWS_BYTES = 64 * 1024 * 1024;
-export const MAX_ROW_COUNT = 250_000;
-export const ENVELOPE_STRUCTURE_LIMITS = { maxDepth: 8, maxTokens: 256 };
-// Worker rows use fewer than 20 structural tokens per row, with one nested tokens object.
-export const ROWS_STRUCTURE_LIMITS = { maxDepth: 16, maxTokens: 20 * MAX_ROW_COUNT, maxRows: MAX_ROW_COUNT };
-export const REMOTE_DISABLED_EXIT_CODE = 3;
+
 const PROBE_TIMEOUT_MS = 20_000;
 const INSTALL_TIMEOUT_MS = 60_000;
 const ROWS_TIMEOUT_MS = 45_000;
@@ -116,50 +110,12 @@ export function rowsCommand(probe, timeZone) {
   };
 }
 
-export function checkJsonStructure(text, { maxDepth, maxTokens, maxRows = Infinity }) {
-  let quoted = false;
-  let depth = 0;
-  let tokens = 0;
-  let separators = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code === 0x22) quoted = !quoted;
-    if (quoted) {
-      if (code === 0x5c) i += 1;
-      continue;
-    }
-    if (code === 0x7b || code === 0x5b) {
-      depth += 1;
-      tokens += 1;
-    } else if (code === 0x7d || code === 0x5d) {
-      if (--depth < 0) throw new Error("invalid JSON (unbalanced structure)");
-    } else if (code === 0x2c) {
-      tokens += 1;
-      if (depth === 1 && ++separators >= maxRows) throw new Error("usage rows exceed the row limit");
-    }
-    if (depth > maxDepth || tokens > maxTokens) throw new Error("payload exceeds the JSON complexity limit");
-  }
-}
-
-function lastLine(output, limit) {
-  const text = String(output ?? "");
-  let last = text.length - 1;
-  while (last >= 0 && /\s/.test(text[last])) last -= 1;
-  if (last < 0) return "";
-  const start = text.lastIndexOf("\n", last) + 1;
-  const end = text.indexOf("\n", last);
-  if ((end < 0 ? text.length : end) - start > limit) return null;
-  return text.slice(start, last + 1).trimStart();
-}
-
-function lastJsonLine(stdout, limit) {
-  const line = lastLine(stdout, limit);
-  if (line === null) throw new Error("The remote command output exceeds the transfer limit.");
-  if (!line) throw new Error("The remote command printed nothing.");
-  checkJsonStructure(line, ENVELOPE_STRUCTURE_LIMITS);
+function lastJsonLine(stdout) {
+  const lines = String(stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) throw new Error("The remote command printed nothing.");
   let value;
   try {
-    value = JSON.parse(line);
+    value = JSON.parse(lines[lines.length - 1]);
   } catch {
     throw new Error("The remote command printed invalid JSON.");
   }
@@ -171,7 +127,7 @@ const isText = (value) => typeof value === "string" && value.length > 0;
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 export function parseProbe(stdout) {
-  const value = lastJsonLine(stdout, MAX_REMOTE_METADATA_BYTES);
+  const value = lastJsonLine(stdout);
   if (value.ok !== true) {
     return {
       ok: false, installed: false, dir: null, node: null, version: null,
@@ -190,38 +146,25 @@ export function parseProbe(stdout) {
   };
 }
 
-const shortText = (value) => typeof value === "string" && value.length <= 300;
-const nullableText = (value) => value === null || value === undefined || shortText(value);
-
-export function checkEncodedRows(rows) {
-  if (typeof rows !== "string") throw new Error("Missing encoded usage rows");
-  if (rows.length > MAX_ROWS_CHARS) throw new Error("Encoded usage rows exceed the transfer limit");
-  if (/[^A-Za-z0-9+/=]/.test(rows)) throw new Error("Usage rows are not base64 encoded");
-}
+const nullableText = (value) => value === null || value === undefined || typeof value === "string";
 
 export function parseRows(stdout) {
-  const value = lastJsonLine(stdout, MAX_ROWS_ENVELOPE_BYTES);
+  const value = lastJsonLine(stdout);
   if (value.kind !== "insights-remote-rows" || value.version !== 1) throw new Error("The remote helper returned an unexpected payload.");
   if (isText(value.error)) throw new Error(value.error.slice(0, 300));
   const scan = value.scan;
   if (
-    !isCount(value.rowCount)
-    || !scan || typeof scan !== "object" || !shortText(scan.status)
+    typeof value.rows !== "string"
+    || !isCount(value.rowCount)
+    || !scan || typeof scan !== "object" || typeof scan.status !== "string"
     || !Array.isArray(value.warnings)
     || ![value.generatedAt, value.lastScanAt, value.lastCompletedScanAt].every(nullableText)
   ) {
     throw new Error("The remote helper returned an invalid usage payload.");
   }
-  checkEncodedRows(value.rows);
-  if (value.rowCount > MAX_ROW_COUNT) throw new Error("Usage rows exceed the row limit.");
+  if (value.rows.length > MAX_ROWS_CHARS) throw new Error("The remote usage rows exceed the transfer limit.");
   return {
-    kind: value.kind,
-    version: value.version,
-    generatedAt: value.generatedAt,
-    lastScanAt: value.lastScanAt,
-    lastCompletedScanAt: value.lastCompletedScanAt,
-    rowCount: value.rowCount,
-    rows: value.rows,
+    ...value,
     scan: progressCounters(scan),
     warnings: [],
     warningCount: finiteCount(value.warningCount ?? value.warnings.length),
@@ -244,7 +187,7 @@ function progressCounters(scan) {
     processed: finiteCount(scan.processed),
     total: finiteCount(scan.total),
     live: live && {
-      phase: shortText(live.phase) ? live.phase : null,
+      phase: typeof live.phase === "string" ? live.phase : null,
       processed: finiteCount(live.processed),
       total: finiteCount(live.total),
       decodedBytes: finiteCount(live.decodedBytes),
@@ -253,40 +196,30 @@ function progressCounters(scan) {
 }
 
 function failure(result, step) {
-  const line = lastLine(result.stderr, MAX_REMOTE_METADATA_BYTES);
-  if (line === null) return new Error(`Remote ${step} failed: error output exceeds the transfer limit.`);
-  const detail = line ? line.slice(0, 300) : `exit code ${result.code}`;
+  const lines = String(result.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const detail = lines.length ? lines[lines.length - 1].slice(0, 300) : `exit code ${result.code}`;
   return new Error(`Remote ${step} failed: ${detail}`);
 }
 
-function runStep(exec, { command, args, timeout }) {
-  return exec(command, args, { timeout });
-}
-
-function stepOutput(result, step) {
+async function runStep(exec, { command, args, timeout }, step) {
+  const result = await exec(command, args, { timeout });
   if (result.code !== 0) throw failure(result, step);
   return result.stdout;
 }
 
 /** Probe, install when this bundle version is missing, then fetch usage rows. */
-export async function syncMachine({ exec, bundle, timeZone, shouldSkip = () => false }) {
-  if (shouldSkip()) return null;
+export async function syncMachine({ exec, bundle, timeZone }) {
   const { hash, payload } = await bundle();
-  if (shouldSkip()) return null;
   if (!HASH.test(String(hash))) throw new Error("The Insights worker bundle has an invalid hash.");
-  const checked = await runStep(exec, probeCommand(hash));
-  if (shouldSkip()) return null;
-  let probe = parseProbe(stepOutput(checked, "check"));
+  let probe = parseProbe(await runStep(exec, probeCommand(hash), "check"));
   if (!probe.ok) throw new Error(probe.error);
   if (!probe.installed) {
-    const installed = await runStep(exec, installCommand(hash, payload));
-    if (shouldSkip()) return null;
-    probe = parseProbe(stepOutput(installed, "install"));
+    probe = parseProbe(await runStep(exec, installCommand(hash, payload), "install"));
     if (!probe.ok) throw new Error(probe.error);
     if (!probe.installed) throw new Error("Remote install did not complete.");
   }
-  const scanned = await runStep(exec, rowsCommand(probe, timeZone));
-  return shouldSkip() ? null : { probe, envelope: parseRows(stepOutput(scanned, "scan")) };
+  const envelope = parseRows(await runStep(exec, rowsCommand(probe, timeZone), "scan"));
+  return { probe, envelope };
 }
 
 // Lowercase only: macOS disks ignore case, so "Box" and "box" need two files.

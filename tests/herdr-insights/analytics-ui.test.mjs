@@ -1,15 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { applyMachineSettings } from "../../herdr-insights/mods/insights/core/machines.mjs";
-import { run as runPresenter } from "../../herdr-insights/mods/insights/presenter.mjs";
 
 import * as analytics from "../../herdr-insights/mods/insights/analytics.js";
-import { MAX_ROW_COUNT, MAX_ROWS_BYTES, MAX_ROWS_CHARS, rowsFileText, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
+import { timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
 
 const { buildHeatmap, compactDashboard, deriveDashboard } = analytics;
 const remoteTimeZone = "America/Los_Angeles";
@@ -1434,10 +1431,10 @@ test("running worker status shows current file and decoded bytes", () => {
   assert.match(label, /decoded/, "in-progress decoded bytes are visible");
 });
 
-function remoteHerdr({ machines, rows = "fail", encodedRows, disabled = [], scan = null, firstSnapshotFails = false } = {}) {
+function remoteHerdr({ machines, rows = "fail", disabled = [], scan = null, firstSnapshotFails = false } = {}) {
   const envelope = {
     kind: "insights-remote-rows", version: 1, generatedAt: null, lastScanAt: null, lastCompletedScanAt: null,
-    rowCount: 0, rows: encodedRows ?? "H4sIAAAAAAAAA4uOBQApu0wNAgAAAA==", scan: { status: "complete", processed: 1, total: 1 }, warnings: [],
+    rowCount: 0, rows: "H4sIAAAAAAAAA4uOBQApu0wNAgAAAA==", scan: { status: "complete", processed: 1, total: 1 }, warnings: [],
   };
   const state = useHerdr({
     readTextFile: () => null,
@@ -1524,72 +1521,6 @@ test("a failed remote keeps its last rows and records the error for the machine"
   } finally {
     instance.close();
   }
-});
-
-test("an oversized remote response never replaces the last saved rows", async () => {
-  const state = remoteHerdr({
-    rows: "ok", encodedRows: "A".repeat(MAX_ROWS_CHARS + 1), machines: [{ name: "box", layout: "ready" }],
-  });
-  const rowsPath = `${remoteFilesDir}/box.rows.json`;
-  state.files = { [rowsPath]: "previous rows" };
-  const { cx } = liveCx();
-  const instance = new Insights();
-  instance.init({}, cx);
-  await settle();
-  assert.equal(state.files[rowsPath], "previous rows");
-  assert.match(instance.remoteView("box").error, /Encoded usage rows exceed the transfer limit/);
-  assert.match(JSON.parse(state.files[`${remoteFilesDir}/box.state.json`]).error, /transfer limit/);
-  instance.close();
-});
-
-async function realRemotePublisher(t, state) {
-  const root = await mkdtemp(path.join(tmpdir(), "insights-ui-publish-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const machines = path.join(root, "machines", timeZoneStoreKey(remoteTimeZone));
-  const exec = state.herdr.exec;
-  Object.assign(state.herdr, { mkdir, unlink, writeFile, exec: async (command, args, options) => {
-    if (args[1] !== "publish-remote") return exec(command, args, options);
-    const result = await runPresenter(args.slice(1));
-    return { code: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-  } });
-  const instance = new Insights();
-  instance.machinesDir = () => machines;
-  return { root, machines, instance };
-}
-
-for (const [name, makeGzip, error] of [
-  ["truncated gzip", () => gzipSync("[]").subarray(0, -1), /unexpected end of file/],
-  ["over-inflated gzip", () => gzipSync(Buffer.alloc(MAX_ROWS_BYTES + 1, " ")), /Buffer larger/],
-  ["too many rows", () => gzipSync(`[${"0,".repeat(MAX_ROW_COUNT)}0]`), /row limit/],
-  ["over-complex inflated JSON", () => gzipSync(`${"[".repeat(32)}0${"]".repeat(32)}`), /JSON complexity limit/],
-]) {
-  test(`publish-remote keeps the last good rows and records an error for ${name}`, async (t) => {
-    const state = remoteHerdr({ rows: "ok", encodedRows: makeGzip().toString("base64") });
-    const { machines, instance } = await realRemotePublisher(t, state);
-    const rowsPath = path.join(machines, "box.rows.json");
-    const previous = rowsFileText({ machine: "box", envelope: { rows: gzipSync("[]").toString("base64") } });
-    await mkdir(machines, { recursive: true });
-    await writeFile(rowsPath, previous);
-    await assert.rejects(instance.fetchMachine("box", false, remoteTimeZone), error);
-    assert.equal(await readFile(rowsPath, "utf8"), previous);
-    assert.match(JSON.parse(await readFile(path.join(machines, "box.state.json"), "utf8")).error, error);
-    assert.deepEqual((await readdir(machines)).sort(), ["box.rows.json", "box.state.json"]);
-  });
-}
-
-test("a stale pane treats a persisted disable as a skip, not a sync error", async (t) => {
-  const state = remoteHerdr({ rows: "ok" });
-  const { root, machines, instance } = await realRemotePublisher(t, state);
-  const settingsPath = path.join(root, "remote.json");
-  instance.remoteSettingsPath = () => settingsPath;
-  state.herdr.readTextFile = (file) => readFile(file, "utf8");
-  instance.remoteDisabled = [];
-  await mkdir(machines, { recursive: true });
-  await writeFile(settingsPath, JSON.stringify({ disabled: ["box"] }));
-  assert.equal(await instance.fetchMachine("box", false, remoteTimeZone), null);
-  assert.equal(await instance.fetchMachine("box", true, remoteTimeZone), null, "an offline disabled machine is also skipped");
-  assert.equal(state.execCalls.filter(({ options }) => options?.on).length, 0);
-  assert.deepEqual(await readdir(machines), []);
 });
 
 test("remote rows and settings survive an interrupted write to any published file", async () => {
@@ -1794,72 +1725,6 @@ test("disabling a machine cancels its pending continuation", async () => {
   }
   assert.equal(state.execCalls.filter((call) => call.command === "sh").length, before);
   assert.deepEqual(JSON.parse(state.files["/app/data/insights/remote.json"]).disabled, ["box"]);
-  instance.close();
-});
-
-test("disabling a machine stops an in-flight sync before more work or a publish", async () => {
-  for (const phase of ["probe", "rows", "staging", "state"]) {
-    const state = remoteHerdr({ rows: "ok", machines: [{ name: "box", layout: "ready" }] });
-    const entered = Promise.withResolvers();
-    const resume = Promise.withResolvers();
-    const exec = state.herdr.exec;
-    const write = state.herdr.writeFile;
-    state.herdr.exec = async (...args) => {
-      const result = await exec(...args);
-      if (args[0] === "sh" && phase === (args[1].at(-1) === "rows" ? "rows" : "probe")) {
-        entered.resolve();
-        await resume.promise;
-      }
-      return result;
-    };
-    state.herdr.writeFile = async (file, text) => {
-      await write(file, text);
-      if ((phase === "staging" && file.includes("box.rows.json.tmp-"))
-          || (phase === "state" && file.includes("box.state.json.tmp-"))) {
-        entered.resolve();
-        await resume.promise;
-      }
-    };
-    const { cx } = liveCx();
-    const instance = new Insights();
-    const fetchMachine = instance.fetchMachine.bind(instance);
-    let pending;
-    instance.fetchMachine = (...args) => (pending = fetchMachine(...args));
-    instance.init({}, cx);
-    await entered.promise;
-    instance.dashboard = { ...instance.dashboard, machines: [{ name: "box" }] };
-    instance.setMachineEnabled("box", false, cx);
-    assert.equal(instance.machineList().some(({ name }) => name === "box"), false);
-    resume.resolve();
-    await settle();
-    const remoteCalls = state.execCalls.filter(({ command }) => command === "sh");
-    assert.equal(remoteCalls.length, phase === "probe" ? 1 : 2, phase);
-    assert.equal(await pending, null, phase);
-    assert.deepEqual(Object.keys(state.files).filter((file) => file.startsWith(remoteFilesDir)),
-      phase === "state" ? [`${remoteFilesDir}/box.rows.json`] : [], phase);
-    instance.close();
-  }
-});
-
-test("missing disabled lists and non-array settings results do not break machine selection", async () => {
-  const state = remoteHerdr({ machines: [], rows: "ok" });
-  const exec = state.herdr.exec;
-  state.herdr.exec = async (...args) => {
-    const result = await exec(...args);
-    return args[1][4] === "settings" ? { ...result, stdout: "{}" } : result;
-  };
-  const { cx } = liveCx();
-  const instance = new Insights();
-  instance.init({}, cx);
-  await settle();
-  instance.remoteDisabled = undefined;
-  assert.equal(instance.machineList()[0].name, null);
-  instance.syncMachine(cx, "box", false);
-  await settle();
-  assert.equal(JSON.parse(state.files[`${remoteFilesDir}/box.state.json`]).error, null);
-  instance.setMachineEnabled("box", false, cx);
-  await settle();
-  assert.deepEqual(instance.remoteDisabled, ["box"]);
   instance.close();
 });
 
