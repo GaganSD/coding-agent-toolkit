@@ -58,9 +58,10 @@ try {
         try {
           fs.renameSync(tmp, dir);
           try {
-            for (const name of fs.readdirSync(base)) {
-              if (name !== hash && ${HASH}.test(name)) fs.rmSync(path.join(base, name), { recursive: true, force: true });
-            }
+            const mtime = (name) => fs.statSync(path.join(base, name)).mtimeMs;
+            const others = fs.readdirSync(base).filter((name) => name !== hash && ${HASH}.test(name)).sort((a, b) => mtime(b) - mtime(a));
+            // Keep the newest other version: another dashboard may still be using it.
+            for (const name of others.slice(1)) fs.rmSync(path.join(base, name), { recursive: true, force: true });
           } catch {}
         } catch (error) {
           if (!done()) throw error;
