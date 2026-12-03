@@ -153,11 +153,11 @@ test("collapsed multi-result messages show batch counts, including sibling failu
   const theme = { fg: (_color: string, text: string) => text } as unknown as Parameters<Renderer>[2];
   const message = { role: "custom" as const, customType: "minimal-subagent", timestamp: 0, display: true,
     content: "Expanded evidence", details: { title: "Worker 3", kind: "finished", state: "Finished", summary } };
-  const collapsed = render(message, { expanded: false, outputPad: 0 }, theme)!.render(120).join("\n");
+  const options = { expanded: false, outputPad: 0, keyText: () => "", keyHint: () => "" };
+  const collapsed = render(message, options, theme)!.render(120).join("\n");
   assert.match(collapsed, /Sub-agents · 3 results · 2 finished · 1 failed/);
   assert(!collapsed.includes("Worker 3"));
-  const question = render({ ...message, details: { ...message.details, kind: "question" } },
-    { expanded: false, outputPad: 0 }, theme)!.render(120).join("\n");
+  const question = render({ ...message, details: { ...message.details, kind: "question" } }, options, theme)!.render(120).join("\n");
   assert.match(question, /Worker 3 · Needs reply · 3 results · 2 finished · 1 failed/);
 });
 
