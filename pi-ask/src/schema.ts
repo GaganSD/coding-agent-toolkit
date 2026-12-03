@@ -1,5 +1,11 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+
+function StringEnum<T extends readonly string[]>(
+	values: T,
+	options: { description?: string }
+) {
+	return Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
+}
 
 const QUESTIONS_DESCRIPTION =
 	"Questions to ask in the interactive clarification flow";
