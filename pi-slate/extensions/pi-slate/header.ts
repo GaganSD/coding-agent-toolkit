@@ -106,8 +106,9 @@ export function renderSlateHeader(input: {
   width: number; path: string; identity?: HeaderIdentity;
   logo?: boolean; logoStyle?: LogoStyle; theme: Theme;
 }): string[] {
-  const width = Math.max(0, input.width);
-  if (!width) return [];
+  if (input.width <= 0) return [];
+  const inset = " ";
+  const width = input.width - inset.length;
   const version = sidebarText(input.identity?.version) || "0";
   const model = sidebarText(input.identity?.model);
   const thinking = sidebarText(input.identity?.thinking);
@@ -117,7 +118,7 @@ export function renderSlateHeader(input: {
   const showLogo = input.logo ?? supportsPiLogo();
   const modelLine = [model, thinking].filter(Boolean).join(" · ");
   const rows: string[] = [];
-  if (showLogo && width >= 12) {
+  if (showLogo && input.width >= 12) {
     const [top, bottom] = input.logoStyle === "original"
       ? piLogoLines(input.theme)
       : piMinimalLogoLines(input.theme);
@@ -132,7 +133,7 @@ export function renderSlateHeader(input: {
     if (modelLine) rows.push(padLine(truncateToWidth(input.theme.fg("muted", modelLine), width, "…"), width));
     if (path) rows.push(padLine(truncateToWidth(input.theme.fg("dim", path), width, "…"), width));
   }
-  return rows;
+  return rows.map(row => inset + row);
 }
 
 export class SlateHeader implements Component {

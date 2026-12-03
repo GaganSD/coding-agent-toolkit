@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix the Pi logo bleeding into the left gutter in Rex (#204).
+
 ## 0.4.2
 
 - Add `/shortcuts` menu to assign keys to Slate actions.
