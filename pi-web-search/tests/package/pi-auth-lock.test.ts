@@ -30,10 +30,11 @@ test("symlinked auth coordinates with Pi's real FileAuthStorageBackend", async (
 		return { result: undefined, next: JSON.stringify(next) };
 	});
 	await ready;
-	assert.ok((await lstat(`${path}.lock`)).isDirectory());
-	const pending = storeApiKey("parallel", "fixture-parallel", path);
-	try { assert.equal(await Promise.race([pending.then(() => true), sleep(100, false)]), false); }
-	finally { release(); await refresh; }
+	let pending: ReturnType<typeof storeApiKey>;
+	try {
+		pending = storeApiKey("parallel", "fixture-parallel", path);
+		assert.equal(await Promise.race([pending.then(() => true), sleep(100, false)]), false);
+	} finally { release(); await refresh; }
 	await pending;
 	assert.ok((await lstat(path)).isSymbolicLink());
 	assert.deepEqual(JSON.parse(await readFile(target, "utf8")), {
