@@ -360,7 +360,7 @@ export class Sidebar implements Component {
     const resourceHeading = (label: string, count: string, failed = 0): string =>
       this.heading(label) + this.paint("muted", ` · ${count}`)
       + (failed ? this.paint("error", ` · ${failed} ${failed === 1 ? "Error" : "Errors"}`) : "");
-    const rows: Row[] = [{ text: "" }, {
+    const rows: Row[] = [{
       text: resourceHeading(`${this.folds.mcp ? "⌄" : "›"} MCP`, allUnknown || (!errors && unknownCount > 0) ? "—" : `${enabled} Enabled`, errors),
       action: () => this.toggleSection("mcp"),
     }];

@@ -31,9 +31,15 @@ const REVERSE_ON = "\x1b[7m";
 const REVERSE_OFF = "\x1b[27m";
 const RESET = "\x1b[0m";
 const FRAME_CHROME = /[│╭╮╰╯┌┐└┘├┤─›]/u;
+// Pi 1.3+ editor caret is an APC fake-cursor pair; older builds used reverse video.
+const FAKE_CURSOR_START = "\x1b_pi:fc\x07";
+const FAKE_CURSOR_END = "\x1b_pi:/fc\x07";
 
 /** Invert prompt text only. Leading/trailing space and box chrome stay unselected. */
-export function paintSelectedContent(line: string): string {
+export function paintSelectedContent(input: string): string {
+  // Pi turns the fake caret's closing marker into reverse-off, which would end the
+  // highlight at the caret. The caret cell is selected too, so paint it as plain text.
+  const line = input.replaceAll(FAKE_CURSOR_START, "").replaceAll(FAKE_CURSOR_END, "");
   const cells: Array<{ start: number; end: number; char: string }> = [];
 
   for (let index = 0; index < line.length;) {
@@ -65,8 +71,6 @@ export function paintSelectedContent(line: string): string {
   return `${before}${REVERSE_ON}${text}${REVERSE_OFF}${after}`;
 }
 
-// Pi 1.3+ editor caret is an APC fake-cursor pair; older builds used reverse video.
-const FAKE_CURSOR_START = "\x1b_pi:fc\x07";
 const CARET_CELL = /(?:\x1b_pi:c\x07)?\x1b_pi:fc\x07([\s\S]*?)\x1b_pi:\/fc\x07|\x1b\[7m([\s\S]*?)\x1b\[(?:0|27)m/;
 const IMAGE_TOKEN_TAIL = /^image[ -]\d+\]/;
 

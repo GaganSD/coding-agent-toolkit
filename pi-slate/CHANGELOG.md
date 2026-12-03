@@ -2,8 +2,14 @@
 
 ## Unreleased
 
-- `Esc` `Esc` no longer clears the prompt; use `Ctrl+A` then Backspace, or set a Clear prompt key in `/shortcuts`, where composer keys can now be changed or removed (#201).
-- Fix the Pi logo bleeding into the left gutter in Rex (#204).
+- Support Pi 1.8 (#212).
+- Remove: `Esc` `Esc` no longer clears the prompt; use select all + Backspace as usual (#201).
+- Composer key shortcuts are now configurable in `/shortcuts` (#201).
+- Fix the Pi logo bleeding into the gutter in Rex (#204).
+- Tighten the gap above the sidebar's MCP section.
+- Fix visual bug where select all didn't highlight the whole prompt.
+
+Thanks @Villoh and @matheusml for raising issues. Use `/slate bug` to report bugs or suggest features.
 
 ## 0.4.2
 
