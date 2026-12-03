@@ -291,6 +291,13 @@ test("clicking away from a paste token does not expand", () => {
   assert.equal(editor.getText(), "see [paste #1 +10 lines]");
 });
 
+test("paintSelectedContent keeps the highlight on past a caret mid-line", () => {
+  // Pi 1.8 renders the fake caret's end as reverse-off, which cut the select-all highlight at the caret.
+  const caret = "\x1b_pi:c\x07\x1b_pi:fc\x07T\x1b_pi:/fc\x07";
+  assert.equal(paintSelectedContent(`│ 3. ABCDEFGHIJKLMNOPQRS${caret}UWXYZ │`), "│ \x1b[7m3. ABCDEFGHIJKLMNOPQRS\x1b_pi:c\x07TUWXYZ\x1b[27m │");
+  assert.equal(paintSelectedContent(`│ (test 1)\x1b_pi:c\x07\x1b_pi:fc\x07 \x1b_pi:/fc\x07 │`), "│ \x1b[7m(test 1)\x1b[27m\x1b_pi:c\x07  │");
+});
+
 test("paintSelectedContent skips rails, the › prompt, and empty shelf rows", () => {
   assert.equal(paintSelectedContent("  hello\x1b[0m world  "), "  \x1b[7mhello\x1b[0m\x1b[7m world\x1b[27m  ");
   assert.equal(paintSelectedContent("│ hello world │"), "│ \x1b[7mhello world\x1b[27m │");
