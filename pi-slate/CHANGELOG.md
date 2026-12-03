@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clear the prompt with `Alt+C` instead of `Esc` `Esc`; composer keys can be changed or removed in `/shortcuts` (#201).
+
 ## 0.4.2
 
 - Add `/shortcuts` menu to assign keys to Slate actions.

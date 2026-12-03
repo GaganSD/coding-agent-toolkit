@@ -85,7 +85,7 @@ import { persistTheme, SLATE_NATIVE_THEME } from "./install-defaults.ts";
 import { slateTheme } from "./themes.ts";
 import { ensureUserTheme, installUserThemes } from "./user-theme.ts";
 import { selectSlateTheme } from "./theme-selector.ts";
-import { classifyKey, loadShortcutKeys, loadShortcuts, mergeShortcuts, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
+import { classifyKey, effectiveShortcutKeys, isComposerAction, loadShortcutKeys, loadShortcuts, mergeShortcuts, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
 import { openShortcutsPanel } from "./shortcuts-panel.ts";
 import { createCalloutPalette, decorateCallouts } from "./callouts.ts";
 
@@ -676,6 +676,11 @@ export default function piSlate(pi: ExtensionAPI): void {
           // A detached editor has no repaint left to deliver.
           activeEditor !== editor || !mountedContext() || !editorActive() || requestNecessaryRender(tui));
         selection.attach(activeEditor, {
+          keys: {
+            clear: effectiveShortcutKeys(config.shortcuts, "clear-prompt"),
+            copy: effectiveShortcutKeys(config.shortcuts, "copy-prompt"),
+            selectAll: effectiveShortcutKeys(config.shortcuts, "select-all"),
+          },
           copy: (text) => mountedContext() ? copyWithFeedback(tui, notify, text) : Promise.resolve(),
           requestRender: () => tui.requestRender(),
           onPasteUnavailable: () => diagnostics.fault("paste-preview", "Native paste tokens retained; the undo-aware range adapter is unavailable."),
@@ -1042,9 +1047,9 @@ export default function piSlate(pi: ExtensionAPI): void {
     sidebar: applyFocused, theme: pickTheme, pid: applyPid, "effort-border": applyEffortBorder, density: applyDensity, footer: applyFooter,
   };
   for (const { id, label } of SHORTCUT_ACTIONS) {
-    if (id === "prompts") continue;
+    if (id === "prompts" || isComposerAction(id)) continue;
     const key = configuredShortcut(id);
-    if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id] });
+    if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id as keyof typeof shortcutHandlers] });
   }
 
   const pickShortcuts = async (ctx: ExtensionCommandContext): Promise<void> => {

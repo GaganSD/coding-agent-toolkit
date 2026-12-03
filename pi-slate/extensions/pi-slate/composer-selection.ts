@@ -1,8 +1,8 @@
 import {
   decodeKittyPrintable,
   isKeyRelease,
-  isKeyRepeat,
   matchesKey,
+  type KeyId,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
@@ -21,7 +21,14 @@ export type ComposerSelectionEditor = {
   selectionActive?: boolean;
 };
 
+export type ComposerSelectionKeys = {
+  clear: readonly string[];
+  copy: readonly string[];
+  selectAll: readonly string[];
+};
+
 export type ComposerSelectionOptions = {
+  keys?: ComposerSelectionKeys;
   copy?(text: string): void | Promise<void>;
   requestRender?(): void;
   onCopyError?(error: unknown): void;
@@ -52,12 +59,14 @@ type InstalledEditor = {
   deactivate(): void;
 };
 
-const SELECT_ALL = ["ctrl+a", "super+a", "ctrl+shift+a"] as const;
-const COPY = ["ctrl+c", "super+c", "ctrl+shift+c"] as const;
-const CLEAR = ["escape"] as const;
+export const COMPOSER_DEFAULT_KEYS = {
+  clear: ["alt+c"],
+  copy: ["ctrl+c", "super+c", "ctrl+shift+c"],
+  selectAll: ["ctrl+a", "super+a", "ctrl+shift+a"],
+} as const;
 const DELETE_SELECTION = ["backspace", "delete", "shift+backspace", "shift+delete"] as const;
 const NEWLINE_REPLACES_SELECTION = ["shift+enter", "ctrl+j"] as const;
-export const COMPOSER_SELECTION_KEYS = [...SELECT_ALL, ...COPY, ...CLEAR, ...DELETE_SELECTION, ...NEWLINE_REPLACES_SELECTION];
+export const COMPOSER_SELECTION_KEYS = [...DELETE_SELECTION, ...NEWLINE_REPLACES_SELECTION];
 
 function isPrintable(data: string): boolean {
   return data.length > 0 && !/[\x00-\x1f\x7f]/.test(data);
@@ -175,20 +184,18 @@ function cursorInRevealed(item: RevealedPaste, cursor: { line: number; col: numb
 export class ComposerSelectionController {
   private installed?: InstalledEditor;
   private selected = false;
-  private escapeArmedText?: string;
-  private escapeArmedAt = 0;
   private revision = 0;
   private revealed: RevealedPaste[] = [];
   private revealedText?: string;
-  private readonly now: () => number;
-
-  constructor(now: () => number = Date.now) {
-    this.now = now;
-  }
 
   attach(editor: ComposerSelectionEditor, options: ComposerSelectionOptions = {}): void {
     this.dispose();
 
+    const keys = {
+      clear: options.keys?.clear ?? COMPOSER_DEFAULT_KEYS.clear,
+      copy: options.keys?.copy ?? COMPOSER_DEFAULT_KEYS.copy,
+      selectAll: options.keys?.selectAll ?? COMPOSER_DEFAULT_KEYS.selectAll,
+    };
     const pasteable = editor as unknown as PasteableEditor;
     const originalHandleInput = editor.handleInput;
     const originalHandleMouse = editor.handleMouse;
@@ -205,16 +212,12 @@ export class ComposerSelectionController {
     const collapse = (): void => {
       setSelected(false);
     };
-    const disarmEscape = (): void => {
-      this.escapeArmedText = undefined;
-    };
     const clearRevealed = (): void => {
       this.revealed = [];
       this.revealedText = undefined;
     };
     const clearInteraction = (): void => {
       collapse();
-      disarmEscape();
       this.revision += 1;
     };
     const copyPrompt = (): void => {
@@ -262,45 +265,23 @@ export class ComposerSelectionController {
 
     const handleInput = (data: string): void => {
       if (disposed) { originalHandleInput.call(editor, data); return; }
-      if (CLEAR.some(key => matchesKey(data, key))) {
+      if (keys.clear.some(key => matchesKey(data, key as KeyId))) {
         if (isKeyRelease(data)) return;
-        if (isKeyRepeat(data)) {
-          if (this.escapeArmedText !== undefined && editor.getText() !== this.escapeArmedText) disarmEscape();
-          originalHandleInput.call(editor, data);
-          return;
-        }
-
-        const text = editor.getText();
-        if (
-          this.escapeArmedText !== undefined
-          && this.now() - this.escapeArmedAt <= 500
-          && text === this.escapeArmedText
-          && text.length > 0
-        ) {
+        if (editor.getText().length > 0) {
           editor.setText("");
           collapse();
-          disarmEscape();
           return;
         }
-
-        collapse();
-        this.revision += 1;
-        originalHandleInput.call(editor, data);
-        const after = editor.getText();
-        this.escapeArmedText = after === text && after.length > 0 ? after : undefined;
-        this.escapeArmedAt = this.now();
-        return;
       }
 
       this.revision += 1;
-      disarmEscape();
-      if (SELECT_ALL.some(key => matchesKey(data, key))) {
+      if (keys.selectAll.some(key => matchesKey(data, key as KeyId))) {
         setSelected(editor.getText().length > 0);
         return;
       }
 
       // Ctrl+C is Pi's app.clear. Never let it wipe a non-empty prompt.
-      if (COPY.some(key => matchesKey(data, key)) && editor.getText().length > 0) {
+      if (keys.copy.some(key => matchesKey(data, key as KeyId)) && editor.getText().length > 0) {
         copyPrompt();
         return;
       }
@@ -345,10 +326,7 @@ export class ComposerSelectionController {
 
     const render = (width: number): string[] => {
       if (disposed) return originalRender.call(editor, width);
-      if (editor.focused === false) {
-        collapse();
-        disarmEscape();
-      }
+      if (editor.focused === false) collapse();
       const lines = originalRender.call(editor, width);
       if (editor.selectionActive !== undefined || !this.selected || lines.length < 3 || editor.isShowingAutocomplete()) {
         return lines;
@@ -363,7 +341,6 @@ export class ComposerSelectionController {
       ? (text: string): void => {
         if (disposed) { originalHandlePaste.call(editor, text); return; }
         this.revision += 1;
-        disarmEscape();
         clearRevealed();
         if (this.selected) {
           editor.setText("");
@@ -377,7 +354,6 @@ export class ComposerSelectionController {
       ? (text: string): void => {
         if (disposed) { originalInsertTextAtCursor.call(editor, text); return; }
         this.revision += 1;
-        disarmEscape();
         if (this.selected) {
           editor.setText("");
           collapse();
@@ -463,7 +439,6 @@ export class ComposerSelectionController {
     }
     this.installed = undefined;
     this.selected = false;
-    this.escapeArmedText = undefined;
     this.revealed = [];
     this.revealedText = undefined;
     this.revision += 1;

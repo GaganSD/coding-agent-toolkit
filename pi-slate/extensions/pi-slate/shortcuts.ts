@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getKeybindings, isKittyProtocolActive, Key, matchesKey, setKittyProtocolActive, TUI_KEYBINDINGS, type Keybinding, type KeyId } from "@earendil-works/pi-tui";
-import { COMPOSER_SELECTION_KEYS } from "./composer-selection.ts";
+import { COMPOSER_DEFAULT_KEYS, COMPOSER_SELECTION_KEYS } from "./composer-selection.ts";
 import { IMAGE_EDITOR_BINDINGS } from "./image-placeholders.ts";
 
 const MODIFIERS = ["ctrl", "shift", "alt", "super"] as const;
@@ -29,9 +29,35 @@ export const SHORTCUT_ACTIONS = [
   { id: "effort-border", section: "Display", label: "Effort border", detail: "Colors the composer border by effort.", command: "/slate effort-border" },
   { id: "density", section: "Display", label: "Spacing", detail: "Switches comfortable or compact spacing.", command: "/slate density" },
   { id: "footer", section: "Display", label: "Composer details", detail: "Switches standard or minimal composer details.", command: "/slate footer" },
+  { id: "clear-prompt", section: "Composer", label: "Clear prompt", detail: "Clears the prompt.", command: undefined },
+  { id: "copy-prompt", section: "Composer", label: "Copy prompt", detail: "Copies the prompt.", command: undefined },
+  { id: "select-all", section: "Composer", label: "Select all", detail: "Selects the prompt.", command: undefined },
 ] as const;
 export type ShortcutActionId = typeof SHORTCUT_ACTIONS[number]["id"];
 export type SlateShortcuts = Partial<Record<ShortcutActionId, SlateShortcut>>;
+const COMPOSER_DEFAULTS: Partial<Record<ShortcutActionId, readonly string[]>> = {
+  "clear-prompt": COMPOSER_DEFAULT_KEYS.clear,
+  "copy-prompt": COMPOSER_DEFAULT_KEYS.copy,
+  "select-all": COMPOSER_DEFAULT_KEYS.selectAll,
+};
+export const isComposerAction = (id: ShortcutActionId): boolean => Object.hasOwn(COMPOSER_DEFAULTS, id);
+
+/** Keys an action currently holds: explicit config, or an unmodified composer default minus explicit bindings. */
+export function effectiveShortcutKeys(shortcuts: SlateShortcuts | undefined, id: ShortcutActionId): string[] {
+  const shortcut = shortcuts?.[id];
+  if (shortcut === false) return [];
+  if (typeof shortcut === "string") return [shortcut];
+  const defaults = COMPOSER_DEFAULTS[id];
+  if (!defaults) return [];
+  const explicit = SHORTCUT_ACTIONS.flatMap(({ id: other }) => {
+    const bound = shortcuts?.[other];
+    return typeof bound === "string" ? [bound] : [];
+  });
+  return defaults.filter(key => {
+    const chord = chordParts(key);
+    return chord !== undefined && !explicit.some(bound => sameChord(chord, bound));
+  });
+}
 
 export const shortcutLabel = (key: string) =>
   key.replace(/(^|\+)super(?=\+)/gi, "$1Cmd/Win").replace(/(^|\+)[a-z]/g, part => part.toUpperCase());
@@ -134,13 +160,19 @@ export function loadShortcuts(value: unknown): SlateShortcuts | undefined {
   const raw = shortcutObject(value), shortcuts: SlateShortcuts = {};
   for (const { id } of SHORTCUT_ACTIONS) {
     const shortcut = parseShortcut(raw[id]);
-    if (shortcut !== undefined) shortcuts[id] = shortcut && shortcutOwners(shortcut, id, shortcuts).length ? false : shortcut;
+    if (shortcut === undefined) continue;
+    shortcuts[id] = shortcut;
+    if (shortcut && shortcutOwners(shortcut, id, shortcuts).length) shortcuts[id] = false;
   }
   return Object.keys(shortcuts).length ? shortcuts : undefined;
 }
 
 export const changedShortcuts = (initial: SlateShortcuts | undefined, draft: SlateShortcuts) =>
-  SHORTCUT_ACTIONS.filter(({ id }) => shortcutKey(initial, id) !== shortcutKey(draft, id)).map(({ id }) => id);
+  SHORTCUT_ACTIONS.filter(({ id }) => {
+    if (initial?.[id] === draft[id]) return false;
+    // Missing means the composer default; false means off, so that distinction must be saved.
+    return isComposerAction(id) || shortcutKey(initial, id) !== shortcutKey(draft, id);
+  }).map(({ id }) => id);
 
 function clearDuplicateShortcuts(raw: Record<string, unknown>): SlateShortcuts | undefined {
   const unique = loadShortcuts(raw);
@@ -157,7 +189,9 @@ export function mergeShortcuts(value: unknown, initial: SlateShortcuts | undefin
   for (const id of changed) {
     const current = shortcutKey(disk, id), wanted = parseShortcut(draft[id]) || undefined;
     // Refuse divergent edits to the same action; identical edits can merge.
-    if (current !== shortcutKey(initial, id) && current !== wanted) {
+    const currentState = isComposerAction(id) ? disk?.[id] : current;
+    const initialState = isComposerAction(id) ? initial?.[id] : shortcutKey(initial, id);
+    if (currentState !== initialState && current !== wanted) {
       return refuse(`${SHORTCUT_ACTIONS.find(action => action.id === id)!.label} changed in another session`);
     }
     if (draft[id] === undefined) delete raw[id];
@@ -271,13 +305,22 @@ export function shortcutStatus(result: KeyClassification): string {
   }
 }
 
-function shortcutOwners(key: string, actionId: ShortcutActionId | undefined, draft: SlateShortcuts, data?: string): ShortcutActionId[] {
+function shortcutOwners(key: string, actionId: ShortcutActionId | undefined, draft: SlateShortcuts, data?: string, ownsEditor = true): ShortcutActionId[] {
   const chord = chordParts(key);
   if (!chord) return [];
-  return SHORTCUT_ACTIONS.map(({ id }) => id).filter(id => {
+  const explicit = SHORTCUT_ACTIONS.filter(({ id }) => {
     const bound = shortcutKey(draft, id);
     return id !== actionId && bound !== undefined && sameChord(chord, bound, data);
-  });
+  }).map(({ id }) => id);
+  if (explicit.length) return explicit;
+  // An explicit binding, including the action being edited, wins over a composer default.
+  if (actionId !== undefined) {
+    const own = shortcutKey(draft, actionId);
+    if (own !== undefined && sameChord(chord, own, data)) return [];
+  }
+  if (!ownsEditor) return [];
+  return SHORTCUT_ACTIONS.filter(({ id }) => id !== actionId && isComposerAction(id) && shortcutKey(draft, id) === undefined
+    && effectiveShortcutKeys(draft, id).some(bound => sameChord(chord, bound, data))).map(({ id }) => id);
 }
 
 function matchingPiBindings(chord: Chord, keys?: ShortcutKeys, data?: string): string[] {
@@ -295,15 +338,16 @@ export function classifyKey(value: string, { id, draft, keys, ownsEditor, data }
   }
   if (!(data === undefined ? chordInputs(chord) : [data]).some(raw => matchesKey(raw, chord.key))) return { kind: "unsupported" };
   if (sameChord(chord, "shift+ctrl+d", data)) return { kind: "global" };
+  const composer = id !== undefined && isComposerAction(id);
   const bindings = matchingPiBindings(chord, keys, data);
   const description = (id: string) => keys?.getDefinition(id as Keybinding)?.description ?? id;
   const reserved = bindings.find(id => RESERVED.has(id));
-  if (reserved) return { kind: "reserved", description: description(reserved) };
+  if (reserved && !composer) return { kind: "reserved", description: description(reserved) };
   if (EDITING_KEYS.some(key => sameChord(chord, key, data))) return { kind: "editing" };
   if (bindings.some(isViewport)) return { kind: "viewport" };
   if (ownsEditor && (IMAGE_EDITOR_BINDINGS.some(id => bindings.includes(id))
     || COMPOSER_SELECTION_KEYS.some(key => sameChord(chord, key, data)))) return { kind: "editor" };
-  const owners = draft ? shortcutOwners(chord.key, id, draft, data) : [];
+  const owners = draft ? shortcutOwners(chord.key, id, draft, data, ownsEditor) : [];
   const key = chord.key;
   return owners.length ? { kind: "moved", key, owners } : bindings.length
     ? { kind: "pi", key, description: description(bindings[0]!) } : { kind: "free", key };

@@ -644,7 +644,7 @@ test("all bound actions register; density and footer keys toggle immediately", a
 });
 
 test("registration skips reserved aliases, Pi remaps, viewport and Slate editor keys", async t => {
-  const shortcuts = { sidebar: "ctrl+[", prompts: "ctrl+m", theme: "ctrl+shift+p", pid: "f8", "effort-border": "ctrl+home", density: "ctrl+a", footer: "f2" };
+  const shortcuts = { sidebar: "ctrl+[", prompts: "ctrl+m", theme: "ctrl+shift+p", pid: "f8", "effort-border": "ctrl+home", density: "ctrl+b", footer: "f2" };
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ cycleModelBackward: "shift+ctrl+p", "app.thinking.toggle": ["f8"] }));
   });
@@ -652,7 +652,7 @@ test("registration skips reserved aliases, Pi remaps, viewport and Slate editor 
   for (const raw of ["\r", "\x1b"]) assert(!f.shortcuts.some(key => matchesKey(raw, key as KeyId)), "reserved input must not trigger Slate");
   assert(f.notices.some(notice => notice.includes("prompts (Ctrl+M): Reserved by Pi")));
   assert(f.notices.some(notice => notice.includes("effort-border (Ctrl+Home): Used by Pi's viewport")));
-  assert(f.notices.some(notice => notice.includes("density (Ctrl+A): Used by Slate's editor")));
+  assert(f.notices.some(notice => notice.includes("density (Ctrl+B): Used by Slate's editor")));
 });
 
 test("load-time registration skips editing keys, unsupported chords, global keys and Kitty symbol aliases", async t => {
@@ -736,9 +736,9 @@ test("unbinding a duplicate winner does not resurrect hidden owners on reload", 
 });
 
 for (const [name, initial, disk, prepare, edit, reason] of [
-  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, ["\x1b[A", shortcutRight, shortcutEnter], f2Input, "F2 is now used by Toggle sidebar"],
+  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], f2Input, "F2 is now used by Toggle sidebar"],
   ["a newer binding later in catalog order", {}, { footer: "f2" }, [shortcutRight, shortcutEnter], f2Input, "F2 is now used by Composer details"],
-  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, ["\x1b[A", shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
+  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
   ["unbinding an action edited since opening", { sidebar: "f8" }, { sidebar: "f3" }, [shortcutDel], shortcutDel, "Toggle sidebar changed in another session"],
 ] as const) {
   test("shortcuts auto-save refuses " + name, async t => {
@@ -834,7 +834,7 @@ test("two panels closed while Pi is busy share a single wait and reload", async 
   driveShortcuts(t, f, panel => sendShortcut(panel, ...input));
   const first = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
-  input = ["\x1b[A", shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
+  input = ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
   const second = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f7" });
@@ -872,7 +872,7 @@ test("idle arriving while a second shortcuts panel is open defers reload until i
   idle();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reload.mock.callCount(), 0);
-  sendShortcut(panels[1]!, "\x1b[A", shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
+  sendShortcut(panels[1]!, "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
   await Promise.all([first, second]);
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f8" });
   assert.equal(wait.mock.callCount(), 1);

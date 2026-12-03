@@ -2,7 +2,7 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY } from "./picker-frame.ts";
 import { aligned, cycle, focusRow, footerHints, moveAction, panelAction, priorityLines, rightAlign, sectionedViewport, selectionKeys, type PanelAction, type SelectionKeys } from "./panel-focus.ts";
-import { canonicalKey, changedShortcuts, classifyKey, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type KeyClassification, type RecordedShortcut, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
+import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, isComposerAction, SHORTCUT_ACTIONS, shortcutLabel, shortcutStatus, type KeyClassification, type RecordedShortcut, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
 
 type Options = { ownsEditor: boolean };
 type PanelKeys = Pick<KeybindingsManager, "getDefinition" | "getKeys" | "getResolvedBindings" | "getUserBindings" | "matches">;
@@ -57,11 +57,13 @@ export class ShortcutsPanel implements Component {
   }
 
   private get action() { return SHORTCUT_ACTIONS[this.selected]!; }
-  private get key() { return shortcutKey(this.bindings, this.action.id); }
+  private get key() { return effectiveShortcutKeys(this.bindings, this.action.id)[0]; }
   private get right() { return this.mode.kind !== "list"; }
   private get recording() { return this.mode.kind === "recording"; }
   private get removing() { return this.removal; }
-  private get disabled() { return this.action.id === "prompts" && !this.opts.ownsEditor; }
+  private get disabled() {
+    return (this.action.id === "prompts" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
+  }
 
   finish(): void {
     if (this.closed) return;
@@ -174,10 +176,11 @@ export class ShortcutsPanel implements Component {
     const pending = this.removing;
 
     if (this.recording) return [
-      panelAction(this.controls.cancel, "Cancel", 0, data => this.controls.matchesCancel(data), () => {
-        this.mode = { kind: "detail", option: "record" };
-        this.message = undefined;
-      }),
+      panelAction(this.controls.cancel, "Cancel", 0,
+        data => this.controls.matchesCancel(data) && !matchesKey(data, "ctrl+c"), () => {
+          this.mode = { kind: "detail", option: "record" };
+          this.message = undefined;
+        }),
       panelAction("—", "", 9, () => true, data => this.recordInput(data)),
     ];
 
@@ -268,7 +271,7 @@ export class ShortcutsPanel implements Component {
 
   handleInput(data: string): void {
     if (this.closed || isKeyRelease(data) || isKeyRepeat(data)) return;
-    if (matchesKey(data, "ctrl+c")) { this.finish(); return; }
+    if (!this.recording && matchesKey(data, "ctrl+c")) { this.finish(); return; }
     const action = this.actionTable().find(candidate => candidate.matches(data));
     if (action) action.run(data);
     else if (this.removal) this.removal = undefined;
@@ -342,13 +345,13 @@ export class ShortcutsPanel implements Component {
     const hints = footerHints(th, actions, inner);
     const list = (columns: number, rows: number) => {
       const keyWidth = Math.min(
-        Math.max(3, ...SHORTCUT_ACTIONS.map(action => shortcutKey(this.bindings, action.id)).filter((value): value is string => !!value).map(value => visibleWidth(shortcutLabel(value)) + 2)),
+        Math.max(3, ...SHORTCUT_ACTIONS.map(action => effectiveShortcutKeys(this.bindings, action.id)[0]).filter((value): value is string => !!value).map(value => visibleWidth(shortcutLabel(value)) + 2)),
         Math.max(3, columns - 2 - 8),
       );
       return sectionedViewport(th, "Actions", SHORTCUT_ACTIONS, this.selected, columns, rows, (action, index) => {
         const selected = index === this.selected;
         const recording = selected && this.recording;
-        const bound = recording ? undefined : shortcutKey(this.bindings, action.id);
+        const bound = recording ? undefined : effectiveShortcutKeys(this.bindings, action.id)[0];
         const keyText = recording ? th.fg("warning", "●") : bound ? shortcutLabel(bound) : th.fg("muted", "—");
         const padded = ` ${rightAlign(keyText, Math.max(0, keyWidth - 2))} `;
         const keyCell = bound && !selected && !recording
@@ -361,7 +364,7 @@ export class ShortcutsPanel implements Component {
       const statusWidth = Math.min(maxStatusWidth, Math.max(8, columns - 2 - 2 - 16));
       const titleLine = th.style(this.action.label, { fg: "accent", bold: true });
       const description = wrapTextWithAnsi(th.fg("text", this.action.detail), columns);
-      const command = th.fg("dim", this.action.command);
+      const command = this.action.command ? th.fg("dim", this.action.command) : "";
       const fieldLabel = `Shortcut  ${this.bindingChip(th)}`;
       const field = this.recording && visibleWidth(fieldLabel) > columns
         ? focusRow(th, `${BADGES.recording.glyph ?? "◌"} Press a key…`, true, true, columns)
