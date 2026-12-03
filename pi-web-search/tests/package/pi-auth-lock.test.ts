@@ -32,7 +32,6 @@ test("symlinked auth coordinates with Pi's real FileAuthStorageBackend", async (
 	await ready;
 	let pending: ReturnType<typeof storeApiKey>;
 	try {
-		assert.ok((await lstat(`${target}.lock`)).isDirectory());
 		pending = storeApiKey("parallel", "fixture-parallel", path);
 		assert.equal(await Promise.race([pending.then(() => true), sleep(100, false)]), false);
 	} finally { release(); await refresh; }

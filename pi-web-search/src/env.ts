@@ -260,7 +260,7 @@ async function mutateAuth(
 ): Promise<boolean> {
 	signal?.throwIfAborted();
 	const path = authPath ?? defaultAuthPath();
-	// Pi 1.6+ locks the resolved target; older hosts lock next to the supplied path.
+	// Lock both the logical path and its resolved target because hosts differ on which one they lock.
 	const logical = join(await resolveWriteTarget(dirname(path)), basename(path));
 	const target = await resolveWriteTarget(path);
 	const [first, second] = [...new Set([logical, target])].sort();
