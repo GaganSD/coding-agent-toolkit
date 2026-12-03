@@ -47,6 +47,7 @@ test("shortcuts uses the picker geometry at wide, stacked, and tiny sizes", () =
   assert.match(f.render(), /Actions 1\/10\s+│ Toggle sidebar/);
   assert.match(f.render(), /› Toggle sidebar\s+F8\s+│/);
   assert.match(f.render(58), /Shortcut\s+\[ F8 \]/);
+  assert.match(f.render(58), /│ ─{54} │/);
   f.terminal.rows = 15;
   assert.match(f.render(58), /Actions 1\/10 ↓\d/);
   assert.match(f.render(18), /Slate shortcuts/);
@@ -137,8 +138,8 @@ test("left list has no health glyph and keycaps share one right-aligned column",
 test("status column stays fixed when the selected action changes", () => {
   const f = fixture({ sidebar: "f8" });
   const statusStart = () => {
-    const line = pane(f, 100).find(cell => cell.includes("Record shortcut"))!;
-    const match = line.match(/[●○▲✕↺◌]/)!;
+    const line = pane(f, 100).find(cell => /^\s*[●○▲✕↺]/.test(cell))!;
+    const match = line.match(/[●○▲✕↺]/)!;
     return visibleWidth(line.slice(0, match.index));
   };
   const first = statusStart();
@@ -174,18 +175,39 @@ test("plain F1, F5 and F12 are bindable and record legacy function-key sequences
 test("composer rows show effective default keys in the list and detail", () => {
   const f = fixture();
   const text = stripVTControlCharacters(f.render());
-  assert.match(text, /Clear prompt\s+Alt\+C/);
+  assert.match(text, /Clear prompt\s+—/);
   assert.match(text, /Copy prompt\s+Ctrl\+C/);
   assert.match(text, /Select all\s+Ctrl\+A/);
   f.input(down, down, down, down, down, down, down, right);
+  const detail = f.render(58);
+  assert.match(detail, /Shortcut\s+Not set/);
+  assert.match(detail, /○ Not set/);
+  assert.match(detail, /Clears the prompt/);
+  assert.doesNotMatch(detail, /Remove shortcut/);
+  f.input(enter, "\x1bc");
+  assert.deepEqual(f.saved, [{ "clear-prompt": "alt+c" }]);
   assert.match(f.render(58), /Shortcut\s+\[ Alt\+C \]/);
-  assert.match(f.render(58), /Clears the prompt/);
+});
+
+test("composer defaults show Ready but recording a Pi binding warns", () => {
+  const f = fixture();
+  f.input(up, right);
+  const detail = () => pane(f, 100).join("\n");
+  assert.match(detail(), /● Ready/);
+  assert.doesNotMatch(detail(), /Replaces Pi/);
+  assert.match(detail(), /Record shortcut\s*\n/);
+  f.input(enter);
+  assert.match(detail(), /Record shortcut\s+◌ Press a key…/);
+  f.input("\x01");
+  assert.deepEqual(f.saved, [{ "select-all": "ctrl+a" }]);
+  assert.match(detail(), /▲ Replaces Pi's Move to line start/);
+  assert.match(detail(), /Record shortcut\s*\n/);
 });
 
 test("removing a composer default saves false", () => {
   const f = fixture();
-  f.input(down, down, down, down, down, down, down, right, del, del);
-  assert.deepEqual(f.saved, [{ "clear-prompt": false }]);
+  f.input(up, right, del, del);
+  assert.deepEqual(f.saved, [{ "select-all": false }]);
   assert.match(f.render(), /Not set/);
 });
 
@@ -203,7 +225,7 @@ test("Ctrl+C is recorded for Copy prompt while recording", () => {
 test("composer rows need the editor surface", () => {
   const f = fixture(undefined, false);
   f.input(down, down, down, down, down, down, down, right);
-  assert.match(f.render(), /Needs editor/);
+  assert.match(pane(f).join("\n"), /Record shortcut\s*\n/);
   assert.match(f.render(), /Needs the editor surface/);
   f.input(enter);
   assert.doesNotMatch(f.render(), /Press a key…/);
@@ -454,7 +476,7 @@ test("removal confirmation marks Remove, not Record", () => {
   f.terminal.rows = 30;
   f.input(right, del);
   const lines = f.panel.render(100);
-  assert.match(lines.find(line => line.includes("Record shortcut"))!, /● Ready/);
+  assert.match(lines.find(line => line.includes("Record shortcut"))!, /Record shortcut\s+│$/);
   assert.match(lines.find(line => line.includes("Remove shortcut"))!, /▲ Confirm/);
 });
 
@@ -541,7 +563,7 @@ test("tiny disabled detail keeps its blocking status beside the saved reminder",
   f.input(esc, down, right);
   f.terminal.rows = 6;
   const text = f.render(26);
-  assert.match(text, /Needs editor/);
+  assert.match(text, /Needs the editor surface/);
   assert.match(text, /✓ Saved — applies/);
 });
 
@@ -885,7 +907,6 @@ test("narrow terminals keep the active label and recording prompt", () => {
 test("recording prompts requires the editor surface", () => {
   const f = fixture(undefined, false);
   f.input(down, right, enter, f2);
-  assert.match(f.render(), /✕ Needs editor/);
   assert.match(f.render(), /✕ Needs the editor surface/);
   assert.doesNotMatch(f.render(), /F2|Press a key…/);
 });
@@ -939,7 +960,7 @@ test("tiny terminals keep the active choice, input and status before the title",
   const rightText = f.render(50);
   assert.match(rightText, /Toggle sidebar/);
   assert.match(rightText, /Shortcut\s+\[ F8 \]/);
-  assert.match(rightText, /› Record shortcut\s+● Ready/);
+  assert.match(rightText, /› Record shortcut[^\S\n]*\n● Ready/);
   assert.match(rightText, /↑↓/);
   f.terminal.rows = 5;
   assert.match(f.render(50), /Record shortcut/);

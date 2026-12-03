@@ -40,8 +40,10 @@ export function pickerBody(th: Theme, width: number, inner: number, rows: number
     const a = first(left, rows), b = second(right, rows);
     return a.map((line, i) => line + th.fg("border", " │ ") + b[i]!);
   }
-  const top = Math.ceil(rows / 2);
-  return [...first(inner, top), ...second(inner, rows - top)];
+  // The divider row comes out of the first pane so the second keeps its rows.
+  const bottom = Math.floor(rows / 2), divider = rows >= 7;
+  const top = rows - bottom - (divider ? 1 : 0);
+  return [...first(inner, top), ...(divider ? [th.fg("border", "─".repeat(inner))] : []), ...second(inner, bottom)];
 }
 
 export function framedPicker(th: Theme, width: number, title: string, body: string[], footer: string[],

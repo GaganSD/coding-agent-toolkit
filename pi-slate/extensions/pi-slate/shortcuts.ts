@@ -293,7 +293,7 @@ export type KeyClassification = { kind: "reserved"; description: string }
 export function shortcutStatus(result: KeyClassification): string {
   switch (result.kind) {
     case "free": return "Ready";
-    case "pi": return `Also bound in Pi: ${result.description}`;
+    case "pi": return `Replaces Pi's ${result.description}`;
     case "reserved": return `Reserved by Pi: ${result.description}`;
     case "viewport": return "Used by Pi's viewport";
     case "editor": return "Used by Slate's editor";

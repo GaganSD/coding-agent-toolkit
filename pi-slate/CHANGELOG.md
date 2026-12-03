@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Clear the prompt with `Alt+C` instead of `Esc` `Esc`; composer keys can be changed or removed in `/shortcuts` (#201).
+- `Esc` `Esc` no longer clears the prompt; use `Ctrl+A` then Backspace, or set a Clear prompt key in `/shortcuts`, where composer keys can now be changed or removed (#201).
 
 ## 0.4.2
 

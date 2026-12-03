@@ -69,20 +69,18 @@ test("loadShortcuts parses every catalog action and drops unknown or invalid val
 });
 
 test("composer actions use defaults unless explicitly set", () => {
-  assert.deepEqual(effectiveShortcutKeys(undefined, "clear-prompt"), ["alt+c"]);
+  assert.deepEqual(effectiveShortcutKeys(undefined, "clear-prompt"), []);
   assert.deepEqual(effectiveShortcutKeys({}, "copy-prompt"), ["ctrl+c", "super+c", "ctrl+shift+c"]);
   assert.deepEqual(effectiveShortcutKeys({}, "select-all"), ["ctrl+a", "super+a", "ctrl+shift+a"]);
-  assert.deepEqual(effectiveShortcutKeys({ "clear-prompt": false }, "clear-prompt"), []);
+  assert.deepEqual(effectiveShortcutKeys({ "select-all": false }, "select-all"), []);
   assert.deepEqual(effectiveShortcutKeys({ "copy-prompt": "f2" }, "copy-prompt"), ["f2"]);
   assert.deepEqual(effectiveShortcutKeys({ sidebar: "f8" }, "sidebar"), ["f8"]);
   assert.deepEqual(effectiveShortcutKeys(undefined, "sidebar"), []);
 });
 
 test("explicit bindings drop composer default keys", () => {
-  assert.deepEqual(effectiveShortcutKeys({ sidebar: "alt+c" }, "clear-prompt"), []);
   assert.deepEqual(effectiveShortcutKeys({ sidebar: "ctrl+c" }, "copy-prompt"), ["super+c", "ctrl+shift+c"]);
   assert.deepEqual(effectiveShortcutKeys({ theme: "ctrl+a" }, "select-all"), ["super+a", "ctrl+shift+a"]);
-  assert.deepEqual(effectiveShortcutKeys({ "clear-prompt": false, sidebar: "alt+c" }, "clear-prompt"), []);
 });
 
 test("composer actions round-trip disabled values", () => {
@@ -96,8 +94,8 @@ test("composer off values merge and moves save the previous default owner as fal
   assert.deepEqual(changedShortcuts(undefined, { "clear-prompt": false }), ["clear-prompt"]);
   assert.deepEqual(mergeShortcuts({}, undefined, { "clear-prompt": false }), { raw: { "clear-prompt": false } });
   assert.deepEqual(
-    mergeShortcuts({}, undefined, { "clear-prompt": false, sidebar: "alt+c" }, { id: "sidebar", key: "alt+c", data: "\x1bc" }),
-    { raw: { "clear-prompt": false, sidebar: "alt+c" } },
+    mergeShortcuts({}, undefined, { "select-all": false, sidebar: "ctrl+a" }, { id: "sidebar", key: "ctrl+a", data: "\x01" }),
+    { raw: { "select-all": false, sidebar: "ctrl+a" } },
   );
 });
 
@@ -124,13 +122,10 @@ test("composer keys are allowed in Pi and default keys move from composer action
     kind: "pi", key: "ctrl+c", description: "Copy selection",
   });
   assert.equal(classifyKey("ctrl+a", { id: "select-all", keys }).kind, "pi");
-  assert.deepEqual(classifyKey("alt+c", { id: "sidebar", draft: {} }), {
-    kind: "moved", key: "alt+c", owners: ["clear-prompt"],
-  });
   assert.deepEqual(classifyKey("ctrl+a", { id: "theme", draft: {} }), {
     kind: "moved", key: "ctrl+a", owners: ["select-all"],
   });
-  assert.equal(classifyKey("alt+c", { id: "sidebar", draft: {}, ownsEditor: false }).kind, "free");
+  assert.equal(classifyKey("ctrl+a", { id: "theme", draft: {}, ownsEditor: false }).kind, "free");
 });
 
 test("loadShortcuts keeps the first effective chord in catalog order", () => {

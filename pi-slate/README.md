@@ -109,10 +109,9 @@ These work when `editor` is selected.
 | Scroll a long prompt | Mouse wheel over the composer |
 | Replace or drop a large prompt | `Ctrl+A` then Backspace |
 | Submit selected prompt | `Enter` |
-| Clear the prompt | `Alt+C` (`Option+C` on macOS; the terminal must send Option as Meta) |
 | Expand or collapse a paste | Click the `[paste #N]` token |
 
-Change or remove these keys in `/shortcuts`.
+Change or remove these keys in `/shortcuts`, or add one to clear the prompt.
 
 ## Commands
 

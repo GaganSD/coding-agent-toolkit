@@ -100,9 +100,9 @@ class FakeEditor implements ComposerSelectionEditor {
   }
 }
 
-function attach(editor: FakeEditor): ComposerSelectionController {
+function attach(editor: FakeEditor, options: Parameters<ComposerSelectionController["attach"]>[1] = {}): ComposerSelectionController {
   const selection = new ComposerSelectionController();
-  selection.attach(editor, {});
+  selection.attach(editor, options);
   return selection;
 }
 
@@ -193,9 +193,9 @@ test("Enter, Tab, and Ctrl+D keep selected text and pass through", () => {
   }
 });
 
-test("Alt+C clears a non-empty prompt in one press", () => {
+test("Alt+C clears a non-empty prompt in one press when configured", () => {
   const editor = new FakeEditor("hello");
-  attach(editor);
+  attach(editor, { keys: { clear: ["alt+c"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
 
   editor.handleInput("\x1bc");
 
@@ -204,9 +204,9 @@ test("Alt+C clears a non-empty prompt in one press", () => {
   assert.deepEqual(editor.inputCalls, []);
 });
 
-test("Alt+C on an empty prompt reaches Pi", () => {
+test("configured Alt+C on an empty prompt reaches Pi", () => {
   const editor = new FakeEditor("");
-  attach(editor);
+  attach(editor, { keys: { clear: ["alt+c"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
 
   editor.handleInput("\x1bc");
 
@@ -226,7 +226,7 @@ test("Escape always reaches Pi and never clears", () => {
   assert.deepEqual(editor.inputCalls, ["\x1b", "\x1b"]);
 });
 
-test("custom clear keys work and replace the default", () => {
+test("custom clear keys only clear on the configured key", () => {
   const editor = new FakeEditor("hello");
   const selection = new ComposerSelectionController();
   selection.attach(editor, { keys: { clear: ["f2"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
@@ -241,10 +241,9 @@ test("custom clear keys work and replace the default", () => {
   selection.dispose();
 });
 
-test("an empty clear key list leaves the key to Pi", () => {
+test("without a configured clear key, Alt+C reaches Pi", () => {
   const editor = new FakeEditor("hello");
-  const selection = new ComposerSelectionController();
-  selection.attach(editor, { keys: { clear: [], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
+  const selection = attach(editor);
 
   editor.handleInput("\x1bc");
 

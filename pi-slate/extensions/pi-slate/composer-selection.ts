@@ -60,7 +60,7 @@ type InstalledEditor = {
 };
 
 export const COMPOSER_DEFAULT_KEYS = {
-  clear: ["alt+c"],
+  clear: [],
   copy: ["ctrl+c", "super+c", "ctrl+shift+c"],
   selectAll: ["ctrl+a", "super+a", "ctrl+shift+a"],
 } as const;
