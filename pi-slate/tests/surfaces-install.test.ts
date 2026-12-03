@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { ExtensionRunner, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionEvent, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { ExtensionRunner, SessionManager, VERSION, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionEvent, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import piSlate from "../extensions/pi-slate/index.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
@@ -656,11 +656,12 @@ test("registration skips reserved aliases, Pi remaps, viewport and Slate editor 
 });
 
 test("load-time registration skips editing keys, unsupported chords, global keys and Kitty symbol aliases", async t => {
-  const shortcuts = { sidebar: "left", prompts: "ctrl++", theme: "ctrl+escape", "effort-border": "ctrl+shift+d", footer: "f2" };
+  const shortcuts = { sidebar: "left", prompts: "ctrl++", theme: "ctrl+escape", pid: "shift+f2", "effort-border": "ctrl+shift+d", footer: "f2" };
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ "app.interrupt": "ctrl+shift+=" }));
   });
-  assert.deepEqual(f.shortcuts, ["f2"], "Left must stay available to Slate's caret movement adapter");
+  const expected = /^1\.[0-4]\./.test(VERSION) ? ["f2"] : ["shift+f2", "f2"];
+  assert.deepEqual(f.shortcuts, expected, "Left must stay available to Slate's caret movement adapter");
   assert(!f.shortcuts.some(key => matchesKey("\x1b[D", key as KeyId)));
   for (const message of ["(Left): Used for editing — add ctrl or alt", "(Ctrl++): Reserved by Pi", "(Ctrl+Escape): Not supported by Pi",
     "(Ctrl+Shift+D): Used by Pi"]) {

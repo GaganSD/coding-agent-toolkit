@@ -45,12 +45,12 @@ export class ToolGroups {
   private readonly bodies = new WeakMap<Component, { width: number; rows: string[]; first?: string; rest?: string; key?: string; part: Part }>();
   private readonly summaries = new WeakMap<Component, { width: number; text: string; part: Part }>();
   private readonly theme: () => Theme | undefined;
-  private readonly hint?: (...args: Parameters<typeof keyHint>) => string | undefined;
+  private readonly hint: () => string;
   private readonly decorate?: RowDecorator;
   private readonly decorateKey?: (component: Component) => string;
   constructor(
     theme: () => Theme | undefined,
-    hint?: ToolGroups["hint"],
+    hint = () => keyHint("app.tools.expand", "to expand"),
     decorate?: RowDecorator,
     decorateKey?: (component: Component) => string,
   ) {
@@ -126,7 +126,7 @@ export class ToolGroups {
       }
       const counts = `${toolIndices.length} tool calls${failed ? ` · ${failed} failed` : ""}`;
       const mark = running ? "◌" : failed ? "✗" : "✓";
-      hint ??= this.hint?.("app.tools.expand", "to expand") ?? keyHint("app.tools.expand", "to expand");
+      hint ??= this.hint();
       const summary = paint
         ? `${paint.fg(failed ? "error" : running ? "accent" : "success", mark)} ${paint.bold(running ? "Running" : "Done")} ${paint.fg("muted", `(${counts})`)} ${hint}`
         : `${mark} ${running ? "Running" : "Done"} (${counts}) ${hint}`;
