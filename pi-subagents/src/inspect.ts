@@ -101,7 +101,7 @@ export class InspectView implements Component, Focusable {
   private readonly done: (value?: void) => void;
   private readonly state: HumanState;
   private readonly markdownTheme = getMarkdownTheme();
-  private readonly markdownCache = new Map<string, string[]>();
+  private readonly markdownCache = new Map<string, readonly string[]>();
   constructor(tui: TUI, theme: Theme, id: string,
     actions: InspectActions, done: (value?: void) => void, state = new HumanState(), notice?: string) {
     this.tui = tui; this.theme = theme; this.id = id;
@@ -263,11 +263,11 @@ export class InspectView implements Component, Focusable {
     return body;
   }
   /** Native Pi markdown for finalized conversation text; plain fallback never breaks the thread. */
-  private markdownLines(message: ConversationMessage, width: number): string[] {
+  private markdownLines(message: ConversationMessage, width: number): readonly string[] {
     const key = `${message.offset}:${width}`;
     const cached = this.markdownCache.get(key);
     if (cached) return cached;
-    let lines: string[];
+    let lines: readonly string[];
     try { lines = new Markdown(message.text, 0, 0, this.markdownTheme).render(width); }
     catch { lines = wrapTextWithAnsi(message.text, width); }
     this.markdownCache.set(key, lines);

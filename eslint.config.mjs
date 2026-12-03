@@ -7,6 +7,14 @@ export default [
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ["**/*.cjs"],
+    languageOptions: { sourceType: "commonjs", globals: globals.node },
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
+      "no-redeclare": ["error", { builtinGlobals: false }],
+    },
+  },
+  {
     files: ["**/*.{js,mjs,ts}"],
     languageOptions: { globals: { ...globals.node, ...globals.es2024 } },
     rules: {
