@@ -165,27 +165,46 @@ test("OpenCode v2 reads usage, excludes copied fork history, and counts compacti
 
   const first = await snapshot(context);
   assert.equal(first.stats.errors, 0);
-  assert.equal(first.rows.length, 3);
+  assert.equal(first.rows.length, 2);
   const reply = first.rows.find((row) => row.session === "main" && row.provider === "v2-provider");
   assert.equal(reply.model, "v2-model");
   assert.equal(reply.project, "/repo/main");
   assert.equal(reply.day, new Date(CREATED).toISOString().slice(0, 10));
   assert.equal(reply.messages, 1);
-  assert.deepEqual(reply.tokens, { input: 100, output: 50, reasoning: 10, cacheRead: 200, cacheWrite: 20, total: 370 });
+  assert.deepEqual(reply.tokens, { input: 105, output: 56, reasoning: 12, cacheRead: 200, cacheWrite: 20, total: 381 });
   assert.equal(reply.longestTaskMs, 5000);
   const fork = first.rows.find((row) => row.session === "fork");
   assert.equal(fork.messages, 1);
   assert.equal(fork.tokens.total, 20);
   assert.equal(fork.tokens.reasoning, 20);
   assert.equal(fork.project, "/repo/fork");
-  const compaction = first.rows.find((row) => row.model === "unknown");
-  assert.equal(compaction.session, "main");
-  assert.equal(compaction.project, "/repo/main");
-  assert.equal(compaction.messages, 0);
-  assert.equal(compaction.tokens.total, 11);
   const warm = await snapshot(context);
   assert.deepEqual(warm.rows, first.rows);
   assert.equal(warm.stats.filesRead, 0);
+});
+
+test("OpenCode compaction uses the preceding model switch or falls back to the session model", async (t) => {
+  const context = await env({ legacy: false });
+  t.after(() => rm(context.root, { recursive: true, force: true }));
+  const { db } = context;
+  v2Schema(db);
+  db.exec("ALTER TABLE session_v2 ADD COLUMN model TEXT");
+  const mainModel = { providerID: "fallback-provider", id: "fallback-model" };
+  db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?)").run("main", "/repo/main", CREATED, null, JSON.stringify(mainModel));
+  const message = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?)");
+  message.run("switch", "main", "model-switched", CREATED + 5, JSON.stringify({ model: { providerID: "switched-provider", id: "switched-model" } }));
+  message.run("later", "main", "model-switched", CREATED + 15, JSON.stringify({ model: { providerID: "later-provider", id: "later-model" } }));
+  const event = db.prepare("INSERT INTO event VALUES (?, ?, ?, ?, ?)");
+  event.run("first", "main", CREATED + 1, "session.usage.recorded.1", JSON.stringify({ source: "compaction", tokens: { input: 2 } }));
+  event.run("second", "main", CREATED + 10, "session.usage.recorded.1", JSON.stringify({ source: "compaction", tokens: { input: 3 } }));
+  db.close();
+
+  const first = await snapshot(context);
+  assert.equal(first.stats.errors, 0);
+  assert.deepEqual(first.rows.map((row) => [row.model, row.provider, row.tokens.input, row.messages]).sort(), [
+    ["fallback-model", "fallback-provider", 2, 0],
+    ["switched-model", "switched-provider", 3, 0],
+  ]);
 });
 
 test("OpenCode reparses a pre-v2 checkpoint and prefers v2 records in a mixed database", async (t) => {

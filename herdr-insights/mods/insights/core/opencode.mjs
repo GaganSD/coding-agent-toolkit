@@ -1,6 +1,6 @@
 import { MAX_LINE_BYTES, isPlainObject, localDay } from "./util.mjs";
 
-export const OPENCODE_PARSER_VERSION = 3;
+export const OPENCODE_PARSER_VERSION = 4;
 const MAX_TIMESTAMP = 8_640_000_000_000_000;
 
 function bounded(column, alias) {
@@ -52,8 +52,13 @@ export function openCodeQueries(db) {
     // compaction message rows. Use the aggregate/type index when available
     // rather than walking the entire event log.
     const indexed = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'event' AND name = 'event_aggregate_type_seq_idx'").get();
+    const sessionModel = hasColumns("session_v2", "model") ? bounded("s.model", "session_model") : "NULL AS session_model";
     queries.push(db.prepare(`
-      SELECT ${projection("event", { id: "e.id", session: "e.aggregate_id", time: "e.created", data: "e.data", directory: "s.directory" })}
+      SELECT ${projection("event", { id: "e.id", session: "e.aggregate_id", time: "e.created", data: "e.data", directory: "s.directory" })},
+        (SELECT ${bounded("m.data", "model_context")} FROM session_message AS m
+          WHERE m.session_id = s.id AND m.time_created <= e.created AND m.type IN ('assistant', 'model-switched')
+          ORDER BY m.time_created DESC, m.id DESC LIMIT 1) AS model_context,
+        ${sessionModel}
       FROM session_v2 AS s ${indexed ? "CROSS JOIN" : "JOIN"} event AS e ON e.aggregate_id = s.id
       WHERE e.type = 'session.usage.recorded.1'
     `));
@@ -74,6 +79,20 @@ function openCodeString(value) {
 function openCodeInt(value) {
   const number = typeof value === "string" ? Number(value) : value;
   return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+}
+
+function readModelContext(json) {
+  try {
+    return typeof json === "string" ? JSON.parse(json) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function compactionModel(record) {
+  const prior = readModelContext(record.model_context)?.model;
+  return typeof prior?.id === "string" && typeof prior?.providerID === "string"
+    ? prior : readModelContext(record.session_model);
 }
 
 // null is an intentionally skipped row; false is malformed data worth surfacing.
@@ -112,6 +131,9 @@ export function parseOpenCodeUsage(record, harness) {
   if (created <= 0 || created > MAX_TIMESTAMP) return false;
   const completed = event ? 0 : openCodeInt(data.time?.completed);
   const project = legacy ? data.path?.cwd : record.directory;
+  // The usage event omits the model. Prefer the session's model at the
+  // event time over its current model, which could have changed since then.
+  const model = event ? compactionModel(record) : data.model;
   return {
     kind: event ? "compaction" : "message",
     v2: record.kind === "v2",
@@ -120,8 +142,8 @@ export function parseOpenCodeUsage(record, harness) {
       day: localDay(created),
       session: record.session_id,
       harness,
-      provider: openCodeString(legacy ? data.providerID : data.model?.providerID),
-      model: openCodeString(legacy ? data.modelID : data.model?.id),
+      provider: openCodeString(legacy ? data.providerID : model?.providerID),
+      model: openCodeString(legacy ? data.modelID : model?.id),
       project: typeof project === "string" ? project : "",
     },
     tokens,
