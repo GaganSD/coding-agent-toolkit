@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.3
+
 - Support Pi 1.8 (#212).
 - Remove: `Esc` `Esc` no longer clears the prompt; use select all + Backspace as usual (#201).
 - Composer key shortcuts are now configurable in `/shortcuts` (#201).
