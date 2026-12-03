@@ -4,6 +4,7 @@
 
 - `Esc` `Esc` no longer clears the prompt; use `Ctrl+A` then Backspace, or set a Clear prompt key in `/shortcuts`, where composer keys can now be changed or removed (#201).
 - Fix the Pi logo bleeding into the left gutter in Rex (#204).
+- Remove the extra blank row above the MCP section so the sidebar's lower card starts as close to its divider as the session card does to the top border.
 
 ## 0.4.2
 
