@@ -1,10 +1,10 @@
-import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	truncateHead,
 } from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
 import { PREVIEW_PASSAGE_CHARS } from "./constants.ts";
 import { isCodeSource, PROVIDER_KINDS, sourceFamily } from "./providers/types.ts";
 import { providerName } from "./ui/provider-names.ts";

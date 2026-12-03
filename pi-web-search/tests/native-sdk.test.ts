@@ -19,7 +19,7 @@ for (const mode of ["openrouter-stored", "openrouter-runtime", "vercel-stored"] 
 	const backend = mode === "vercel-stored" ? "vercel" : "openrouter";
 	const provider = backend === "vercel" ? "vercel-ai-gateway" : "openrouter";
 	const key = "isolated-harness-classifier-key";
-	test(`Pi SDK direct Parallel search with ${mode} classifier authentication`, { timeout: 20000 }, async () => {
+	test(`Pi SDK direct Parallel search with ${mode} classifier authentication`, { timeout: 20000 }, async (t) => {
 		const root = await mkdtemp(join(tmpdir(), "pi-native-sdk-search-"));
 		const configPath = join(root, "web-search.json");
 		const parallel = parallelHttp();
@@ -76,7 +76,7 @@ for (const mode of ["openrouter-stored", "openrouter-runtime", "vercel-stored"] 
 			session.sessionManager.appendMessage({ role: "assistant", content: [{ type: "toolCall", id: "fixture-call", name: "search", arguments: args }],
 				api: "openai-responses", provider: "openai", model: "fixture", usage: zeroUsage, stopReason: "toolUse", timestamp: Date.now() });
 			session.refreshContext();
-			const ctx = session.extensionRunner.createToolContext("fixture-call", AbortSignal.timeout(6000));
+			const ctx = session.extensionRunner.createToolContext("fixture-call", t.signal);
 			const ordinary = await ctx.executeTool("search", args);
 			assert.equal(ordinary.isError, false, JSON.stringify(ordinary.result));
 			assert.ok(!session.getCallableToolNames().some((name) => name.startsWith("mcp__")));
@@ -97,7 +97,7 @@ for (const mode of ["openrouter-stored", "openrouter-runtime", "vercel-stored"] 
 				assert.ok(codemode);
 				const continued = await codemode.execute("continuation-code", {
 					code: `const value = await tools.search({ ref: ${JSON.stringify(ref)} }); text(value.searchResults[0].url);`,
-				}, AbortSignal.timeout(6000));
+				}, t.signal);
 				assert.equal(continued.isError ?? false, false, JSON.stringify(continued));
 				assert.match(JSON.stringify(continued.content), /https:\/\/example\.test\/result/u);
 				assert.equal(parallel.calls.length, beforeRead, "both continuation modes stay offline");

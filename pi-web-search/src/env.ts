@@ -260,7 +260,7 @@ async function mutateAuth(
 ): Promise<boolean> {
 	signal?.throwIfAborted();
 	const path = authPath ?? defaultAuthPath();
-	// Canonicalize the parent but not the basename: Pi locks auth.json.lock next to the supplied path.
+	// Pi 1.6+ locks the resolved target; older hosts lock next to the supplied path.
 	const logical = join(await resolveWriteTarget(dirname(path)), basename(path));
 	const target = await resolveWriteTarget(path);
 	const [first, second] = [...new Set([logical, target])].sort();

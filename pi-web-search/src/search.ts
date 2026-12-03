@@ -3,7 +3,7 @@ import type {
 	AgentToolUpdateCallback,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { StringEnum, Type, type Static } from "@earendil-works/pi-ai";
+import { Type, type Static } from "typebox";
 import { MAX_DOMAINS, RECENCIES, normalizeDomain, type WebFilters } from "./providers/filters.ts";
 import { MAX_QUERY_CHARS } from "./providers/config.ts";
 import type { WebSearchDetails } from "./format.ts";
@@ -16,6 +16,10 @@ export const SEARCH_SCOPES = ["web", "code", "both"] as const;
 export const SEARCH_EFFORTS = ["fast", "thorough"] as const;
 export type SearchScope = (typeof SEARCH_SCOPES)[number];
 export type SearchEffort = (typeof SEARCH_EFFORTS)[number];
+
+function StringEnum<T extends readonly string[]>(values: T, options: { description: string }) {
+	return Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
+}
 
 const queryString = Type.String({ minLength: 1, maxLength: MAX_QUERY_CHARS });
 export const SearchSchema = Type.Object({
