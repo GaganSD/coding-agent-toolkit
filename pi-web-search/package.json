@@ -74,9 +74,6 @@
       "optional": true
     }
   },
-  "overrides": {
-    "undici": "8.12.4"
-  },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.8.0",
     "@earendil-works/pi-coding-agent": "1.8.0",
