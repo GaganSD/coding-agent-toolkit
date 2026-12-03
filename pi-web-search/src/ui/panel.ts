@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { resolve, win32 } from "node:path";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { decodeKittyPrintable, isKeyRelease, isKeyRepeat, matchesKey, type Component, type Focusable, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
