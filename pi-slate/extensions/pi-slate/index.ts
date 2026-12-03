@@ -229,6 +229,10 @@ export default function piSlate(pi: ExtensionAPI): void {
   }
   const shortcutWarnings: string[] = [];
   const shortcutKeys = config.shortcuts ? loadShortcutKeys(agentDir) : undefined;
+  const shortcutRuns = (id: ShortcutActionId): boolean => {
+    const key = shortcutKey(config.shortcuts, id);
+    return !!key && !!shortcutKeys && "key" in classifyKey(key, { keys: shortcutKeys, ownsEditor: owns("editor") });
+  };
   const configuredShortcut = (id: ShortcutActionId): KeyId | undefined => {
     const key = shortcutKey(config.shortcuts, id);
     if (!key || !shortcutKeys) return;
@@ -675,11 +679,14 @@ export default function piSlate(pi: ExtensionAPI): void {
         images?.attachEditor(editor, () =>
           // A detached editor has no repaint left to deliver.
           activeEditor !== editor || !mountedContext() || !editorActive() || requestNecessaryRender(tui));
+        // Only global bindings that actually register may take a key from a composer default.
+        const composerShortcuts: SlateShortcuts = Object.fromEntries(SHORTCUT_ACTIONS
+          .filter(({ id }) => isComposerAction(id) || shortcutRuns(id)).map(({ id }) => [id, config.shortcuts?.[id]]));
         selection.attach(activeEditor, {
           keys: {
-            clear: effectiveShortcutKeys(config.shortcuts, "clear-prompt"),
-            copy: effectiveShortcutKeys(config.shortcuts, "copy-prompt"),
-            selectAll: effectiveShortcutKeys(config.shortcuts, "select-all"),
+            clear: effectiveShortcutKeys(composerShortcuts, "clear-prompt"),
+            copy: effectiveShortcutKeys(composerShortcuts, "copy-prompt"),
+            selectAll: effectiveShortcutKeys(composerShortcuts, "select-all"),
           },
           copy: (text) => mountedContext() ? copyWithFeedback(tui, notify, text) : Promise.resolve(),
           requestRender: () => tui.requestRender(),

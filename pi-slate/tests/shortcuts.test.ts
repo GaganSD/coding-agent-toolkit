@@ -116,6 +116,12 @@ test("composer stale off state is refused before overwriting another session", (
   });
 });
 
+test("composer defaults restored in another session are not overwritten with off", () => {
+  assert.deepEqual(mergeShortcuts({}, { "copy-prompt": "f2" }, { "copy-prompt": false }), {
+    error: "Shortcuts not saved: Copy prompt changed in another session. Reopen /shortcuts.",
+  });
+});
+
 test("composer keys are allowed in Pi and default keys move from composer actions", () => {
   const keys = new KeybindingsManager();
   assert.deepEqual(classifyKey("ctrl+c", { id: "copy-prompt", keys }), {

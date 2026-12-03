@@ -191,7 +191,8 @@ export function mergeShortcuts(value: unknown, initial: SlateShortcuts | undefin
     // Refuse divergent edits to the same action; identical edits can merge.
     const currentState = isComposerAction(id) ? disk?.[id] : current;
     const initialState = isComposerAction(id) ? initial?.[id] : shortcutKey(initial, id);
-    if (currentState !== initialState && current !== wanted) {
+    const wantedState = isComposerAction(id) ? draft[id] : wanted;
+    if (currentState !== initialState && currentState !== wantedState) {
       return refuse(`${SHORTCUT_ACTIONS.find(action => action.id === id)!.label} changed in another session`);
     }
     if (draft[id] === undefined) delete raw[id];
