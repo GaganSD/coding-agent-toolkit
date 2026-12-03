@@ -19,7 +19,7 @@ const theme = (code = 32) => ({ fg: (_tone: string, text: string) => `\x1b[${cod
 const toneCodes: Record<string, number> = { accent: 36, warning: 33, success: 32, error: 31, muted: 90, dim: 2, text: 37, mdHeading: 35 };
 const toneTheme = () => ({ fg: (tone: string, text: string) => `\x1b[${toneCodes[tone] ?? 0}m${text}\x1b[0m`, bold: (text: string) => text }) as Theme;
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
-const plain = (lines: string[]) => lines.map(line => stripAnsi(line).replace(/^│ ?/, "").replace(/ ?│$/, "").trimEnd());
+const plain = (lines: readonly string[]) => lines.map(line => stripAnsi(line).replace(/^│ ?/, "").replace(/ ?│$/, "").trimEnd());
 const session: SidebarSession = { id: "session-a", pid: 8421, cwd: "/tmp/project", model: "sonnet-4.6", thinking: "medium", tokens: 31600, percent: 16, contextWindow: 200000, estimated: false, rate: 82, startedAt: 1000, lastTurnMs: 5000, working: true, turns: 2, messages: 5, usage: { input: 61400, output: 876, total: 62276, cacheRead: 48000, cacheWrite: 6100, uncached: 7300, cost: 0.12 }, perf: perfFixture(1000) };
 const noUsage: SidebarUsage = { input: null, output: null, total: null, cacheRead: null, cacheWrite: null, uncached: null, cost: null };
 const mcpEnded = (id: string, extra: Partial<ToolExecutionEndEvent> = {}): ToolExecutionEndEvent => ({

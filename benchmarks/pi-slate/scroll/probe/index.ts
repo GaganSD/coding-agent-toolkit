@@ -6,7 +6,7 @@ interface ComponentNode {
   children?: ComponentNode[];
   entries?: { component: ComponentNode }[];
   child?: ComponentNode; // Slate's padded tool result
-  render?(width: number): string[];
+  render?(width: number): readonly string[];
 }
 interface PrimaryScrollView {
   primary: boolean;

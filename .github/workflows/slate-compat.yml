@@ -26,9 +26,10 @@ jobs:
           cache: npm
           cache-dependency-path: pi-slate/package-lock.json
       - run: npm ci --prefix pi-slate --ignore-scripts --no-audit --no-fund
-      - name: Real interactive baseline
-        run: npm run test:compat --prefix pi-slate
       - name: Build and smoke-test artifact
         run: npm run build --prefix pi-slate
       - name: Real interactive latest Pi with packed Slate
         run: npm run test:compat:latest --prefix pi-slate
+      - run: npm install --no-save --prefix pi-slate --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.4.0 @earendil-works/pi-tui@1.4.0
+      - name: Real interactive baseline
+        run: npm run test:compat --prefix pi-slate
