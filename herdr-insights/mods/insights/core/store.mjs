@@ -273,8 +273,8 @@ export function rollbackStoreTransaction(tx) {
     }
     taskIndexes.delete(entry);
     if (saved.tasksRef) {
-      saved.tasksRef.length = 0;
-      saved.tasksRef.push(...saved.tasks);
+      saved.tasksRef.length = saved.tasks.length;
+      for (let i = 0; i < saved.tasks.length; i += 1) saved.tasksRef[i] = saved.tasks[i];
       entry.tasks = saved.tasksRef;
     } else {
       entry.tasks = [];
@@ -444,6 +444,7 @@ function addRowTokens(row, tokens) {
 const TOKEN_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning"];
 const DEDUP_AUX_INDEX = 7;
 const TASK_AUX_INDEX = 5;
+const OPENCODE_V2_USAGE_PREFIX = "opencode-v2:";
 
 function rowMeta(row) {
   return {
@@ -555,7 +556,7 @@ function transferDedupOwnership(store, entry) {
     cacheWrite: entry[5],
     reasoning: entry[6],
   });
-  row.messages = toNonNegInt(row.messages + 1);
+  if (aux.countMessage !== false) row.messages = toNonNegInt(row.messages + 1);
   entry[0] = candidate.id;
   entry[1] = rowIdx;
   return true;
@@ -585,8 +586,8 @@ function transferTaskOwnership(store, entry) {
 }
 
 // Usage dedup is a max-upsert: Claude streams the same message.id repeatedly
-// and revises its numbers upward. One message, maximum numeric value per field.
-export function addUsage(store, file, meta, tokens, dedupKey, codexRevision = false) {
+// and revises its numbers upward. A non-message event can use the same dedup.
+export function addUsage(store, file, meta, tokens, dedupKey, { codexRevision = false, countMessage = true, openCodeV1Task } = {}) {
   const tx = store._tx;
   const entry = store.dedup[dedupKey];
   if (Array.isArray(entry)) {
@@ -641,7 +642,7 @@ export function addUsage(store, file, meta, tokens, dedupKey, codexRevision = fa
   tx?.trackRow(file, rowIdx);
   const row = file.rows[rowIdx];
   addRowTokens(row, tokens);
-  row.messages = toNonNegInt(row.messages + 1);
+  if (countMessage) row.messages = toNonNegInt(row.messages + 1);
   store.dedup[dedupKey] = [
     file.id,
     rowIdx,
@@ -651,6 +652,8 @@ export function addUsage(store, file, meta, tokens, dedupKey, codexRevision = fa
     tokens.cacheWrite,
     tokens.reasoning,
   ];
+  if (!countMessage) auxFor(store.dedup[dedupKey], DEDUP_AUX_INDEX, row).countMessage = false;
+  if (openCodeV1Task) (store.dedup[dedupKey][DEDUP_AUX_INDEX] ??= {}).openCodeV1Task = openCodeV1Task;
   return {
     fileId: file.id,
     rowIdx,
@@ -665,6 +668,32 @@ export function addUsage(store, file, meta, tokens, dedupKey, codexRevision = fa
       reasoning: tokens.reasoning,
     },
   };
+}
+
+function openCodeMessageKey(id, v2) {
+  const v1 = dedupKeyFor("opencode", "message", id);
+  return v2 ? `${OPENCODE_V2_USAGE_PREFIX}${v1}` : v1;
+}
+
+export function addOpenCodeV2Usage(store, file, meta, tokens, id) {
+  // Separate the two layouts so a legacy copy can't mutate the v2 bucket
+  // through max-upsert. Settle overlaps at presentation time and keep the
+  // legacy record intact in case the v2 copy is removed or replaced.
+  return addUsage(store, file, meta, tokens, openCodeMessageKey(id, true), {
+    openCodeV1Task: taskKeyFor("opencode", "message", id),
+  });
+}
+
+export function noteOpenCodeV2Uncharged(file, id) {
+  (file.state.opencodeV2Uncharged ??= []).push([openCodeMessageKey(id, false), taskKeyFor("opencode", "message", id)]);
+}
+
+export function addOpenCodeTask(store, file, { id, v2, meta, durationMs }) {
+  const usageKey = openCodeMessageKey(id, v2);
+  const row = indexedUsageRow(store, store.dedup[usageKey]);
+  if (!row) return false;
+  const key = taskKeyFor("opencode", v2 ? "message-v2" : "message", id);
+  return addLinkedTask(store, file, usageKey, key, durationMs, meta.session, row);
 }
 
 export function addTask(
@@ -716,7 +745,7 @@ function codexEchoKeys(store) {
   return Object.keys(store.dedup ?? {}).filter((key) => store.dedup[key]?.[DEDUP_AUX_INDEX]?.echo);
 }
 
-function codexUsageRow(store, entry) {
+function indexedUsageRow(store, entry) {
   return Array.isArray(entry) ? findFileById(store, entry[0])?.rows?.[entry[1]] : null;
 }
 
@@ -724,7 +753,7 @@ function codexUsageRow(store, entry) {
 // suppressed while the authoritative response still exists in the store.
 export function linkCodexSnapshot(store, snapshotKey, responseKey) {
   const entry = store.dedup[snapshotKey];
-  if (!codexUsageRow(store, entry) || snapshotKey === responseKey || store.dedup[responseKey]?.[DEDUP_AUX_INDEX]?.echo) return;
+  if (!indexedUsageRow(store, entry) || snapshotKey === responseKey || store.dedup[responseKey]?.[DEDUP_AUX_INDEX]?.echo) return;
   const existing = entry[DEDUP_AUX_INDEX]?.echo;
   if (existing) return;
   store._tx?.touchDedup(snapshotKey);
@@ -736,8 +765,8 @@ export function linkCodexSnapshot(store, snapshotKey, responseKey) {
 function codexTaskRow(store, key) {
   const usage = store.dedup[key];
   const echo = usage?.[DEDUP_AUX_INDEX]?.echo;
-  const response = echo && !echo.total && !echo.covered && codexUsageRow(store, store.dedup[echo.key]);
-  return response || codexUsageRow(store, usage);
+  const response = echo && !echo.total && !echo.covered && indexedUsageRow(store, store.dedup[echo.key]);
+  return response || indexedUsageRow(store, usage);
 }
 
 // Cache classifications partition raw input; they are not additional spend.
@@ -795,7 +824,12 @@ function removeTaskKey(file, key) {
 export function addCodexTask(store, file, usageKey, taskKey, durationMs, session) {
   const reference = file.state.codexReferencedInterval;
   const row = codexTaskRow(store, usageKey) ?? (reference?.key === usageKey ? reference.input?.target : null);
-  if (!row) return false;
+  return row ? addLinkedTask(store, file, usageKey, taskKey, durationMs, session, row) : false;
+}
+
+// Link the displayed row to usage, but own the timing in the file that
+// observed it. A stale copy might have tokens but no completion time.
+function addLinkedTask(store, file, usageKey, taskKey, durationMs, session, row) {
   const tx = store._tx;
   const task = store.tasks[taskKey];
   const previous = task?.[TASK_AUX_INDEX];
@@ -879,7 +913,7 @@ export function addCodexUsage(store, file, meta, tokens, key, parserVersion) {
   const prior = store.dedup[key];
   const owner = Array.isArray(prior) && findFileById(store, prior[0]);
   const stale = owner && owner !== file && owner.state.codexParserVersion !== parserVersion;
-  const result = addUsage(store, file, meta, tokens, key, true);
+  const result = addUsage(store, file, meta, tokens, key, { codexRevision: true });
   const entry = store.dedup[key];
   // A byte-preserving clip may lack the turn context. Enrich an unknown
   // bucket when a full copy supplies it, without moving timed usage to a
@@ -1014,7 +1048,7 @@ function resolveCodexLinks(store, charges, redirects) {
     const snapshot = store.dedup[key];
     const echo = snapshot?.[DEDUP_AUX_INDEX]?.echo;
     const target = echo && store.dedup[echo.key];
-    if (preserved.has(key) || !codexUsageRow(store, target)) continue;
+    if (preserved.has(key) || !indexedUsageRow(store, target)) continue;
     const coverage = echo.total ? checkpoints.get(echo.key + "/" + echo.total)
       : echo.revision ? codexRevisionOverlap(snapshot.slice(2, 7), target.slice(2, 7)) : echo.covered;
     if (echo.total && !coverage) continue;
@@ -1131,7 +1165,7 @@ function resolveCodexCharges(store) {
   return { charges, redirects };
 }
 
-function resolveTaskRows(store, charges, redirects) {
+function resolveTaskRows(store, charges, redirects, shadowedTasks) {
   const resolved = [];
   const taskUsage = (key) => {
     const visited = new Set();
@@ -1141,10 +1175,10 @@ function resolveTaskRows(store, charges, redirects) {
     }
     return charges.get(key)?.[2] ?? codexTaskRow(store, key);
   };
-  for (const entry of Object.values(store.tasks)) {
-    if (!Array.isArray(entry)) continue;
+  for (const [key, entry] of Object.entries(store.tasks)) {
+    if (!Array.isArray(entry) || shadowedTasks.has(key)) continue;
     const aux = entry[TASK_AUX_INDEX];
-    let row = aux?.usageKey ? taskUsage(aux.usageKey) : codexUsageRow(store, entry);
+    let row = aux?.usageKey ? taskUsage(aux.usageKey) : indexedUsageRow(store, entry);
     for (const key of Object.values(aux?.copyTargets ?? {})) {
       const candidate = taskUsage(key);
       if (candidate && (!row || (row.model === "unknown" && candidate.model !== "unknown"))) row = candidate;
@@ -1157,7 +1191,9 @@ function resolveTaskRows(store, charges, redirects) {
 
 export function snapshotRows(store) {
   const { charges, redirects } = resolveCodexCharges(store);
-  const taskRows = resolveTaskRows(store, charges, redirects);
+  const shadowedTasks = new Set();
+  const shadowedRows = new Set();
+  const shadowedUsage = new Set();
   const rows = new Map();
   const aggregateFor = (row) => {
     const key = rowKey(row);
@@ -1174,10 +1210,29 @@ export function snapshotRows(store) {
       aggregate.messages += toNonNegInt(row.messages);
     }
   }
+  const shadowOpenCodeV1 = (key, task) => {
+    if (shadowedUsage.has(key)) return;
+    const v1 = store.dedup[key];
+    const row = indexedUsageRow(store, v1);
+    if (!row) return;
+    const aggregate = aggregateFor(row);
+    for (let i = 0; i < TOKEN_FIELDS.length; i++) aggregate.tokens[TOKEN_FIELDS[i]] -= v1[i + 2];
+    aggregate.messages -= 1;
+    shadowedRows.add(aggregate);
+    shadowedUsage.add(key);
+    if (task) shadowedTasks.add(task);
+  };
+  for (const file of Object.values(store.files)) {
+    if (file.adapter !== "opencode") continue;
+    for (const [key, task] of file.state.opencodeV2Uncharged ?? []) shadowOpenCodeV1(key, task);
+  }
   for (const [key, entry] of Object.entries(store.dedup)) {
     const owner = findFileById(store, entry?.[0]);
+    if (owner?.adapter === "opencode" && key.startsWith(OPENCODE_V2_USAGE_PREFIX)) {
+      shadowOpenCodeV1(key.slice(OPENCODE_V2_USAGE_PREFIX.length), entry[DEDUP_AUX_INDEX]?.openCodeV1Task);
+    }
     if (owner?.adapter !== "codex" || owner.state.codexParserVersion <= 9) continue;
-    const row = codexUsageRow(store, entry);
+    const row = indexedUsageRow(store, entry);
     if (!row) continue;
     const [vector, messages, target] = charges.get(key) ?? [entry.slice(2, 7), 1];
     if (!messages && !vector?.some?.(Boolean)) continue;
@@ -1191,7 +1246,7 @@ export function snapshotRows(store) {
     for (let i = 0; i < TOKEN_FIELDS.length; i++) aggregate.tokens[TOKEN_FIELDS[i]] += vector[i];
     aggregate.messages += messages;
   }
-  for (const [row, ms] of taskRows) {
+  for (const [row, ms] of resolveTaskRows(store, charges, redirects, shadowedTasks)) {
     const aggregate = row.harness === "codex" ? aggregateFor(row) : rows.get(rowKey(row));
     if (!aggregate) continue;
     aggregate.activeMs += ms;
@@ -1199,7 +1254,7 @@ export function snapshotRows(store) {
   }
 
   const out = [...rows.values()].filter((row) =>
-    row.harness !== "codex" || row.messages || row.activeMs || row.tokens.reasoning || tokenTotal(row.tokens));
+    (row.harness !== "codex" && !shadowedRows.has(row)) || row.messages || row.activeMs || row.tokens.reasoning || tokenTotal(row.tokens));
   for (const row of out) {
     row.tokens.total = tokenTotal(row.tokens);
   }
@@ -1296,6 +1351,11 @@ function validateLoadedStore(store) {
     if (!isPlainObject(entry.state)) {
       throw new Error(`file entry ${key} has malformed state`);
     }
+    const uncharged = entry.state.opencodeV2Uncharged;
+    if (uncharged !== undefined && (!Array.isArray(uncharged) || uncharged.some((pair) =>
+      !Array.isArray(pair) || pair.length !== 2 || pair.some((digest) => typeof digest !== "string" || !/^[a-f0-9]{24}$/.test(digest))))) {
+      throw new Error(`file entry ${key} has malformed OpenCode exclusions`);
+    }
   }
   if (store.nextFileId <= maxId) {
     throw new Error("store nextFileId is behind existing files");
@@ -1307,7 +1367,7 @@ function validateLoadedStore(store) {
       Array.isArray(value) &&
       (value.length === 7 ||
         (value.length === 8 && isPlainObject(aux) &&
-          ((echo !== undefined && aux.copies === undefined && aux.meta === undefined) ||
+          (((echo !== undefined || aux.openCodeV1Task !== undefined) && aux.copies === undefined && aux.meta === undefined) ||
             (Array.isArray(aux.copies) && aux.copies.every((id) => Number.isInteger(id)) && validAuxMeta(aux.meta)))));
     if (
       !Array.isArray(value) ||
@@ -1315,6 +1375,8 @@ function validateLoadedStore(store) {
       !Number.isInteger(value[0]) ||
       !Number.isInteger(value[1]) ||
       !value.slice(2, 7).every((number) => Number.isFinite(number) && number >= 0) ||
+      (aux?.countMessage !== undefined && aux.countMessage !== false) ||
+      (aux?.openCodeV1Task !== undefined && (typeof aux.openCodeV1Task !== "string" || !key.startsWith(OPENCODE_V2_USAGE_PREFIX))) ||
       (aux?.codexObserved !== undefined && (!isPlainObject(aux.codexObserved) ||
         !Object.values(aux.codexObserved).every((observation) => validAuxMeta(observation?.meta) &&
           Array.isArray(observation.tokens) && observation.tokens.length === TOKEN_FIELDS.length &&
