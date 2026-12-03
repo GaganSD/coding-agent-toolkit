@@ -32,6 +32,10 @@ The installer adds an **Insights** button beside the native tabs. It does not ch
 - Count usage from your other Herdr machines. Select **All machines**, **This computer** or one machine. Each machine needs Node.js 22.15 or later on its login shell `PATH`. If one host has two Herdr names, Insights counts its usage twice. Turn one name off in **Settings > Remote machines**.
 - Open **Settings** to choose sources, edit paths, show cached tokens, or change the palette.
 
+The OpenCode source reads both v1 and v2 local databases automatically. OpenCode
+2 compaction usage is included in token totals, but its records don't identify a
+model, so it appears under **Unknown model** rather than as an assistant message.
+
 ## Privacy
 
 - Insights makes no network requests and uploads nothing.
