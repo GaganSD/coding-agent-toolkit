@@ -219,11 +219,11 @@ export default function piSlate(pi: ExtensionAPI): void {
   const owns = (surface: typeof selected[number]): boolean => has(selected, surface);
   const diagnostics = new SlateDiagnostics();
   const requestedClaudeTools = owns("tool-cards") && config.toolStyle !== "default";
-  let claudeTools = false;
+  let claudeTools: ReturnType<typeof installToolStyle> | undefined;
   if (owns("tool-cards")) {
     installDiff(pi);
     if (requestedClaudeTools && typeof pi.registerToolRenderer === "function") {
-      claudeTools = diagnostics.attempt("tool-style", "Slate default cards retained; the optional renderer hook failed.", () => { installToolStyle(pi); return true; }, () => false);
+      claudeTools = diagnostics.attempt("tool-style", "Slate default cards retained; the optional renderer hook failed.", () => installToolStyle(pi), () => undefined);
     }
     if (!claudeTools) installRead(pi);
   }
@@ -466,7 +466,7 @@ export default function piSlate(pi: ExtensionAPI): void {
   const install = (ctx: ExtensionContext): void => {
     try { chatSurface?.dispose(); }
     finally { chatSurface = undefined; hiddenThinkingLabel.sync(undefined); }
-    groupPainter = claudeTools ? new ToolGroups(liveTheme, undefined, decorateThinkingRows, thinkingDecorationKey) : undefined;
+    groupPainter = claudeTools ? new ToolGroups(liveTheme, claudeTools, decorateThinkingRows, thinkingDecorationKey) : undefined;
     diagnostics.reset();
     thinkingDurations.clear();
     if (requestedClaudeTools) {

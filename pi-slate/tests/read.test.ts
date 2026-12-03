@@ -19,6 +19,7 @@ function renderContext(id: string, args: { path: string; offset?: number; limit?
     cwd: process.cwd(), args, toolCallId: id, invalidate, lastComponent: undefined, state: {},
     executionStarted: true, argsComplete: true, isPartial: false, expanded: false,
     showImages: false, isError: false, durationMs: undefined, outputPad: 0,
+    keyText: () => "", keyHint: (_key: string, description: string) => description,
   };
 }
 

@@ -123,7 +123,8 @@ function summarize(result: Result): Summary {
 }
 
 /** Presentation only: tool schemas, execution, exposure and registration are untouched. */
-export function installToolStyle(pi: ExtensionAPI): void {
+export function installToolStyle(pi: ExtensionAPI) {
+  let keyHint: ToolRenderContext["keyHint"] | undefined;
   // SDK makes a fresh result envelope on redraw; content/details keep their result identity.
   const summaries = new WeakMap<Result["content"], { details: unknown; summary: Summary }>();
   const summaryFor = (result: Result): Summary => {
@@ -151,6 +152,7 @@ export function installToolStyle(pi: ExtensionAPI): void {
     return {
       renderShell: "self",
       renderCall(args, theme, context) {
+        keyHint = context.keyHint;
         if (context.expanded && original?.renderCall) {
           return delegate("call", context, (ctx) => original.renderCall!(args, theme, ctx));
         }
@@ -214,4 +216,6 @@ export function installToolStyle(pi: ExtensionAPI): void {
       },
     };
   });
+  // Group summaries are painted outside the tool renderer, without its context.
+  return (...args: Parameters<ToolRenderContext["keyHint"]>) => keyHint?.(...args);
 }

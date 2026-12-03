@@ -127,7 +127,7 @@ export class ChatSurface {
   }
 
   /** Decorate native rows by child while keeping Container's mouse layout intact. */
-  private decorateNative(rendered: string[], width: number): string[] {
+  private decorateNative(rendered: readonly string[], width: number): readonly string[] {
     const decorate = this.options.decorate;
     if (!decorate) return rendered;
     const layout = this.nativeLayout(width);

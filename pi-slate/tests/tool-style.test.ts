@@ -16,7 +16,8 @@ function setup(original?: ToolRenderers) {
 function context(overrides: Partial<Context> = {}): Context {
   return { args: {}, toolCallId: "a", invalidate() {}, lastComponent: undefined, state: {}, cwd: process.cwd(),
     executionStarted: true, argsComplete: true, isPartial: false, expanded: false, showImages: false,
-    isError: false, durationMs: undefined, outputPad: 0, ...overrides };
+    isError: false, durationMs: undefined, outputPad: 0,
+    keyText: () => "", keyHint: (_key, description) => description, ...overrides };
 }
 function result(text = "", details?: unknown) {
   return { content: [{ type: "text" as const, text }], details };

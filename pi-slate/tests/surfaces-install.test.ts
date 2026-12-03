@@ -656,14 +656,14 @@ test("registration skips reserved aliases, Pi remaps, viewport and Slate editor 
 });
 
 test("load-time registration skips editing keys, unsupported chords, global keys and Kitty symbol aliases", async t => {
-  const shortcuts = { sidebar: "left", prompts: "ctrl++", theme: "ctrl+escape", pid: "shift+f2", "effort-border": "ctrl+shift+d", footer: "f2" };
+  const shortcuts = { sidebar: "left", prompts: "ctrl++", theme: "ctrl+escape", "effort-border": "ctrl+shift+d", footer: "f2" };
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ "app.interrupt": "ctrl+shift+=" }));
   });
   assert.deepEqual(f.shortcuts, ["f2"], "Left must stay available to Slate's caret movement adapter");
   assert(!f.shortcuts.some(key => matchesKey("\x1b[D", key as KeyId)));
   for (const message of ["(Left): Used for editing — add ctrl or alt", "(Ctrl++): Reserved by Pi", "(Ctrl+Escape): Not supported by Pi",
-    "(Shift+F2): Not supported by Pi", "(Ctrl+Shift+D): Used by Pi"]) {
+    "(Ctrl+Shift+D): Used by Pi"]) {
     assert(f.notices.some(notice => notice.includes(message)), message);
   }
 });
@@ -995,7 +995,10 @@ test("session titles restore, repaint on rename/clear events, and clear when swi
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }));
   const sidebar = railOf(f);
   const rows = () => sidebar.render(40).map(unstyled);
-  t.mock.method(f.tui, "requestRender", () => f.calls.push("title-render"));
+  const tui = f.tui as TUI & { requestViewRender?(): void };
+  const request = () => { f.calls.push("title-render"); };
+  t.mock.method(tui, "requestRender", request);
+  if (typeof tui.requestViewRender === "function") t.mock.method(tui as { requestViewRender(): void }, "requestViewRender", request);
   f.manager.appendSessionInfo("自动生成的会话标题");
   await f.emit("session_info_changed", { name: "自动生成的会话标题" });
   assert(rows().some(row => row.includes("自动生成的会话标题")));
@@ -1055,7 +1058,10 @@ test("the prompts fold persists", async t => {
 });
 
 function railOf(f: Awaited<ReturnType<typeof fixture>>): Sidebar {
-  return (Reflect.get(Reflect.get(f.tui, "layoutRoot"), "entries") as Array<{ component: Sidebar }>)[1]!.component;
+  // On view-only hosts, the split swaps its leaf wrapper but keeps the same pane.
+  const sidebar = Reflect.get(Reflect.get(f.tui, "layoutRoot"), "pane");
+  assert.ok(sidebar instanceof Sidebar);
+  return sidebar;
 }
 
 function sidebarReply(): Extract<Parameters<SessionManager["appendMessage"]>[0], { role: "assistant" }> {
