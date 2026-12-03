@@ -45,10 +45,7 @@ const reply = Promise.withResolvers();
 const finishProjectionTurn = Promise.withResolvers();
 const chunks = [], errors = [];
 const fixturePath = join(root, "thinking-fixture.txt");
-if (thinkingClick) {
-  await writeFile(fixturePath, "Offline tool result\n");
-  await writeFile(join(root, "keybindings.json"), JSON.stringify({ "app.tools.expand": "f8" }));
-}
+if (thinkingClick) await writeFile(fixturePath, "Offline tool result\n");
 const insideThought = "Reasoning inside the tool group.";
 const outsideThought = "Reasoning outside the tool group.";
 function assistantMessage(content, stopReason) {
@@ -217,7 +214,7 @@ try {
     };
     const frame = () => lines().join("\n");
     const collapsed = /(?<=^│ +)Thought(?: for \d+s)?\b/;
-    const group = /Done \(4 tool calls\) f8 to expand/;
+    const group = /Done \(4 tool calls\)/;
     const assertSplit = () => {
       assert.match(frame(), /Reasoning inside the tool group\./);
       assert.equal(lines().filter(line => /Done \(2 tool calls\)/.test(line)).length, 2,

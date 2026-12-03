@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { Container, Text, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { AssistantMessageComponent, initTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, initTheme, keyHint, type ExtensionAPI, type Theme, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { ToolGroups } from "../extensions/pi-slate/tool-groups.ts";
+import { installToolStyle } from "../extensions/pi-slate/tool-style.ts";
 import { ChatSurface } from "../extensions/pi-slate/chat-surface.ts";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text } as Theme;
@@ -37,6 +38,27 @@ test("groups count failures and running tools, and show the configured hint", (t
 const bashCall = (id: string) => ({ type: "toolCall" as const, id, name: "bash", arguments: { command: "pwd" } });
 const thinking = (value: string) => ({ type: "thinking" as const, thinking: value });
 initTheme("dark", false);
+
+test("group summaries use the injected tool hint, falling back before the first tool render", () => {
+  let resolve: ToolRendererResolver | undefined;
+  const hint = installToolStyle({ registerToolRenderer(value) { resolve = value; } } as ExtensionAPI);
+  const tool = resolve!("bash", () => undefined)!;
+  const groups = new ToolGroups(() => theme, hint);
+  const children = [mockTool(), mockTool()];
+  const summary = () => stripVTControlCharacters(groups.render(children, 80)[1]!);
+  const prefix = "✓ Done (2 tool calls) ";
+  assert.equal(summary(), prefix + stripVTControlCharacters(keyHint("app.tools.expand", "to expand")));
+
+  const args = { command: "pwd" };
+  tool.renderCall!(args, theme, {
+    args, toolCallId: children[0]!.toolCallId, invalidate() {}, lastComponent: undefined, state: {}, cwd: process.cwd(),
+    executionStarted: true, argsComplete: true, isPartial: false, expanded: false, showImages: false,
+    isError: false, durationMs: undefined, outputPad: 0, keyText: () => "",
+    keyHint(key, description) { return `test-host:${key}:${description}`; },
+  });
+  assert.equal(summary(), prefix + "test-host:app.tools.expand:to expand");
+});
+
 type AssistantMessage = NonNullable<ConstructorParameters<typeof AssistantMessageComponent>[0]>;
 const assistant = (content: AssistantMessage["content"], label?: string) =>
   new AssistantMessageComponent({ role: "assistant", stopReason: "toolUse", content } as AssistantMessage, true, undefined, label);
