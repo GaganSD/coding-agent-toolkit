@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- `Esc` `Esc` no longer clears the prompt; use `Ctrl+A` then Backspace, or set a Clear prompt key in `/shortcuts`, where composer keys can now be changed or removed (#201).
-- Fix the Pi logo bleeding into the left gutter in Rex (#204).
-- Remove the extra blank row above the MCP section so the sidebar's lower card starts as close to its divider as the session card does to the top border.
-- Select all (`Cmd+A` / `Ctrl+A`) now highlights the whole prompt when the caret is mid-text, not just up to the caret.
+- Support Pi 1.8 (#212).
+- `Esc` `Esc` no longer clears the prompt; composer keys are configurable in `/shortcuts` (#201).
+- Fix the Pi logo bleeding into the gutter in Rex (#204).
+- Tighten the gap above the sidebar's MCP section.
+- Select all now highlights the whole prompt, wherever the caret is.
 
 ## 0.4.2
 
