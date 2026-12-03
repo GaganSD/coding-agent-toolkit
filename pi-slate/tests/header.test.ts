@@ -16,31 +16,41 @@ test("header uses the stock Pi mark and the product stack, not a greeting", () =
   });
   const plain = lines.map(stripVTControlCharacters);
   assert.equal(plain.length, 3);
-  assert.match(plain[0]!, /Pi Agent v1\.0\.4/);
-  assert.match(plain[1]!, /grok-4\.6 \(bedrock\) · medium/);
-  assert.match(plain[2]!, /~\/pi-extensions/);
+  assert.equal(plain[0]!.indexOf("Pi Agent v1.0.4"), 6);
+  assert.equal(plain[1]!.indexOf("grok-4.6 (bedrock) · medium"), 6);
+  assert.equal(plain[2]!.indexOf("~/pi-extensions"), 6);
   assert.doesNotMatch(plain[2]!, /\/Users/);
   assert(!plain.some(line => /^─+$/.test(line)), "no plain hairline under the header");
   assert.doesNotMatch(plain.join("\n"), /Ready when you are|slate \/ /);
   assert(plain[0]!.includes("▀"));
-  assert(plain.every(line => visibleWidth(line) <= 72));
+  assert(lines.every(line => line.startsWith(" ") && visibleWidth(line) === 72));
 });
 
 test("wordmark fallback stays compact", () => {
-  const started = renderSlateHeader({ width: 40, path: "/tmp/project", identity: { version: "1.0.4" }, logo: false, theme });
-  assert.doesNotMatch(started.join("\n"), /New session started|Ready when/);
-  assert.match(stripVTControlCharacters(started[0]!), /Agent v1\.0\.4/);
-  assert(started.every(line => visibleWidth(line) <= 40));
+  const lines = renderSlateHeader({
+    width: 40, path: "/tmp/project", identity: { version: "1.0.4", model: "grok-4.6" }, logo: false, theme,
+  });
+  assert.doesNotMatch(lines.join("\n"), /New session started|Ready when/);
+  const plain = lines.map(stripVTControlCharacters);
+  assert.equal(plain.length, 3);
+  assert.match(plain[0]!, /^ Pi Agent v1\.0\.4/);
+  assert.match(plain[1]!, /^ grok-4\.6/);
+  assert.match(plain[2]!, /^ ~\/project/);
+  assert(lines.every(line => line.startsWith(" ") && visibleWidth(line) === 40));
 });
 
 test("identity truncates safely and strips untrusted terminal controls", () => {
-  for (const width of [0, 1, 2, 8, 20, 40, 100]) {
+  for (const width of [0, 1, 2, 8, 11, 12, 20, 40, 100]) {
     const lines = renderSlateHeader({
       width, path: "/tmp/verylong长工程名字🙂\n\x1b[2J",
       identity: { version: "1.0.4", model: "long\n\x1b[2Jmodel".repeat(3), thinking: "high" },
-      logo: width >= 12, theme,
+      logo: true, theme,
     });
-    assert(lines.every(line => visibleWidth(line) <= width && !line.includes("\n") && !line.includes("\x1b[2J")));
+    assert.equal(lines.length, width === 0 ? 0 : 3);
+    assert(lines.every(line => line.startsWith(" ") && visibleWidth(line) === width));
+    assert(lines.every(line => !line.includes("\n") && !line.includes("\x1b[2J")));
+    if (width === 11) assert.match(stripVTControlCharacters(lines[0]!), /^ Pi /);
+    if (width === 12) assert.match(stripVTControlCharacters(lines[0]!), /^ █▀█/);
   }
 });
 
@@ -52,11 +62,11 @@ test("minimal logo matches the stock mark's 4×2 geometry in white", () => {
   });
   const plain = lines.map(stripVTControlCharacters);
   assert.equal(plain.length, 3);
-  assert.match(plain[0]!, /^█▀█\s+Pi Agent v1\.0\.4/);
-  assert.match(plain[1]!, /^█▀ █\s+grok-4\.6 \(bedrock\) · medium/);
-  assert.match(plain[2]!, /^ {5}~\/pi-extensions/);
+  assert.match(plain[0]!, /^ █▀█ {2}Pi Agent v1\.0\.4/);
+  assert.match(plain[1]!, /^ █▀ █ grok-4\.6 \(bedrock\) · medium/);
+  assert.match(plain[2]!, /^ {6}~\/pi-extensions/);
   assert(lines.slice(0, 2).every(line => line.includes("\x1b[")), "mark stays painted white");
-  assert(plain.every(line => visibleWidth(line) <= 72));
+  assert(lines.every(line => line.startsWith(" ") && visibleWidth(line) === 72));
 });
 
 test("minimal is the default logo style", () => {
@@ -65,7 +75,7 @@ test("minimal is the default logo style", () => {
   });
   const plain = lines.map(stripVTControlCharacters);
   assert.equal(plain.length, 3);
-  assert.match(plain[0]!, /^█▀█/);
+  assert.match(plain[0]!, /^ █▀█/);
 });
 
 test("logo command parses original, minimal, and the toggle", () => {

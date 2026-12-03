@@ -10,11 +10,11 @@ import { parseAdapterRecord } from "./adapters.mjs";
 import { antigravityConversation, scanAntigravityDb } from "./antigravity.mjs";
 import { codexTailContext } from "./codex-migration.mjs";
 import { CODEX_PARSER_VERSION } from "./codex-spend.mjs";
+import { OPENCODE_PARSER_VERSION, openCodeQueries, parseOpenCodeUsage } from "./opencode.mjs";
 import {
   MAX_LINE_BYTES,
   expandHome,
   isPlainObject,
-  localDay,
   sessionHash,
 } from "./util.mjs";
 import {
@@ -22,6 +22,8 @@ import {
   codexIndexedEvidence,
   unresolvedCodexReferences,
   addCodexTask,
+  addOpenCodeTask,
+  addOpenCodeV2Usage,
   addTask,
   addUsage,
   beginStoreTransaction,
@@ -32,10 +34,10 @@ import {
   getOrCreateRow,
   linkCodexSnapshot,
   newFileEntry,
+  noteOpenCodeV2Uncharged,
   removeLatestFallbackTaskForSession,
   resetFileEntry,
   rollbackStoreTransaction,
-  taskKeyFor,
 } from "./store.mjs";
 
 const CHUNK_BYTES = 256 * 1024;
@@ -101,7 +103,11 @@ function isEligible(adapter, filePath) {
       path.basename(path.dirname(filePath)) === "logs" &&
       path.basename(path.dirname(path.dirname(filePath))) === ".system_generated";
   }
-  if (adapter === "opencode") return path.basename(filePath) === "opencode.db";
+  if (adapter === "opencode") {
+    const name = path.basename(filePath);
+    // opencode-next.db is a pre-release migration input, not an active channel DB.
+    return name !== "opencode-next.db" && /^opencode(?:-[a-zA-Z0-9._-]+)?\.db$/.test(name);
+  }
   if (adapter === "codex") {
     return filePath.endsWith(".jsonl") || filePath.endsWith(".jsonl.zst");
   }
@@ -118,7 +124,9 @@ async function walkRoot(root, adapter) {
     canonical = await realpath(root);
     const rootStat = await stat(canonical);
     if (rootStat.isFile()) {
-      return { files: isEligible(adapter, canonical) ? [canonical] : [], sortBase: root };
+      // OPENCODE_DB can use any name; trust schema detection for an explicitly
+      // configured file, not for every arbitrary file in a configured folder.
+      return { files: adapter === "opencode" || isEligible(adapter, canonical) ? [canonical] : [], sortBase: root };
     }
   } catch (error) {
     if (error?.code === "ENOENT") return { files: [], sortBase: root, unavailable: true };
@@ -887,22 +895,16 @@ async function scanCompressedFile(
   return { status: "ok", dirty: true, completeJsonl: consumer.offset === chunkStart && !consumer.discarding };
 }
 
-function openCodeString(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : "unknown";
+function reportOpenCodeState(entry, filePath, sink) {
+  if (entry.state.opencodeUnsupportedSchema) {
+    sink.note(`opencode ${filePath}: unsupported OpenCode database schema; no usage read.`);
+  } else if (entry.state.opencodeMalformedRows) {
+    sink.warn(`opencode ${filePath}: ${entry.state.opencodeMalformedRows} malformed message rows were skipped.`);
+  }
 }
 
-function openCodeInt(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
-}
-
-/**
- * OpenCode stores sessions in one SQLite database. Messages are immutable
- * once completed and each assistant row carries canonical tokens, so a full
- * re-read through the max-upsert dedup is exact. The WAL file changes on
- * every write while the main database may not, so the checkpoint fingerprint
- * covers both files.
- */
+// The WAL can change without the main database changing, so include both in
+// the checkpoint fingerprint and reread from a single SQLite snapshot.
 async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}) {
   let dbStat;
   try {
@@ -918,12 +920,12 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
   try {
     walStat = await stat(`${filePath}-wal`);
   } catch { /* no WAL right now */ }
-  const fingerprint = `${dbStat.mtimeMs}:${dbStat.size}:${walStat?.mtimeMs ?? 0}:${walStat?.size ?? 0}`;
+  const fingerprint = `${dbStat.dev}:${dbStat.ino}:${dbStat.mtimeMs}:${dbStat.size}:${walStat?.mtimeMs ?? 0}:${walStat?.size ?? 0}`;
 
   const key = fileKey(source.id, filePath);
   let entry = store.files[key];
-  if (entry?.state.opencodeParserVersion === 2 && entry.state.opencodeFingerprint === fingerprint) {
-    if (entry.state.opencodeMalformedRows) sink.warn(`opencode ${filePath}: ${entry.state.opencodeMalformedRows} malformed message rows were skipped.`);
+  if (entry?.state.opencodeParserVersion === OPENCODE_PARSER_VERSION && entry.state.opencodeFingerprint === fingerprint) {
+    reportOpenCodeState(entry, filePath, sink);
     stats.unchangedFiles += 1;
     return { dirty: false, aborted: false };
   }
@@ -974,70 +976,36 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
   }
   const now = nowFn(options);
   let rowsSeen = 0;
+  let unsupportedSchema;
   try {
     // Never open an external source writable, including on recovery errors.
     db = new sqlite.DatabaseSync(filePath, { readOnly: true });
-    const [sessionId, id, payload] = ["session_id", "id", "data"].map(
-      (col) => `CASE WHEN octet_length(${col}) <= ${MAX_LINE_BYTES} THEN ${col} END AS ${col}`,
-    );
-    // Node 22.15 iterators do not keep their prepared statement alive across GC.
-    const query = db.prepare(`SELECT ${sessionId}, ${id}, time_created, ${payload} FROM message`);
-    const records = Object.assign(query.iterate(), { statementOwner: query });
-    resetFileEntry(store, entry);
-    delete entry.state.unsupported;
-    for (const record of records) {
-      if (stopRequested(options) || (rowsSeen > 0 && deadlineReached(options, now()))) {
-        throw new ScanStopError("budget");
-      }
-      rowsSeen += 1;
-      if (record.session_id === null || record.id === null) { malformedRows += 1; continue; }
-      let data;
-      try {
-        data = JSON.parse(record.data);
-      } catch {
-        malformedRows += 1;
-        continue;
-      }
-      if (!isPlainObject(data)) { malformedRows += 1; continue; }
-      if (data.role !== "assistant") continue;
-      if (!isPlainObject(data.tokens)) { malformedRows += 1; continue; }
-      const reported = [data.tokens.input, data.tokens.output, data.tokens.reasoning, data.tokens.cache?.read, data.tokens.cache?.write];
-      if (reported.some((value) => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) {
-        malformedRows += 1;
-        continue;
-      }
-      const tokens = {
-        input: openCodeInt(data.tokens.input),
-        output: openCodeInt(data.tokens.output),
-        cacheRead: openCodeInt(data.tokens.cache?.read),
-        cacheWrite: openCodeInt(data.tokens.cache?.write),
-        reasoning: openCodeInt(data.tokens.reasoning),
-      };
-      if (tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite <= 0) continue;
-      const created = openCodeInt(data.time?.created) || openCodeInt(record.time_created);
-      if (created <= 0 || !Number.isFinite(new Date(created).getTime())) { malformedRows += 1; continue; }
-      const session = String(record.session_id ?? "unknown");
-      const result = addUsage(store, entry, {
-        day: localDay(created),
-        session,
-        harness: source.id,
-        provider: openCodeString(data.providerID),
-        model: openCodeString(data.modelID),
-        project: typeof data.path?.cwd === "string" ? data.path.cwd : "",
-      }, tokens, dedupKeyFor("opencode", "message", String(record.id)));
-      const completed = openCodeInt(data.time?.completed);
-      if (completed > created) {
-        addTask(
-          store,
-          result.fileId,
-          result.rowIdx,
-          taskKeyFor("opencode", "message", String(record.id)),
-          completed - created,
-          session,
-          true,
-        );
+    db.exec("BEGIN");
+    const queries = openCodeQueries(db);
+    unsupportedSchema = queries.length === 0;
+    // Preserve previous usage if a future schema is not readable yet.
+    if (!unsupportedSchema) resetFileEntry(store, entry);
+    for (const query of queries) {
+      // Node 22.15 iterators do not keep their prepared statement alive across GC.
+      const records = Object.assign(query.iterate(), { statementOwner: query });
+      for (const record of records) {
+        if (stopRequested(options) || (rowsSeen > 0 && deadlineReached(options, now()))) {
+          throw new ScanStopError("budget");
+        }
+        rowsSeen += 1;
+        const usage = parseOpenCodeUsage(record, source.id);
+        if (!usage) {
+          if (usage === false) malformedRows += 1;
+          if (record.kind === "v2" && typeof record.id === "string") noteOpenCodeV2Uncharged(entry, record.id);
+          continue;
+        }
+        const { kind, id, meta, tokens, durationMs, v2 } = usage;
+        if (v2) addOpenCodeV2Usage(store, entry, meta, tokens, id);
+        else addUsage(store, entry, meta, tokens, dedupKeyFor("opencode", kind, id), { countMessage: kind === "message" });
+        if (durationMs > 0) addOpenCodeTask(store, entry, usage);
       }
     }
+    db.exec("COMMIT");
     commitStoreTransaction(tx);
   } catch (error) {
     rollbackStoreTransaction(tx);
@@ -1054,10 +1022,12 @@ async function scanOpenCodeDb(store, source, filePath, sink, stats, options = {}
   entry.ino = String(dbStat.ino);
   entry.size = dbStat.size;
   entry.mtimeMs = dbStat.mtimeMs;
+  delete entry.state.unsupported;
   entry.state.opencodeFingerprint = fingerprint;
-  entry.state.opencodeParserVersion = 2;
+  entry.state.opencodeParserVersion = OPENCODE_PARSER_VERSION;
   entry.state.opencodeMalformedRows = malformedRows;
-  if (malformedRows) sink.warn(`opencode ${filePath}: ${malformedRows} malformed message rows were skipped.`);
+  entry.state.opencodeUnsupportedSchema = unsupportedSchema;
+  reportOpenCodeState(entry, filePath, sink);
   stats.filesRead += 1;
   stats.bytesRead += dbStat.size + (walStat?.size ?? 0);
   return { dirty: true, aborted: false };
