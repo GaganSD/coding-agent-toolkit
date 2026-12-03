@@ -85,7 +85,7 @@ import { persistTheme, SLATE_NATIVE_THEME } from "./install-defaults.ts";
 import { slateTheme } from "./themes.ts";
 import { ensureUserTheme, installUserThemes } from "./user-theme.ts";
 import { selectSlateTheme } from "./theme-selector.ts";
-import { classifyKey, loadShortcutKeys, loadShortcuts, mergeShortcuts, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
+import { classifyKey, effectiveShortcutKeys, isComposerAction, loadShortcutKeys, loadShortcuts, mergeShortcuts, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
 import { openShortcutsPanel } from "./shortcuts-panel.ts";
 import { createCalloutPalette, decorateCallouts } from "./callouts.ts";
 
@@ -229,6 +229,10 @@ export default function piSlate(pi: ExtensionAPI): void {
   }
   const shortcutWarnings: string[] = [];
   const shortcutKeys = config.shortcuts ? loadShortcutKeys(agentDir) : undefined;
+  const shortcutRuns = (id: ShortcutActionId): boolean => {
+    const key = shortcutKey(config.shortcuts, id);
+    return !!key && !!shortcutKeys && "key" in classifyKey(key, { keys: shortcutKeys, ownsEditor: owns("editor") });
+  };
   const configuredShortcut = (id: ShortcutActionId): KeyId | undefined => {
     const key = shortcutKey(config.shortcuts, id);
     if (!key || !shortcutKeys) return;
@@ -675,7 +679,15 @@ export default function piSlate(pi: ExtensionAPI): void {
         images?.attachEditor(editor, () =>
           // A detached editor has no repaint left to deliver.
           activeEditor !== editor || !mountedContext() || !editorActive() || requestNecessaryRender(tui));
+        // Only global bindings that actually register may take a key from a composer default.
+        const composerShortcuts: SlateShortcuts = Object.fromEntries(SHORTCUT_ACTIONS
+          .filter(({ id }) => isComposerAction(id) || shortcutRuns(id)).map(({ id }) => [id, config.shortcuts?.[id]]));
         selection.attach(activeEditor, {
+          keys: {
+            clear: effectiveShortcutKeys(composerShortcuts, "clear-prompt"),
+            copy: effectiveShortcutKeys(composerShortcuts, "copy-prompt"),
+            selectAll: effectiveShortcutKeys(composerShortcuts, "select-all"),
+          },
           copy: (text) => mountedContext() ? copyWithFeedback(tui, notify, text) : Promise.resolve(),
           requestRender: () => tui.requestRender(),
           onPasteUnavailable: () => diagnostics.fault("paste-preview", "Native paste tokens retained; the undo-aware range adapter is unavailable."),
@@ -1042,9 +1054,9 @@ export default function piSlate(pi: ExtensionAPI): void {
     sidebar: applyFocused, theme: pickTheme, pid: applyPid, "effort-border": applyEffortBorder, density: applyDensity, footer: applyFooter,
   };
   for (const { id, label } of SHORTCUT_ACTIONS) {
-    if (id === "prompts") continue;
+    if (id === "prompts" || isComposerAction(id)) continue;
     const key = configuredShortcut(id);
-    if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id] });
+    if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id as keyof typeof shortcutHandlers] });
   }
 
   const pickShortcuts = async (ctx: ExtensionCommandContext): Promise<void> => {

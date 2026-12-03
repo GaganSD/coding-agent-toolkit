@@ -2,7 +2,7 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY } from "./picker-frame.ts";
 import { aligned, cycle, focusRow, footerHints, moveAction, panelAction, priorityLines, rightAlign, sectionedViewport, selectionKeys, type PanelAction, type SelectionKeys } from "./panel-focus.ts";
-import { canonicalKey, changedShortcuts, classifyKey, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type KeyClassification, type RecordedShortcut, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
+import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, isComposerAction, SHORTCUT_ACTIONS, shortcutLabel, shortcutStatus, type KeyClassification, type RecordedShortcut, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
 
 type Options = { ownsEditor: boolean };
 type PanelKeys = Pick<KeybindingsManager, "getDefinition" | "getKeys" | "getResolvedBindings" | "getUserBindings" | "matches">;
@@ -11,7 +11,7 @@ type MovedKey = Extract<KeyClassification, { kind: "moved" }>;
 type Tone = "success" | "warning" | "error" | "accent" | "muted" | "dim";
 type OptionStatus = { glyph?: string; text: string; tone: Tone };
 type StatusLine = { tone: Tone; text: string };
-type StatusModel = { short: OptionStatus; detail: StatusLine; footerPriority?: number };
+type StatusModel = { detail: StatusLine; footerPriority?: number };
 type PanelOption = { kind: "record" | "remove"; label: string };
 const RECORD_OPTION: PanelOption = { kind: "record", label: "Record shortcut" };
 const REMOVE_OPTION: PanelOption = { kind: "remove", label: "Remove shortcut" };
@@ -23,7 +23,7 @@ type Mode =
 const BADGES = {
   ready: { glyph: "●", text: "Ready", tone: "success" },
   notSet: { glyph: "○", text: "Not set", tone: "muted" },
-  inPi: { glyph: "▲", text: "In Pi", tone: "warning" },
+  inPi: { glyph: "▲", text: "Replaces Pi", tone: "warning" },
   moved: { glyph: "↺", text: "Moved", tone: "accent" },
   inUse: { glyph: "✕", text: "In use", tone: "error" },
   recording: { glyph: "◌", text: "Press a key…", tone: "warning" },
@@ -57,11 +57,13 @@ export class ShortcutsPanel implements Component {
   }
 
   private get action() { return SHORTCUT_ACTIONS[this.selected]!; }
-  private get key() { return shortcutKey(this.bindings, this.action.id); }
+  private get key() { return effectiveShortcutKeys(this.bindings, this.action.id)[0]; }
   private get right() { return this.mode.kind !== "list"; }
   private get recording() { return this.mode.kind === "recording"; }
   private get removing() { return this.removal; }
-  private get disabled() { return this.action.id === "prompts" && !this.opts.ownsEditor; }
+  private get disabled() {
+    return (this.action.id === "prompts" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
+  }
 
   finish(): void {
     if (this.closed) return;
@@ -85,29 +87,31 @@ export class ShortcutsPanel implements Component {
   private classification(): KeyClassification | undefined {
     const key = this.key;
     if (!key || this.disabled) return undefined;
-    return this.moved[this.action.id] ?? classifyKey(key, { id: this.action.id, draft: this.bindings, keys: this.keys, ownsEditor: this.opts.ownsEditor });
+    const { id } = this.action;
+    const result = this.moved[id] ?? classifyKey(key, { id, draft: this.bindings, keys: this.keys, ownsEditor: this.opts.ownsEditor });
+    return result.kind === "pi" && isComposerAction(id) && !Object.hasOwn(this.bindings, id)
+      ? { kind: "free", key: result.key } : result;
   }
 
   private status(): StatusModel {
     if (this.removing && this.key) {
       const text = `▲ Press ${this.removing.label} again to remove ${shortcutLabel(this.key)}`;
       const line = { tone: "warning" as const, text };
-      return { short: BADGES.confirm, detail: line, footerPriority: 9 };
+      return { detail: line, footerPriority: 9 };
     }
     if (this.recording) {
       const text = `${this.controls.cancel} cancels${process.platform === "darwin" ? " · F-keys may need fn" : ""}`;
       const line = { tone: "dim" as const, text };
-      return { short: BADGES.recording, detail: line, footerPriority: 6 };
+      return { detail: line, footerPriority: 6 };
     }
     if (this.disabled) {
       const text = "✕ Needs the editor surface";
       const line = { tone: "error" as const, text };
-      return { short: BADGES.needsEditor, detail: line };
+      return { detail: line };
     }
     const result = this.classification();
     const badge = this.recordBadge(result);
-    if (!result || badge === BADGES.notSet) return { short: badge, detail: { tone: badge.tone, text: `${badge.glyph} ${badge.text}` } };
-    return { short: badge, detail: { tone: badge.tone, text: `${badge.glyph} ${shortcutStatus(result)}` } };
+    return { detail: { tone: badge.tone, text: `${badge.glyph} ${result ? shortcutStatus(result) : badge.text}` } };
   }
 
   private optionKinds(): PanelOption[] {
@@ -119,8 +123,8 @@ export class ShortcutsPanel implements Component {
     return RECORD_OPTION;
   }
 
-  private optionStatus(option: PanelOption, short: OptionStatus): OptionStatus {
-    if (option.kind === "record") return this.removing ? this.recordBadge() : short;
+  private optionStatus(option: PanelOption): OptionStatus | undefined {
+    if (option.kind === "record") return this.recording ? BADGES.recording : undefined;
     return this.removing ? BADGES.confirm : { text: this.controls.removeLabel ?? "—", tone: "muted" };
   }
 
@@ -174,10 +178,11 @@ export class ShortcutsPanel implements Component {
     const pending = this.removing;
 
     if (this.recording) return [
-      panelAction(this.controls.cancel, "Cancel", 0, data => this.controls.matchesCancel(data), () => {
-        this.mode = { kind: "detail", option: "record" };
-        this.message = undefined;
-      }),
+      panelAction(this.controls.cancel, "Cancel", 0,
+        data => this.controls.matchesCancel(data) && !matchesKey(data, "ctrl+c"), () => {
+          this.mode = { kind: "detail", option: "record" };
+          this.message = undefined;
+        }),
       panelAction("—", "", 9, () => true, data => this.recordInput(data)),
     ];
 
@@ -268,7 +273,7 @@ export class ShortcutsPanel implements Component {
 
   handleInput(data: string): void {
     if (this.closed || isKeyRelease(data) || isKeyRepeat(data)) return;
-    if (matchesKey(data, "ctrl+c")) { this.finish(); return; }
+    if (!this.recording && matchesKey(data, "ctrl+c")) { this.finish(); return; }
     const action = this.actionTable().find(candidate => candidate.matches(data));
     if (action) action.run(data);
     else if (this.removal) this.removal = undefined;
@@ -296,7 +301,7 @@ export class ShortcutsPanel implements Component {
     const combinedFooter = !!footerTransient && !!savedFooter && visibleWidth(footerTransient) + visibleWidth(savedFooter) + 3 <= inner;
     const footer = combinedFooter ? `${savedFooter}   ${footerTransient}` : footerTransient || savedFooter;
     const footerPriority = errorMessage || keyProblem ? 9 : model.footerPriority ?? (savedFooter ? 8 : 9);
-    const optionRows = options.map(option => ({ option, status: this.optionStatus(option, model.short), selected: option.kind === active.kind }));
+    const optionRows = options.map(option => ({ option, status: this.optionStatus(option), selected: option.kind === active.kind }));
     const activeRow = optionRows.find(row => row.selected)!;
     const maxStatusWidth = Math.max(1, ...Object.values(BADGES).map(status => visibleWidth(this.statusCell(th, status))));
     const key = this.key;
@@ -319,19 +324,16 @@ export class ShortcutsPanel implements Component {
       const keyText = key ? shortcutLabel(key) : "Not set";
       const showBadge = width >= 24 && width - 2 - 2 - statusWidth >= visibleWidth(activeRow.option.label);
       const identity = this.right
-        ? showBadge
+        ? activeRow.status && showBadge
           ? focusRow(th, aligned(activeRow.option.label, this.statusCell(th, activeRow.status), Math.max(0, width - 2), 2, statusWidth), true, true, width)
           : focusRow(th, activeRow.option.label, true, true, width)
         : focusRow(th, `${this.action.label} · ${keyText}`, true, true, width);
+      const statusPriority = model.detail.tone === "error" ? 8 : width < 24 || activeRow.option.kind === "remove" ? 7 : 6;
       return compactPicker(priorityLines([
         { text: this.right ? th.style(this.action.label, { fg: "accent", bold: true }) : th.fg("muted", title), priority: 2 },
         ...(this.right ? [{ text: `${this.action.label}  Shortcut  ${this.bindingChip(th)}`, priority: 6 }] : []),
         { text: identity, priority: 7 },
-        ...(this.right && !this.removal && activeRow.option.kind === "remove" ? [{ text: detailLine, priority: 7 }] : []),
-        ...(!showBadge && this.right && activeRow.option.kind === "record"
-          && (!footer || activeRow.status.tone === "error")
-          ? [{ text: this.statusCell(th, activeRow.status), priority: activeRow.status.tone === "error" ? 8 : 7 }] : []),
-        ...(this.right && model.detail.tone === "error" ? [{ text: detailLine, priority: 6 }] : []),
+        ...(this.right && model.footerPriority === undefined ? [{ text: detailLine, priority: statusPriority }] : []),
         ...(footer ? [{ text: footer, priority: footerPriority }] : []),
         ...(savedFooter && !combinedFooter && footer !== savedFooter ? [{ text: savedFooter, priority: 6 }] : []),
         ...(!this.right && model.footerPriority === undefined ? [{ text: detailLine, priority: 7 }] : []),
@@ -342,13 +344,13 @@ export class ShortcutsPanel implements Component {
     const hints = footerHints(th, actions, inner);
     const list = (columns: number, rows: number) => {
       const keyWidth = Math.min(
-        Math.max(3, ...SHORTCUT_ACTIONS.map(action => shortcutKey(this.bindings, action.id)).filter((value): value is string => !!value).map(value => visibleWidth(shortcutLabel(value)) + 2)),
+        Math.max(3, ...SHORTCUT_ACTIONS.map(action => effectiveShortcutKeys(this.bindings, action.id)[0]).filter((value): value is string => !!value).map(value => visibleWidth(shortcutLabel(value)) + 2)),
         Math.max(3, columns - 2 - 8),
       );
       return sectionedViewport(th, "Actions", SHORTCUT_ACTIONS, this.selected, columns, rows, (action, index) => {
         const selected = index === this.selected;
         const recording = selected && this.recording;
-        const bound = recording ? undefined : shortcutKey(this.bindings, action.id);
+        const bound = recording ? undefined : effectiveShortcutKeys(this.bindings, action.id)[0];
         const keyText = recording ? th.fg("warning", "●") : bound ? shortcutLabel(bound) : th.fg("muted", "—");
         const padded = ` ${rightAlign(keyText, Math.max(0, keyWidth - 2))} `;
         const keyCell = bound && !selected && !recording
@@ -361,7 +363,7 @@ export class ShortcutsPanel implements Component {
       const statusWidth = Math.min(maxStatusWidth, Math.max(8, columns - 2 - 2 - 16));
       const titleLine = th.style(this.action.label, { fg: "accent", bold: true });
       const description = wrapTextWithAnsi(th.fg("text", this.action.detail), columns);
-      const command = th.fg("dim", this.action.command);
+      const command = this.action.command ? th.fg("dim", this.action.command) : "";
       const fieldLabel = `Shortcut  ${this.bindingChip(th)}`;
       const field = this.recording && visibleWidth(fieldLabel) > columns
         ? focusRow(th, `${BADGES.recording.glyph ?? "◌"} Press a key…`, true, true, columns)
@@ -370,7 +372,7 @@ export class ShortcutsPanel implements Component {
       const optionLines = [0, 1].map(index => {
         const row = optionRows[index];
         if (!row) return "";
-        return focusRow(th, columns < 28 ? row.option.label
+        return focusRow(th, !row.status || columns < 28 ? row.option.label
           : aligned(row.option.label, this.statusCell(th, row.status), columns - 2, 2, statusWidth),
         row.selected, this.right, columns);
       });

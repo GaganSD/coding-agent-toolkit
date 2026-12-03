@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalKey, classifyKey, keyTaken, loadShortcuts, parseShortcut, sameKeyName, SHORTCUT_ACTIONS, shortcutKey } from "../extensions/pi-slate/shortcuts.ts";
+import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, keyTaken, loadShortcuts, mergeShortcuts, parseShortcut, sameKeyName, SHORTCUT_ACTIONS, shortcutKey } from "../extensions/pi-slate/shortcuts.ts";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 
 test("parseShortcut normalizes Pi chords without deciding which keys may be registered", () => {
@@ -56,12 +56,82 @@ test("loadShortcuts keeps parsed prompt and sidebar bindings", () => {
 });
 
 test("loadShortcuts parses every catalog action and drops unknown or invalid values", () => {
-  const saved = { sidebar: "F8", prompts: "none", theme: "F2", pid: "Alt+P", "effort-border": "alt+e", density: "f9", footer: "f10" };
+  const saved = {
+    sidebar: "F8", prompts: "none", theme: "F2", pid: "Alt+P", "effort-border": "alt+e", density: "f9", footer: "f10",
+    "clear-prompt": "alt+1", "copy-prompt": "alt+2", "select-all": "alt+3",
+  };
   assert.deepEqual(SHORTCUT_ACTIONS.map(({ id }) => id), Object.keys(saved));
   assert.deepEqual(loadShortcuts({ ...saved, unknown: "f1" }), {
     sidebar: "f8", prompts: false, theme: "f2", pid: "alt+p", "effort-border": "alt+e", density: "f9", footer: "f10",
+    "clear-prompt": "alt+1", "copy-prompt": "alt+2", "select-all": "alt+3",
   });
   assert.equal(loadShortcuts({ unknown: "f1", theme: "not a key" }), undefined);
+});
+
+test("composer actions use defaults unless explicitly set", () => {
+  assert.deepEqual(effectiveShortcutKeys(undefined, "clear-prompt"), []);
+  assert.deepEqual(effectiveShortcutKeys({}, "copy-prompt"), ["ctrl+c", "super+c", "ctrl+shift+c"]);
+  assert.deepEqual(effectiveShortcutKeys({}, "select-all"), ["ctrl+a", "super+a", "ctrl+shift+a"]);
+  assert.deepEqual(effectiveShortcutKeys({ "select-all": false }, "select-all"), []);
+  assert.deepEqual(effectiveShortcutKeys({ "copy-prompt": "f2" }, "copy-prompt"), ["f2"]);
+  assert.deepEqual(effectiveShortcutKeys({ sidebar: "f8" }, "sidebar"), ["f8"]);
+  assert.deepEqual(effectiveShortcutKeys(undefined, "sidebar"), []);
+});
+
+test("explicit bindings drop composer default keys", () => {
+  assert.deepEqual(effectiveShortcutKeys({ sidebar: "ctrl+c" }, "copy-prompt"), ["super+c", "ctrl+shift+c"]);
+  assert.deepEqual(effectiveShortcutKeys({ theme: "ctrl+a" }, "select-all"), ["super+a", "ctrl+shift+a"]);
+});
+
+test("composer actions round-trip disabled values", () => {
+  assert.deepEqual(loadShortcuts({ "clear-prompt": false }), { "clear-prompt": false });
+  assert.deepEqual(loadShortcuts({ "copy-prompt": "none" }), { "copy-prompt": false });
+  assert.deepEqual(loadShortcuts({ "select-all": "" }), { "select-all": false });
+});
+
+test("composer off values merge and moves save the previous default owner as false", () => {
+  assert.deepEqual(changedShortcuts(undefined, {}), []);
+  assert.deepEqual(changedShortcuts(undefined, { "clear-prompt": false }), ["clear-prompt"]);
+  assert.deepEqual(mergeShortcuts({}, undefined, { "clear-prompt": false }), { raw: { "clear-prompt": false } });
+  assert.deepEqual(
+    mergeShortcuts({}, undefined, { "select-all": false, sidebar: "ctrl+a" }, { id: "sidebar", key: "ctrl+a", data: "\x01" }),
+    { raw: { "select-all": false, sidebar: "ctrl+a" } },
+  );
+});
+
+test("explicit composer owners still move when the editor is not owned", () => {
+  const initial = { "copy-prompt": "f2" };
+  assert.deepEqual(classifyKey("f2", { id: "sidebar", draft: initial, ownsEditor: false }), {
+    kind: "moved", key: "f2", owners: ["copy-prompt"],
+  });
+  assert.deepEqual(
+    mergeShortcuts(initial, initial, { sidebar: "f2", "copy-prompt": false }, { id: "sidebar", key: "f2", data: "\x1bOQ" }),
+    { raw: { sidebar: "f2", "copy-prompt": false } },
+  );
+});
+
+test("composer stale off state is refused before overwriting another session", () => {
+  assert.deepEqual(mergeShortcuts({ "clear-prompt": false }, {}, { "clear-prompt": "alt+c" }), {
+    error: "Shortcuts not saved: Clear prompt changed in another session. Reopen /shortcuts.",
+  });
+});
+
+test("composer defaults restored in another session are not overwritten with off", () => {
+  assert.deepEqual(mergeShortcuts({}, { "copy-prompt": "f2" }, { "copy-prompt": false }), {
+    error: "Shortcuts not saved: Copy prompt changed in another session. Reopen /shortcuts.",
+  });
+});
+
+test("composer keys are allowed in Pi and default keys move from composer actions", () => {
+  const keys = new KeybindingsManager();
+  assert.deepEqual(classifyKey("ctrl+c", { id: "copy-prompt", keys }), {
+    kind: "pi", key: "ctrl+c", description: "Copy selection",
+  });
+  assert.equal(classifyKey("ctrl+a", { id: "select-all", keys }).kind, "pi");
+  assert.deepEqual(classifyKey("ctrl+a", { id: "theme", draft: {} }), {
+    kind: "moved", key: "ctrl+a", owners: ["select-all"],
+  });
+  assert.equal(classifyKey("ctrl+a", { id: "theme", draft: {}, ownsEditor: false }).kind, "free");
 });
 
 test("loadShortcuts keeps the first effective chord in catalog order", () => {
@@ -101,5 +171,8 @@ test("classification checks legacy aliases against resolved bindings, even for K
   }
   keys.setUserBindings({ "tui.altScreen.lineUp": "f8" });
   assert.equal(classifyKey("f8", { keys }).kind, "viewport");
-  assert.equal(classifyKey("ctrl+a", { keys, ownsEditor: true }).kind, "editor");
+  assert.equal(classifyKey("ctrl+a", { keys, ownsEditor: true }).kind, "pi");
+  assert.deepEqual(classifyKey("ctrl+a", { keys, ownsEditor: true, draft: {} }), {
+    kind: "moved", key: "ctrl+a", owners: ["select-all"],
+  });
 });

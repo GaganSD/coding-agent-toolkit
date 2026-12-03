@@ -100,12 +100,9 @@ class FakeEditor implements ComposerSelectionEditor {
   }
 }
 
-function attach(
-  editor: FakeEditor,
-  now: () => number = Date.now,
-): ComposerSelectionController {
-  const selection = new ComposerSelectionController(now);
-  selection.attach(editor, {});
+function attach(editor: FakeEditor, options: Parameters<ComposerSelectionController["attach"]>[1] = {}): ComposerSelectionController {
+  const selection = new ComposerSelectionController();
+  selection.attach(editor, options);
   return selection;
 }
 
@@ -196,20 +193,64 @@ test("Enter, Tab, and Ctrl+D keep selected text and pass through", () => {
   }
 });
 
-test("a first unchanged Escape passes through and a second within 500ms clears", () => {
-  let time = 1_000;
+test("Alt+C clears a non-empty prompt in one press when configured", () => {
   const editor = new FakeEditor("hello");
-  attach(editor, () => time);
+  attach(editor, { keys: { clear: ["alt+c"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
 
-  editor.handleInput("\x1b");
-  assert.equal(editor.getText(), "hello");
-  assert.deepEqual(editor.inputCalls, ["\x1b"]);
+  editor.handleInput("\x1bc");
 
-  time = 1_500;
-  editor.handleInput("\x1b");
   assert.equal(editor.getText(), "");
   assert.deepEqual(editor.setTextCalls, [""]);
-  assert.deepEqual(editor.inputCalls, ["\x1b"]);
+  assert.deepEqual(editor.inputCalls, []);
+});
+
+test("configured Alt+C on an empty prompt reaches Pi", () => {
+  const editor = new FakeEditor("");
+  attach(editor, { keys: { clear: ["alt+c"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
+
+  editor.handleInput("\x1bc");
+
+  assert.deepEqual(editor.setTextCalls, []);
+  assert.deepEqual(editor.inputCalls, ["\x1bc"]);
+});
+
+test("Escape always reaches Pi and never clears", () => {
+  const editor = new FakeEditor("hello");
+  attach(editor);
+
+  editor.handleInput("\x1b");
+  editor.handleInput("\x1b");
+
+  assert.equal(editor.getText(), "hello");
+  assert.deepEqual(editor.setTextCalls, []);
+  assert.deepEqual(editor.inputCalls, ["\x1b", "\x1b"]);
+});
+
+test("custom clear keys only clear on the configured key", () => {
+  const editor = new FakeEditor("hello");
+  const selection = new ComposerSelectionController();
+  selection.attach(editor, { keys: { clear: ["f2"], copy: ["ctrl+c"], selectAll: ["ctrl+a"] } });
+
+  editor.handleInput("\x1bc");
+  assert.equal(editor.getText(), "hello");
+  assert.deepEqual(editor.inputCalls, ["\x1bc"]);
+
+  editor.handleInput("\x1bOQ");
+  assert.equal(editor.getText(), "");
+  assert.deepEqual(editor.setTextCalls, [""]);
+  selection.dispose();
+});
+
+test("without a configured clear key, Alt+C reaches Pi", () => {
+  const editor = new FakeEditor("hello");
+  const selection = attach(editor);
+
+  editor.handleInput("\x1bc");
+
+  assert.equal(editor.getText(), "hello");
+  assert.deepEqual(editor.setTextCalls, []);
+  assert.deepEqual(editor.inputCalls, ["\x1bc"]);
+  selection.dispose();
 });
 
 test("pasteTokenAtCursor finds Pi paste markers and ignores nearby text", () => {

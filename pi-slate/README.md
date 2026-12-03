@@ -100,17 +100,18 @@ Open `/shortcuts` to assign keys to Slate actions.
 
 ## Composer Keys
 
-These work when `editor` is selected. No terminal configuration.
+These work when `editor` is selected.
 
 | Action | Keys |
 | --- | --- |
 | Select all prompt text | `Ctrl+A` |
 | Copy the prompt | `Ctrl+C` |
 | Scroll a long prompt | Mouse wheel over the composer |
-| Replace or drop a large prompt | `Ctrl+A` then Backspace, or `Esc` `Esc` |
+| Replace or drop a large prompt | `Ctrl+A` then Backspace |
 | Submit selected prompt | `Enter` |
-| Clear the prompt | `Esc` `Esc` |
 | Expand or collapse a paste | Click the `[paste #N]` token |
+
+Change or remove these keys in `/shortcuts`, or add one to clear the prompt.
 
 ## Commands
 
