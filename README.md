@@ -44,7 +44,7 @@ Scrolling a 3,000-message session with every Slate surface on, both at rest and 
 
 ### [pi-subagents](./pi-subagents/)
 
-Tiny subagent harness with over 80% less token overhead, built to stay token-efficient with newer LLMs.
+Tiny subagent harness with over 80% less token overhead, built to stay token-efficient. Designed specifically for frontier/newer models, it draws on Richard Sutton's The Bitter Lesson: the model inherits the harness.
 
 _(1,123 tokens overhead)_
 
@@ -52,7 +52,8 @@ _(1,123 tokens overhead)_
 pi install npm:@gagansd/pi-subagents
 ```
 
-Benchmarked with the most popular subagent package, `pi-subagents`, on five multi-step workflows published by Anthropic
+Benchmarked against a popular subagent package on different multi-step workflows. .
+
 
 | | `pi-subagents` | `@gagansd/pi-subagents` | |
 | :--- | ---: | ---: | ---: |
