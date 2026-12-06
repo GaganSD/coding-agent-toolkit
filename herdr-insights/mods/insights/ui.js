@@ -182,6 +182,10 @@ export function segmented(id, items, value, onChange, c) {
 
 /** A controlled native toggle, drawn in the same neutral language as the rest. */
 export function toggleSwitch(id, checked, onChange, c, options = {}) {
+  // Native Toggle centers its content; align the thumb within a full-width row.
+  const row = h_flex().w_full().items_center();
+  const thumb = div().size(14).flex_none().rounded_full()
+    .bg(checked ? c.primaryForeground : c.mutedForeground);
   return Toggle.new(id).w(36).h(20).p(2).items_center().rounded_full()
     .bg(checked ? c.primary : c.secondary).border_1().border_color(checked ? c.primary : c.input)
     .cursor_pointer().pressed(checked)
@@ -192,9 +196,7 @@ export function toggleSwitch(id, checked, onChange, c, options = {}) {
     })
     .hover((style) => style.border_color(checked ? c.primary : c.input))
     .focus((style) => style.border_color(c.ring))
-    .child(div().size(14).flex_none().rounded_full()
-      .bg(checked ? c.primaryForeground : c.mutedForeground)
-      .when(checked, (el) => el.ml(16)));
+    .child((checked ? row.justify_end() : row.justify_start()).child(thumb));
 }
 
 export function controlInput(el, c) {
