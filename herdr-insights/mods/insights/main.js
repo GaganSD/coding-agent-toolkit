@@ -356,7 +356,7 @@ export function presentationKey(snapshot, options = {}) {
     filters: options.filters ?? {},
     remoteRevision: options.remoteRevision ?? 0,
     remoteRoster: options.remoteRoster ?? null,
-    period: options.period ?? "all",
+    period: options.period ?? "week",
     year: options.year ?? null,
     heatmapMode: options.heatmapMode ?? "daily",
     selectedDay: options.selectedDay ?? null,
@@ -558,7 +558,7 @@ export default class Insights extends View {
     this.remoteRequest = 0;
     this.remoteAppliedRequest = 0;
     this.bundlePromise = null;
-    this.period = "all";
+    this.period = "week";
     this.year = Number(todayKey().slice(0, 4));
     this.heatmapMode = "daily";
     this.selectedDay = todayKey();
