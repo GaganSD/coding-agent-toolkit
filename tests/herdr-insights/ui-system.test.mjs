@@ -45,8 +45,9 @@ const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
     const create = 'const el = () => globalThis.__uiTestNative.create();';
     const source = specifier === "gpui-kit" ? `${create} export const div = el;`
-      : specifier === "gpui-base" ? `${create} export const v_flex = el, h_flex = el;
-        export const Button = { new: el }, Toggle = { new: el };` : null;
+      : specifier === "gpui-base" ? `${create} export const v_flex = el;
+        export const h_flex = () => globalThis.__uiTestNative.create("h_flex");
+        export const Button = { new: el }, Toggle = { new: () => globalThis.__uiTestNative.create("Toggle") };` : null;
     return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
       : nextResolve(specifier, context);
   },
@@ -144,7 +145,7 @@ test("a disabled action never runs its handler", () => {
   assert.equal(saves, 1);
 });
 
-test("segment selection and the cache toggle expose state and send the chosen value", () => {
+test("segment selection exposes state and sends the chosen value", () => {
   const c = tokens(darkTheme);
   const selected = [];
   const group = segmented("period", [
@@ -159,11 +160,30 @@ test("segment selection and the cache toggle expose state and send the chosen va
   assert.deepEqual(selected, [], "activating the selected segment is a no-op");
   colorOf(week, "on_click")({}, cx);
   assert.deepEqual(selected, ["week"]);
+});
 
+test("the settings toggle aligns its thumb to both endpoints and keeps native change handling", () => {
+  const c = tokens(darkTheme);
   const changes = [];
-  const toggle = toggleSwitch("cache", true, (value) => changes.push(value), c, { label: "Include cache" });
-  assert.equal(colorOf(toggle, "pressed"), true);
-  assert.equal(colorOf(toggle, "accessibility_label"), "Include cache");
-  colorOf(toggle, "on_change")(false, cx);
-  assert.deepEqual(changes, [false]);
+  let notifications = 0;
+  const cx = { notify() { notifications += 1; } };
+  for (const checked of [false, true]) {
+    const toggle = toggleSwitch("cache", checked, (value, context) => changes.push([value, context]), c, {
+      label: "Include cache",
+    });
+    assert.equal(toggle.type, "Toggle");
+    assert.equal(colorOf(toggle, "pressed"), checked);
+    assert.equal(colorOf(toggle, "accessibility_label"), "Include cache");
+    colorOf(toggle, "on_change")(!checked, cx);
+
+    const [row] = toggle.childNodes;
+    assert.equal(row.type, "h_flex");
+    assert.equal(callsFor(row, "w_full").length, 1, "the thumb's row spans the padded track");
+    assert.equal(callsFor(row, "justify_start").length, checked ? 0 : 1);
+    assert.equal(callsFor(row, "justify_end").length, checked ? 1 : 0);
+    assert.equal(row.childNodes.length, 1);
+    assert.equal(callsFor(row.childNodes[0], "ml").length, 0, "the thumb does not use a positional margin");
+  }
+  assert.deepEqual(changes, [[true, cx], [false, cx]]);
+  assert.equal(notifications, 2);
 });
