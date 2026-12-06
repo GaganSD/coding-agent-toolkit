@@ -242,7 +242,7 @@ for (const mode of ["truecolor", "256color"] as const) {
         state.effortBorderColor = true;
         editor.borderColor = native.getThinkingBorderColor(level);
         const colored = editor.render(80);
-        for (const glyph of ["┌", "┐", "│", "└", "┘"]) {
+        for (const glyph of ["╭", "╮", "│", "╰", "╯"]) {
           assert.ok(colored.join("\n").includes(native.fg(token, glyph)), `${native.name}/${level}/${glyph}`);
         }
         state.effortBorderColor = false;

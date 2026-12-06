@@ -162,7 +162,7 @@ export function inscribedTitle(
   kind: "top" | "mid" | "bottom",
   right = "",
 ): string {
-  const ends = { top: ["┌", "┐"], mid: ["├", "┤"], bottom: ["└", "┘"] }[kind];
+  const ends = { top: ["╭", "╮"], mid: ["├", "┤"], bottom: ["╰", "╯"] }[kind];
   const left = title ? `─ ${title} ` : "";
   const tail = right ? ` ${right} ` : "";
   return inscribedBorder(left, tail, width, paint, ends[0]!, ends[1]!);
@@ -297,7 +297,7 @@ export function composerContextEdge(
   hiddenLineCount = 0,
 ): string {
   const more = hiddenLineCount > 0 ? ` ↑ ${hiddenLineCount} more ` : "";
-  return inscribedBorder(more, resources ? ` ${resources} ` : "", width, paint, "┌", "┐");
+  return inscribedBorder(more, resources ? ` ${resources} ` : "", width, paint, "╭", "╮");
 }
 
 export type ComposerStatusIndicator = {
@@ -329,8 +329,8 @@ export function composerStatusContextEdge(
   rightSuffix = "",
 ): string {
   if (width <= 0) return "";
-  if (width === 1) return paint("┌");
-  if (width === 2) return paint("┌┐");
+  if (width === 1) return paint("╭");
+  if (width === 2) return paint("╭╮");
 
   const innerWidth = width - 2;
   const more = hiddenLineCount > 0 ? paint(` ↑ ${hiddenLineCount} more `) : "";
@@ -347,7 +347,7 @@ export function composerStatusContextEdge(
   if (body && more && visibleWidth(left) + visibleWidth(more) <= leftBudget) left += more;
   const right = truncateToWidth(resources ? ` ${resources} ` : "", leftBudget - visibleWidth(left), "");
   const fill = innerWidth - visibleWidth(left) - visibleWidth(right) - suffixWidth;
-  return `${paint("┌")}${left}${paint("─".repeat(fill))}${right}${suffix}${paint("┐")}`;
+  return `${paint("╭")}${left}${paint("─".repeat(fill))}${right}${suffix}${paint("╮")}`;
 }
 
 type WorkingStatusIndicatorParameter = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
@@ -537,9 +537,9 @@ export class ComposerEditor extends CustomEditor {
       src.theme,
       width,
     );
-    if (src.dashboardVisible || focused) return inscribedBorder(`${more}${left}`, right, width, text => this.borderColor(text), "└", "┘");
+    if (src.dashboardVisible || focused) return inscribedBorder(`${more}${left}`, right, width, text => this.borderColor(text), "╰", "╯");
     const compactRight = src.footer === "minimal" ? (src.context?.tokens ? src.theme.fg("muted", ` ${src.context.tokens} `) : "") : right;
-    return inscribedBorder(`${more}${left}`, compactRight, width, (text) => this.borderColor(text), "└", "┘");
+    return inscribedBorder(`${more}${left}`, compactRight, width, (text) => this.borderColor(text), "╰", "╯");
   }
 
   render(width: number): string[] {

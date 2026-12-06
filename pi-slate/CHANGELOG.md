@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix inconsistency with border corners.
+
 ## 0.4.3
 
 - Support Pi 1.8 (#212).
