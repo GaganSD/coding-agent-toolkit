@@ -113,7 +113,13 @@ async function readMachineFile(file, kind) {
   };
 }
 
-export async function loadMachineRecords(dir, { disabled = [] } = {}) {
+export async function loadMachineRecords(dir, { disabled = [], remoteRoster } = {}) {
+  // No roster (e.g. a standalone CLI invocation) retains the cached view;
+  // an explicit empty roster means none of the remote caches are registered.
+  const registered = Array.isArray(remoteRoster)
+    ? new Set(remoteRoster.filter((name) => typeof name === "string" && name)) : null;
+  if (registered?.size === 0) return { records: [], warnings: [] };
+  const registeredStems = registered && new Set([...registered].map(machineFileStem));
   let names;
   try {
     names = await readdir(dir);
@@ -127,7 +133,9 @@ export async function loadMachineRecords(dir, { disabled = [] } = {}) {
   const warnings = [];
   for (const name of names.sort()) {
     const kind = name.endsWith(".rows.json") ? "rows" : name.endsWith(".state.json") ? "state" : null;
-    if (!kind || skipStems.has(name.slice(0, -`.${kind}.json`.length))) continue;
+    if (!kind) continue;
+    const stem = name.slice(0, -`.${kind}.json`.length);
+    if (skipStems.has(stem) || (registeredStems && !registeredStems.has(stem))) continue;
     let parsed;
     try {
       parsed = await readMachineFile(path.join(dir, name), kind);
@@ -135,7 +143,7 @@ export async function loadMachineRecords(dir, { disabled = [] } = {}) {
       warnings.push(`${name}: ${error?.message ?? error}; skipped.`);
       continue;
     }
-    if (skip.has(parsed.machine)) continue;
+    if (skip.has(parsed.machine) || (registered && !registered.has(parsed.machine))) continue;
     const entry = byMachine.get(parsed.machine) ?? { machine: parsed.machine };
     Object.assign(entry, parsed);
     byMachine.set(parsed.machine, entry);

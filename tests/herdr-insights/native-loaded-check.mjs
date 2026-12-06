@@ -98,12 +98,14 @@ try {
   const mainPath = join(mod, "main.js");
   let main = readFileSync(mainPath, "utf8");
   const constant = "const MIN_CELL = 12;";
+  const rosterCall = "    this.reconcileMachineRoster(cx);";
   const runtimeCall = "    this.resolveRuntime(cx);";
   const init = "    this.commandTask = cx.spawn(async (commandCx) => {";
-  if (!main.includes(constant) || !main.includes(runtimeCall) || !main.includes(init)) {
+  if (!main.includes(constant) || !main.includes(rosterCall) || !main.includes(runtimeCall) || !main.includes(init)) {
     throw new Error("cannot find main.js injection points");
   }
   const today = todayKey();
+  const remoteRoster = mode === "settings" ? ["fixture-off", "fixture-on"] : [];
   const options = {
     filters: { provider: "all", model: "all" },
     period: "all",
@@ -111,6 +113,7 @@ try {
     heatmapMode: "daily",
     selectedDay: today,
     today,
+    remoteRoster,
   };
   const { rows: _rows, ...metadata } = snapshot;
   const presentation = {
@@ -118,11 +121,16 @@ try {
     kind: "insights-presentation",
     command: "snapshot",
     options,
-    snapshot: { ...metadata, rowCount: snapshot.rows.length },
+    snapshot: { ...metadata, rowCount: snapshot.rows.length, remoteDisabled: remoteRoster.slice(0, 1) },
     dashboard: compactDashboard(deriveDashboard(snapshot, options)),
     error: null,
   };
   main = main.replace(constant, `const INJECTED_PRESENTATION = ${JSON.stringify(presentation)};\n${constant}`);
+  main = main.replace(rosterCall, [
+    "    this.reconcileMachineRoster = () => {};",
+    "    this.remoteRoster = INJECTED_PRESENTATION.options.remoteRoster;",
+    "    this.registeredRemotes = new Map(this.remoteRoster.map((name) => [name, { name, layout: 'ready' }]));",
+  ].join("\n"));
   main = main.replace(
     runtimeCall,
     "    // Static render check: no runtime resolution, collector exec, or refresh timer.\n"

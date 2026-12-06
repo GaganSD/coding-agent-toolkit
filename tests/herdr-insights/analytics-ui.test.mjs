@@ -105,7 +105,7 @@ const hostModules = {
   herdr: `
     export const appHome = () => "/app", home = () => "/home", theme = () => ({});
     export const settings = () => globalThis.__insightsTestSettings ?? ({});
-    export const machines = () => globalThis.__insightsTestHerdr.machines?.() ?? [];
+    export const machines = () => globalThis.__insightsTestHerdr.machines();
     ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
       "panes", "props", "run", "spaces"].map((name) =>
       `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
@@ -176,7 +176,7 @@ function useHerdr({ readTextFile, execResult } = {}) {
     props: () => state.props,
     run: (...args) => state.commands.push(args),
     spaces: () => state.spaces,
-    machines: () => state.machines ?? [],
+    machines: () => state.machines,
     mkdir: async (dir) => { (state.mkdirs ??= []).push(dir); },
     unlink: async (file) => { delete state.files?.[file]; },
     writeFile: async (file, text) => { (state.files ??= {})[file] = String(text); },
@@ -304,6 +304,11 @@ function blankInstance() {
   instance.dashboardTask = null;
   instance.dashboardQueued = false;
   instance.dashboardGeneration = 0;
+  instance.remote = new Map();
+  instance.remoteRoster = null;
+  instance.registeredRemotes = new Map();
+  instance.remoteRevision = 0;
+  instance.remoteDisabled = [];
   instance.remoteRequest = 0;
   instance.remoteAppliedRequest = 0;
   instance.refreshWatchdog = null;
@@ -1685,6 +1690,140 @@ test("timer-driven remote sync waits for saved settings and skips disabled machi
     state.snapshotFails = false;
     await tick();
     assert.deepEqual([...synced()], ["vps"]);
+  } finally {
+    instance.close();
+  }
+});
+
+test("Refresh reconciles the live roster while collecting and rejects stale presentations", async () => {
+  const local = { name: null, layout: "ready" };
+  const offline = { name: "offline-box", layout: "unavailable" };
+  const disabled = { name: "disabled-box", layout: "ready" };
+  const state = remoteHerdr({ machines: [local, { name: "removed-box", layout: "loading" }, offline, disabled],
+    disabled: [disabled.name, "removed-disabled"] });
+  const exec = state.herdr.exec;
+  const delayed = Promise.withResolvers();
+  let delayOldRoster = false;
+  state.herdr.exec = async (...args) => {
+    const result = await exec(...args);
+    const command = args[1][1];
+    if (command !== "snapshot" && command !== "prepare") return result;
+    const { snapshot, options } = JSON.parse(result.stdout);
+    const names = ["removed-box", offline.name].filter((name) => options.remoteRoster?.includes(name));
+    const payload = presentationFor({
+      ...snapshot,
+      remoteWarnings: names.includes("removed-box") ? ["removed warning"] : [],
+      machines: [{ name: null }, ...names.map((name) => ({ name }))],
+      rows: names.map((machine) => ({ machine, session: machine, day: options.today, tokens: { input: 5 } })),
+    }, options, command);
+    if (delayOldRoster && names.includes("removed-box")) await delayed.promise;
+    return { ...result, stdout: JSON.stringify(payload) };
+  };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  try {
+    await settle();
+    await calls.runAfter();
+    assert.deepEqual(optionArgument(state.execCalls.find((call) => call.args[1] === "snapshot").args).remoteRoster,
+      [disabled.name, offline.name, "removed-box"], "the initial presentation includes the live roster");
+    assert.equal(instance.dashboard.lifetime.total, 10);
+    instance.machineFilter = analytics.machineFilterValue("removed-box");
+    instance.openFilter = "ins-machine-filter";
+    instance.openOptions = { options: [{ value: "removed-box" }] };
+    delayOldRoster = true;
+    instance.refresh(cx);
+    instance.scheduleDashboard(cx, { force: true });
+    calls.after.findLast((timer) => timer.ms === 0 && !timer.cancelled).fn();
+    await settle();
+    assert.equal(instance.busy(), true);
+    assert.ok(instance.dashboardTask, "a prepare is also in flight against the old roster");
+    state.machines = [local, offline, disabled];
+    const refresh = findElement(instance.header(ui.tokens({})), (node) =>
+      node.calls?.some(([method, args]) => method === "accessibility_label" && args[0] === "↻ Refresh"));
+    refresh.calls.find(([method]) => method === "on_click")[1][0]({}, cx);
+    assert.equal(instance.machineFilter, "all");
+    assert.equal(instance.openFilter, null);
+    assert.equal(instance.dashboard, null, "old totals are hidden immediately");
+    await settle();
+    calls.after.findLast((timer) => timer.ms === 0 && !timer.cancelled).fn();
+    await settle();
+    assert.equal(instance.dashboard.lifetime.total, 5);
+    assert.deepEqual(instance.machineList().map(({ name }) => name), [null, offline.name]);
+    delayed.resolve();
+    await settle();
+    await calls.runAfter();
+    assert.equal(instance.dashboard.lifetime.total, 5, "late snapshot and prepare cannot restore removed usage");
+    assert.deepEqual(instance.remoteWarnings, []);
+
+    instance.openSettings(cx);
+    const settings = visibleText(instance.settingsView(ui.tokens({})));
+    for (const name of [offline.name, disabled.name, "Not collected"]) assert.ok(settings.includes(name), name);
+    for (const name of ["removed-box", "removed-disabled"]) assert.ok(!settings.includes(name), name);
+    state.machines = undefined;
+    instance.refreshAll(cx);
+    assert.deepEqual(instance.dashboardOptions().remoteRoster, [disabled.name, offline.name], "unknown does not remove registered machines");
+    state.machines = [local];
+    instance.refreshAll(cx);
+    await settle();
+    await calls.runAfter();
+    assert.deepEqual(instance.dashboardOptions().remoteRoster, []);
+    assert.equal(instance.dashboard.lifetime.total, 0);
+    assert.deepEqual(instance.machineList().map(({ name }) => name), [null]);
+  } finally {
+    delayed.resolve();
+    instance.close();
+  }
+});
+
+test("removing a machine during its probe skips further exec and ignores the late result", async () => {
+  const state = remoteHerdr({ rows: "ok", machines: [{ name: "box", layout: "ready" }] });
+  const exec = state.herdr.exec;
+  const probing = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  state.herdr.exec = async (...args) => {
+    const result = await exec(...args);
+    if (args[0] === "sh") {
+      probing.resolve();
+      await delayed.promise;
+    }
+    return result;
+  };
+  const { cx } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  try {
+    await probing.promise;
+    state.machines = [];
+    delayed.resolve();
+    await settle();
+    assert.equal(state.execCalls.filter(({ command }) => command === "sh").length, 1, "the rows step is never dispatched");
+    assert.deepEqual(instance.dashboardOptions().remoteRoster, []);
+    assert.equal(instance.remote.has("box"), false);
+    assert.deepEqual(Object.keys(state.files ?? {}), []);
+  } finally {
+    delayed.resolve();
+    instance.close();
+  }
+});
+
+test("a queued continuation cannot sync an unregistered machine", async () => {
+  const state = remoteHerdr({ rows: "ok", scan: { status: "partial", processed: 4, total: 10 }, machines: [{ name: "box", layout: "ready" }] });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  try {
+    await settle();
+    const retry = calls.after.find((timer) => timer.ms === 1000 && !timer.cancelled);
+    assert.ok(retry);
+    const before = state.execCalls.filter(({ command }) => command === "sh").length;
+    const files = { ...state.files };
+    state.machines = [];
+    retry.fn();
+    await settle();
+    assert.equal(instance.remote.has("box"), false);
+    assert.equal(state.execCalls.filter(({ command }) => command === "sh").length, before);
+    assert.deepEqual(state.files, files, "removal leaves the remote cache untouched");
   } finally {
     instance.close();
   }

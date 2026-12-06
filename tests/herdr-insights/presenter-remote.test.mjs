@@ -123,6 +123,42 @@ test("disabled machines in remote.json are left out", async (t) => {
   assert.deepEqual(payload.snapshot.remoteDisabled, ["vps"], "main.js reads the disabled list from the presenter");
 });
 
+test("all presentation commands exclude removed caches while retaining registered offline usage", async (t) => {
+  const ctx = await context(t);
+  await mkdir(ctx.home);
+  await ctx.save("removed", [row("2026-11-12", "removed", 7)], { error: "stale error" });
+  await ctx.save("offline", [row("2026-11-13", "offline", 3)], { error: "machine unreachable" });
+  await ctx.save("disabled", [row("2026-11-13", "disabled", 11)]);
+  await writeFile(path.join(ctx.machines, "forgotten.rows.json"), "bad json");
+  await writeFile(path.join(path.dirname(ctx.store), "remote.json"), JSON.stringify({ disabled: ["disabled", "removed-disabled"] }));
+  const files = (await readdir(ctx.machines)).sort();
+
+  for (const command of ["prepare", "status", "snapshot", "configure"]) {
+    const args = [command, "--store", ctx.store, "--home", ctx.home, "--options",
+      JSON.stringify({ today: "2026-11-13", remoteRoster: ["offline", "disabled"] })];
+    if (command === "configure") args.push("--config", "{}");
+    const result = await run(args);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const { snapshot, dashboard } = JSON.parse(result.stdout);
+    assert.equal(dashboard.lifetime.total, 3, command);
+    assert.deepEqual(dashboard.machines.map(({ name, status }) => [name, status]), [[null, "ok"], ["offline", "offline"]], command);
+    assert.deepEqual(snapshot.machines.map(({ name }) => name), [null, "offline"], command);
+    assert.deepEqual(snapshot.remoteWarnings, [], "removed files, even corrupt ones, are not read");
+  }
+  assert.deepEqual((await readdir(ctx.machines)).sort(), files, "membership never deletes cache files");
+});
+
+test("an authoritative empty roster omits all remotes; an unknown roster keeps the cached view", async (t) => {
+  const ctx = await context(t);
+  await ctx.save("box", [row("2026-11-13", "box", 7)]);
+  const empty = await prepare(ctx, { remoteRoster: [] });
+  assert.equal(empty.dashboard.lifetime.total, 0);
+  assert.deepEqual(empty.dashboard.machines.map(({ name }) => name), [null]);
+  const unknown = await prepare(ctx);
+  assert.equal(unknown.dashboard.lifetime.total, 7);
+  assert.deepEqual(unknown.dashboard.machines.map(({ name }) => name), [null, "box"]);
+});
+
 test("publishing machine settings merges concurrent saves and rejects older toggles", async (t) => {
   const ctx = await context(t);
   const dataDir = path.dirname(ctx.store);
