@@ -355,6 +355,7 @@ export function presentationKey(snapshot, options = {}) {
     config: snapshot?.config ?? null,
     filters: options.filters ?? {},
     remoteRevision: options.remoteRevision ?? 0,
+    remoteRoster: options.remoteRoster ?? null,
     period: options.period ?? "all",
     year: options.year ?? null,
     heatmapMode: options.heatmapMode ?? "daily",
@@ -547,6 +548,8 @@ export default class Insights extends View {
     this.filters = { provider: "all", model: "all" };
     this.machineFilter = "all";
     this.remote = new Map();
+    this.remoteRoster = null;
+    this.registeredRemotes = new Map();
     this.remoteRevision = 0;
     this.remoteDisabled = [];
     this.remoteWarnings = [];
@@ -607,6 +610,7 @@ export default class Insights extends View {
     this.saveWatchdog = null;
     this.years = [Number(todayKey().slice(0, 4))];
 
+    this.reconcileMachineRoster(cx);
     this.resolveRuntime(cx);
     this.commandTask = cx.spawn(async (commandCx) => {
       for (;;) {
@@ -617,7 +621,7 @@ export default class Insights extends View {
           break;
         }
         const name = String(command).replace(/^insights\./, "");
-        if (name === "refresh") this.refresh(commandCx);
+        if (name === "refresh") this.refreshAll(commandCx);
         else if (name === "settings") this.openSettings(commandCx);
         else if (name === "dashboard") {
           this.showSettings = false;
@@ -842,8 +846,7 @@ export default class Insights extends View {
     try { this.timer?.cancel(); } catch { /* already gone */ }
     this.timerSeconds = seconds;
     this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
-      this.refresh(timerCx);
-      this.syncRemotes(timerCx);
+      this.refreshAll(timerCx);
     });
   }
 
@@ -855,10 +858,14 @@ export default class Insights extends View {
     return `${appHome()}/data/insights/remote.json`;
   }
 
-  async writeRemoteFile(file, text, kind = "data") {
+  async writeRemoteFile(file, text, kind = "data", isCurrent = () => true) {
     const temp = `${file}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       await writeFile(temp, text);
+      if (!isCurrent()) {
+        await unlink(temp).catch(() => {});
+        return;
+      }
       // Herdr's fs module has no rename. Pass only the paths to local Node.
       const result = await exec(this.nodeBinary, [
         this.presenterPath(), "publish-remote", temp, file, kind,
@@ -899,17 +906,47 @@ export default class Insights extends View {
     this.syncRemotes(cx);
   }
 
+  reconcileMachineRoster(cx) {
+    if (this.closed || this.toolbarMode) return;
+    const roster = machines();
+    // No response is not an empty roster. Herdr omits temporary machines and
+    // reports this computer with a null name, not as a registered remote.
+    if (!Array.isArray(roster)) return;
+    this.registeredRemotes = new Map(roster.filter((machine) => typeof machine?.name === "string" && machine.name)
+      .map((machine) => [machine.name, machine]));
+    const names = [...this.registeredRemotes.keys()].sort();
+    if (sameOptions(this.remoteRoster, names)) return;
+    this.remoteRoster = names;
+    for (const [name, entry] of this.remote) {
+      if (this.registeredRemotes.has(name)) continue;
+      try { entry.timer?.cancel(); } catch { /* already gone */ }
+      this.remote.delete(name);
+    }
+    if (this.machineFilter !== "all" && this.machineFilter !== THIS_COMPUTER
+      && !names.some((name) => machineFilterValue(name) === this.machineFilter)) this.machineFilter = "all";
+    if (this.openFilter === "ins-machine-filter") {
+      this.openFilter = null;
+      this.openOptions = null;
+    }
+    // Never render totals or status prepared against a previous membership.
+    this.remoteRevision += 1;
+    this.remoteWarnings = [];
+    this.dashboard = null;
+    this.dashboardKey = null;
+    this.cancelDashboardWork();
+    this.scheduleDashboard(cx);
+    cx.notify();
+  }
+
   syncRemotes(cx) {
     // Wait for the first presenter payload: it carries the disabled list.
     if (!this.remoteTimeZone || this.closed || this.toolbarMode || !this.nodeBinary || this.runtimeError) return;
-    const disabled = new Set(this.remoteDisabled ?? []);
-    for (const machine of machines() ?? []) {
-      if (!machine?.name || machine.layout === "loading" || disabled.has(machine.name)) continue;
-      this.syncMachine(cx, machine.name, machine.layout === "unavailable");
-    }
+    for (const name of this.registeredRemotes.keys()) this.syncMachine(cx, name);
   }
 
-  syncMachine(cx, name, offline) {
+  syncMachine(cx, name) {
+    const machine = this.registeredRemotes.get(name);
+    if (this.closed || !machine || machine.layout === "loading" || this.remoteDisabled.includes(name)) return;
     const timeZone = this.remoteTimeZone;
     const key = JSON.stringify([name, timeZone]);
     let entry = this.remote.get(name);
@@ -917,26 +954,36 @@ export default class Insights extends View {
       entry = { task: null, timer: null, error: null, scan: null, progress: null, stalls: 0 };
       this.remote.set(name, entry);
     }
-    if (entry.task || this.closed) return;
+    if (entry.task) return;
     try { entry.timer?.cancel(); } catch { /* already gone */ }
     entry.timer = null;
+    const active = () => !this.closed && this.remote.get(name) === entry && !this.remoteDisabled.includes(name);
     let task = null;
     task = cx.spawn(async (syncCx) => {
+      const isCurrent = () => {
+        // Recheck after async boundaries, even if Refresh hasn't run yet.
+        if (!active()) return false;
+        this.reconcileMachineRoster(syncCx);
+        return active();
+      };
       let envelope = null;
       let failure = null;
       try {
-        let pending = remoteInflight.get(key);
-        if (!pending) {
-          pending = this.fetchMachine(name, offline, timeZone).finally(() => remoteInflight.delete(key));
-          remoteInflight.set(key, pending);
+        if (!isCurrent()) return;
+        let inflight = remoteInflight.get(key);
+        if (!inflight?.active()) {
+          inflight = { active, pending: this.fetchMachine(name, this.registeredRemotes.get(name).layout === "unavailable", timeZone, isCurrent) };
+          remoteInflight.set(key, inflight);
+          const clear = () => { if (remoteInflight.get(key) === inflight) remoteInflight.delete(key); };
+          inflight.pending.then(clear, clear);
         }
-        envelope = await pending;
+        envelope = await inflight.pending;
       } catch (error) {
         failure = error;
       } finally {
         if (entry.task === task) entry.task = null;
       }
-      if (this.closed || this.remote.get(name) !== entry) return;
+      if (!isCurrent()) return;
       entry.error = failure ? sanitizeError(failure) : null;
       if (envelope) {
         entry.scan = envelope.scan;
@@ -947,12 +994,14 @@ export default class Insights extends View {
       this.remoteRevision = (this.remoteRevision ?? 0) + 1;
       this.scheduleDashboard(syncCx, { force: true });
       const delay = envelope ? REMOTE_CONTINUE_MS[envelope.scan?.status] : undefined;
-      if (delay && entry.stalls < REMOTE_MAX_STALLS && !(this.remoteDisabled ?? []).includes(name)) {
-        entry.timer = syncCx.timer.after(delay, (timerCx) => {
+      if (delay && entry.stalls < REMOTE_MAX_STALLS) {
+        const timer = syncCx.timer.after(delay, (timerCx) => {
+          if (entry.timer !== timer || !active()) return;
           entry.timer = null;
-          if (this.remote.get(name) !== entry || (this.remoteDisabled ?? []).includes(name)) return;
-          this.syncMachine(timerCx, name, false);
+          this.reconcileMachineRoster(timerCx);
+          if (active()) this.syncMachine(timerCx, name);
         });
+        entry.timer = timer;
       }
       syncCx.notify();
     });
@@ -962,23 +1011,32 @@ export default class Insights extends View {
 
   // Only aggregated rows are written, beside the store, for the presenter to
   // merge. A failed attempt keeps the last rows file and records the error.
-  async fetchMachine(name, offline, timeZone) {
+  async fetchMachine(name, offline, timeZone, isCurrent = () => true) {
     const dir = this.machinesDir(timeZone);
     const stem = machineFileStem(name);
     const attemptedAt = new Date().toISOString();
     await mkdir(dir, { recursive: true });
+    const writeState = (error) => this.writeRemoteFile(`${dir}/${stem}.state.json`,
+      stateFileText({ machine: name, attemptedAt, error }), "data", isCurrent);
     try {
+      if (!isCurrent()) return null;
       if (offline) throw new Error("The machine is offline.");
       const { envelope } = await syncMachine({
-        exec: (command, args, options) => exec(command, args, { ...options, on: name }),
+        exec: (command, args, options) => {
+          if (!isCurrent()) throw new Error("Machine sync is no longer current.");
+          return exec(command, args, { ...options, on: name });
+        },
         bundle: () => this.loadBundle(),
         timeZone,
       });
-      await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }));
-      await this.writeRemoteFile(`${dir}/${stem}.state.json`, stateFileText({ machine: name, attemptedAt, error: null }));
+      if (!isCurrent()) return null;
+      await this.writeRemoteFile(`${dir}/${stem}.rows.json`, rowsFileText({ machine: name, envelope, fetchedAt: attemptedAt }), "data", isCurrent);
+      if (!isCurrent()) return null;
+      await writeState(null);
       return envelope;
     } catch (error) {
-      await this.writeRemoteFile(`${dir}/${stem}.state.json`, stateFileText({ machine: name, attemptedAt, error: sanitizeError(error) }));
+      if (!isCurrent()) return null;
+      await writeState(sanitizeError(error));
       throw error;
     }
   }
@@ -1042,6 +1100,7 @@ export default class Insights extends View {
       today: todayKey(),
     };
     if (this.remoteRevision) options.remoteRevision = this.remoteRevision;
+    if (this.remoteRoster) options.remoteRoster = this.remoteRoster;
     return options;
   }
 
@@ -1309,6 +1368,7 @@ export default class Insights extends View {
   }
 
   refresh(cx) {
+    this.reconcileMachineRoster(cx);
     if (this.closed || !this.runtimeReady) return;
     if (this.runtimeError) {
       this.resolveRuntime(cx);
@@ -1361,7 +1421,7 @@ export default class Insights extends View {
       if (!payload || generation !== this.activityGeneration) return;
       this.error = null;
       try {
-        this.applySnapshot(payload, refreshCx, { remoteSettingsGeneration, remoteRequest });
+        this.applySnapshot(payload, refreshCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
       } catch (error) {
         this.error = sanitizeError(error);
         refreshCx.notify();
@@ -1401,16 +1461,16 @@ export default class Insights extends View {
     });
   }
 
-  applyRemoteContext(snapshot, cx, request, currentSettings) {
+  applyRemoteContext(snapshot, cx, request, currentSettings, currentRoster = true) {
     if (request < this.remoteAppliedRequest) return false;
     this.remoteAppliedRequest = request;
     if (currentSettings) {
       if (Array.isArray(snapshot.remoteDisabled)) this.remoteDisabled = snapshot.remoteDisabled;
-      this.remoteWarnings = Array.isArray(snapshot.remoteWarnings) ? snapshot.remoteWarnings : [];
+      if (currentRoster) this.remoteWarnings = Array.isArray(snapshot.remoteWarnings) ? snapshot.remoteWarnings : [];
     }
     const timeZone = isTimeZoneId(snapshot.remoteTimeZone) ? snapshot.remoteTimeZone : null;
     if ((this.remoteTimeZone ?? null) === timeZone) return true;
-    // Old work may finish writing to its own timezone's directory.
+    // Invalidate previous work before syncing into the new timezone.
     for (const entry of this.remote.values()) {
       try { entry.timer?.cancel(); } catch { /* already gone */ }
     }
@@ -1422,18 +1482,23 @@ export default class Insights extends View {
 
   applySnapshot(payload, cx, {
     remoteSettingsGeneration = this.remoteSettingsGeneration, remoteRequest = ++this.remoteRequest,
+    remoteRoster = this.remoteRoster ?? null,
   } = {}) {
     if (!isPresentation(payload)) throw new Error("The presentation helper returned an unexpected dashboard payload.");
     const snapshot = payload.snapshot;
     this.cancelDashboardWork();
     this.snapshot = snapshot;
     const currentRemoteSettings = !this.remoteSettingsTask && remoteSettingsGeneration === this.remoteSettingsGeneration;
-    const currentRemoteContext = this.applyRemoteContext(snapshot, cx, remoteRequest, currentRemoteSettings);
+    // Compare the captured list instance as membership can change and then
+    // return to the same names while a collection or config save is in flight.
+    const currentRoster = remoteRoster === (this.remoteRoster ?? null) && sameOptions(payload.options?.remoteRoster, remoteRoster);
+    const currentRemoteContext = this.applyRemoteContext(snapshot, cx, remoteRequest, currentRemoteSettings, currentRoster);
     const savedConfig = normalizeConfig(snapshot.config);
     const today = todayKey();
-    const years = Array.isArray(payload.dashboard?.years) && payload.dashboard.years.length
-      ? payload.dashboard.years
-      : [Number(today.slice(0, 4))];
+    const years = !currentRoster ? this.years
+      : Array.isArray(payload.dashboard?.years) && payload.dashboard.years.length
+        ? payload.dashboard.years
+        : [Number(today.slice(0, 4))];
     this.years = years;
     if (!Number.isInteger(this.year) || !years.includes(this.year)) this.year = years[0] ?? Number(today.slice(0, 4));
     if (!isDay(this.selectedDay)) this.selectedDay = today;
@@ -1442,14 +1507,14 @@ export default class Insights extends View {
     // interruption there can never bring back a permanent Preparing screen.
     const optionsNow = this.dashboardOptions();
     const key = presentationKey(snapshot, optionsNow);
-    if (currentRemoteSettings && currentRemoteContext && payload.dashboard && sameOptions(payload.options, optionsNow)) {
+    if (currentRoster && currentRemoteSettings && currentRemoteContext && payload.dashboard && sameOptions(payload.options, optionsNow)) {
       this.dashboard = payload.dashboard;
       this.dashboardKey = key;
       this.dashboardError = payload.error ? sanitizeError(payload.error) : null;
     } else {
       this.dashboard = null;
       this.dashboardKey = null;
-      this.dashboardError = payload.error ? sanitizeError(payload.error) : null;
+      this.dashboardError = currentRoster && payload.error ? sanitizeError(payload.error) : null;
     }
     this.schedule(cx);
     if (!this.dashboard) this.scheduleDashboard(cx, { force: true });
@@ -1697,7 +1762,7 @@ export default class Insights extends View {
       this.error = null;
       this.saveError = null;
       try {
-        this.applySnapshot(payload, saveCx, { remoteSettingsGeneration, remoteRequest });
+        this.applySnapshot(payload, saveCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
         this.saveMessage = draftUnchanged ? "Configuration saved." : "Saved. Newer edits are still unsaved.";
       } catch (error) {
         this.saveError = sanitizeError(error);
@@ -1744,6 +1809,7 @@ export default class Insights extends View {
   }
 
   openSettings(cx) {
+    this.reconcileMachineRoster(cx);
     this.showSettings = true;
     this.syncSettingsControls();
     cx.notify();
@@ -1834,7 +1900,6 @@ export default class Insights extends View {
         .when(Boolean(status), (el) => el.child(div().text_size(T.small)
           .text_color(statusError ? c.destructive : c.dim).child(status)))
         .child(button("insights-refresh", "↻ Refresh", (_event, clickCx) => this.refreshAll(clickCx), c, {
-          disabled: this.busy(),
           variant: "outline",
         }))
         .child(button("insights-export", this.exporting ? "Exporting…" : "Export", (_event, clickCx) => this.exportMarkdown(clickCx), c, {
@@ -1938,13 +2003,14 @@ export default class Insights extends View {
       .child(this.leaderboardCard(c, leaders, range));
   }
 
-  // This computer, then every remote seen in saved data or live this session.
+  // This computer, then collected machines still registered in Herdr.
   machineList() {
-    const list = Array.isArray(this.dashboard?.machines) ? [...this.dashboard.machines] : [];
+    const registered = (name) => this.remoteRoster == null || this.registeredRemotes.has(name);
+    const list = (this.dashboard?.machines ?? []).filter((machine) => machine?.name === null || registered(machine?.name));
     if (!list.some((machine) => machine?.name === null)) list.unshift({ name: null });
     const known = new Set(list.map((machine) => machine?.name));
     for (const name of this.remote?.keys() ?? []) {
-      if (!known.has(name) && !(this.remoteDisabled ?? []).includes(name)) list.push({ name, status: "error", fetchedAt: null, error: null });
+      if (registered(name) && !known.has(name) && !(this.remoteDisabled ?? []).includes(name)) list.push({ name, status: "error", fetchedAt: null, error: null });
     }
     return list;
   }
@@ -2463,14 +2529,12 @@ export default class Insights extends View {
         })));
 
     const disabled = new Set(this.remoteDisabled ?? []);
-    const remoteNames = [...new Set([
-      ...(machines() ?? []).map((machine) => machine?.name),
-      ...this.machineList().map((machine) => machine?.name),
-      ...disabled,
-    ].filter(Boolean))].sort();
+    const remoteNames = this.remoteRoster ?? [];
     const remoteMachines = card(c).gap(G.sm)
       .child(cardHeader("Remote machines", "Usage is collected on each machine; only token counts come back, never transcripts.", c))
-      .when(remoteNames.length === 0, (el) => el.child(mutedText("No other machines are connected to Herdr.", c)))
+      .when(remoteNames.length === 0, (el) => el.child(mutedText(this.remoteRoster == null
+        ? "Herdr's machine list is unavailable."
+        : "No other machines are registered in Herdr.", c)))
       .children(remoteNames.map((name, index) => h_flex().w_full().gap(G.sm).items_center()
         .child(toggleSwitch(`ins-remote-${index}`, !disabled.has(name), (checked, toggleCx) => this.setMachineEnabled(name, checked, toggleCx), c, {
           label: `${name} enabled`,

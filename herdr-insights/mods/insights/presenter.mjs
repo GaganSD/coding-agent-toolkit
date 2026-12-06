@@ -130,7 +130,7 @@ async function disabledMachines(dataDir, warnings) {
   }
 }
 
-async function withMachines(snapshot, storePath) {
+async function withMachines(snapshot, storePath, { remoteRoster }) {
   const dataDir = path.dirname(storePath);
   const warnings = [];
   let records = [];
@@ -140,7 +140,7 @@ async function withMachines(snapshot, storePath) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   try {
     disabled = await disabledMachines(dataDir, warnings);
-    const loaded = await loadMachineRecords(path.join(dataDir, "machines", timeZoneStoreKey(timeZone)), { disabled });
+    const loaded = await loadMachineRecords(path.join(dataDir, "machines", timeZoneStoreKey(timeZone)), { disabled, remoteRoster });
     records = loaded.records;
     warnings.push(...loaded.warnings);
   } catch (error) {
@@ -205,7 +205,7 @@ export async function run(argv, environment = {}) {
 
   if (command === "prepare" || command === "status") {
     // Never takes the writer lock: a long indexer must not block the cached UI.
-    const snapshot = await withMachines(await readCommittedSnapshot(storePath), storePath);
+    const snapshot = await withMachines(await readCommittedSnapshot(storePath), storePath, dashboardOptions);
     const derived = derive(snapshot, dashboardOptions);
     return {
       exitCode: 0,
@@ -216,7 +216,7 @@ export async function run(argv, environment = {}) {
 
   const snapshot = await withMachines(await collectSnapshot(command, {
     store: storePath, home, config: options.config,
-  }), storePath);
+  }), storePath, dashboardOptions);
   const derived = derive(snapshot, dashboardOptions);
   return {
     exitCode: 0,
