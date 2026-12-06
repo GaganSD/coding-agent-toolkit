@@ -894,7 +894,7 @@ test("initial async snapshot publishes the dashboard before settings host contro
   await flush();
 
   assert.equal(state.execCalls.length, 1);
-  assert.deepEqual(notifications.at(-1), { dashboard: "all", loading: false });
+  assert.deepEqual(notifications.at(-1), { dashboard: "week", loading: false });
   assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
 
   instance.openSettings(cx);
@@ -1068,7 +1068,7 @@ test("filter changes coalesce while a presentation prepare is in flight", async 
   await flush();
   await flush();
   assert.equal(state.execCalls.length, 1);
-  assert.equal(instance.dashboard?.period, "all");
+  assert.equal(instance.dashboard?.period, "week");
   assert.equal(instance.loading, false);
 
   instance.setPeriod("week", cx);
@@ -1081,7 +1081,7 @@ test("filter changes coalesce while a presentation prepare is in flight", async 
   first.resolve({ code: 0, stdout: JSON.stringify(presentationFor(snapshot, first.options, "prepare")), stderr: "" });
   await flush();
   await flush();
-  assert.equal(instance.dashboard?.period, "all", "a stale prepare must never replace the current filter result");
+  assert.equal(instance.dashboard?.period, "week", "a stale prepare must never replace the current filter result");
   assert.equal(calls.after.filter((timer) => !timer.cancelled).length, 1, "the latest filter is prepared next");
 
   await calls.runAfter();
@@ -1125,7 +1125,7 @@ test("a failed prepare leaves the old dashboard and a retryable error", async ()
   await flush();
   await flush();
   assert.match(instance.dashboardError, /prepare failed/);
-  assert.equal(instance.dashboard?.period, "all");
+  assert.equal(instance.dashboard?.period, "week");
 
   failPrepare = false;
   instance.scheduleDashboard(cx, { force: true });

@@ -929,7 +929,7 @@ function resolvedDashboardOptions(options = {}, fallbackToday = todayKey()) {
   const today = isDay(options.today) ? options.today : fallbackToday;
   return {
     filters: options.filters && typeof options.filters === "object" ? options.filters : {},
-    period: PERIODS.includes(options.period) ? options.period : "all",
+    period: PERIODS.includes(options.period) ? options.period : "week",
     year: Number.isInteger(options.year) ? options.year : Number(today.slice(0, 4)),
     heatmapMode: HEATMAP_MODES.includes(options.heatmapMode) ? options.heatmapMode : "daily",
     leaderboardGroup: options.leaderboardGroup === "provider" ? "provider" : "model",
