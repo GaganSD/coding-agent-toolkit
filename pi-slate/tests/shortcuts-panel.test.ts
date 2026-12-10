@@ -79,7 +79,7 @@ test("muted section headers are skipped and navigation wraps both ways", () => {
   const f = themed();
   const render = () => f.render(500);
   for (const label of ["Layout", "Pickers", "Display", "Composer"]) assert(render().includes(fg("muted", `── ${label}`)));
-  for (const label of ["Prompts", "Skills", "Theme", "Process ID", "Effort border", "Spacing", "Composer details", "Clear prompt", "Copy prompt", "Select all", "Sidebar"]) {
+  for (const label of ["Prompts", "Skills", "Theme", "Process ID", "Effort border", "Message Spacing", "Composer details", "Clear prompt", "Copy prompt", "Select all", "Sidebar"]) {
     f.input(down);
     const selected = render().split("\n").find(line => stripVTControlCharacters(line).split("│")[1]?.trimStart().startsWith(`› ${label} `))!;
     assert(selected.includes(fg("text", "›")), label);

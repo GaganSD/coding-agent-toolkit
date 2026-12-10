@@ -28,7 +28,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "theme", section: "Pickers", label: "Theme", detail: "Opens the theme picker.", location: "/theme" },
   { id: "pid", section: "Display", label: "Process ID", detail: "Shows or hides the process ID.", location: "Settings › Layout › Process ID" },
   { id: "effort-border", section: "Display", label: "Effort border", detail: "Colors the composer border by effort.", location: "Theme › Style › Effort border" },
-  { id: "density", section: "Display", label: "Spacing", detail: "Switches comfortable or compact spacing.", location: "Settings › Layout › Spacing" },
+  { id: "density", section: "Display", label: "Message Spacing", detail: "Switches comfortable or compact spacing.", location: "Settings › Layout › Message Spacing" },
   { id: "footer", section: "Display", label: "Composer details", detail: "Switches standard or minimal composer details.", location: "Settings › Layout › Composer details" },
   { id: "clear-prompt", section: "Composer", label: "Clear prompt", detail: "Clears the prompt.", location: undefined },
   { id: "copy-prompt", section: "Composer", label: "Copy prompt", detail: "Copies the prompt.", location: undefined },

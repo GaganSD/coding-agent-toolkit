@@ -1,12 +1,12 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Input, isKeyRelease, isKeyRepeat, matchesKey, parseColor, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
+import { hyperlink, Input, isKeyRelease, isKeyRepeat, matchesKey, parseColor, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { aligned, cycle, focusRow, hint, moveAction, pageTitle, panelAction, selectionKeys, settingsHints, valueRows, type PanelKeys, type ValueEdit, type ValueSetting } from "./panel-focus.ts";
 import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./picker-frame.ts";
 import { slateThemeChoices, themeTitle, type ThemeStyles } from "./theme-selector.ts";
 import { piLogoLines, piMinimalLogoLines } from "./header.ts";
 import { progressFrame } from "./working-wave.ts";
 import { slateTheme } from "./themes.ts";
-import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT } from "./layout.ts";
+import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT, SLATE_ISSUES_URL } from "./layout.ts";
 import type { SidebarStyle, Surface } from "./surfaces.ts";
 
 /** `part` is what the row changes; the other fields are the saved layout the sketch starts from. */
@@ -22,7 +22,7 @@ type Options = {
   styles: ThemeStyles;
   theme: (back: () => void) => Page | undefined;
   bindings: (back: () => void) => Component;
-  diagnostics: () => string;
+  diagnostics: (columns: number, tone: (glyph: string, active: boolean) => string) => string;
   reportBug: () => void;
   close: () => void;
 };
@@ -98,7 +98,7 @@ export class SettingsPanel implements Component {
       ...rows,
       { section: "Help", label: "Diagnostics", detail: "Show active features, fallbacks and next steps.", page: true,
         open: () => { this.page = { component: this.diagnostics(back) }; } },
-      { section: "Help", label: "Report a bug", detail: "Open the GitHub issue tracker.", open: options.reportBug },
+      { section: "Help", label: "Report a bug", detail: `Open the GitHub issue tracker.\n${hyperlink(SLATE_ISSUES_URL, SLATE_ISSUES_URL)}`, open: options.reportBug },
     ];
   }
 
@@ -267,7 +267,6 @@ export class SettingsPanel implements Component {
   }
 
   private diagnostics(back: () => void): Component {
-    const report = this.options.diagnostics().split("\n");
     let scroll = 0, max = 0;
     const move = { ...moveAction(this.controls, 0, step => { scroll = Math.max(0, Math.min(max, scroll + step)); }, true), label: "Scroll" };
     const previous = panelAction(this.controls.backLabel, "Settings", 2, this.controls.back, back);
@@ -284,7 +283,7 @@ export class SettingsPanel implements Component {
       render: width => {
         const th = this.theme();
         const { height, tiny, inner, bodyHeight } = pickerGeometry(width, this.tui.terminal.rows);
-        const lines = report.flatMap(line => wrapTextWithAnsi(line, tiny ? width : inner));
+        const lines = this.options.diagnostics(tiny ? width : inner, (glyph, active) => th.fg(active ? "accent" : "muted", glyph)).split("\n");
         const rows = tiny ? height : bodyHeight;
         max = Math.max(0, lines.length - rows);
         scroll = Math.min(scroll, max);

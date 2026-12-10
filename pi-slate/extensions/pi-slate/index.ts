@@ -355,7 +355,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     } catch { return undefined; }
   };
   const thinkingDecorationKey = (component: Component): string => thinkingRowsKey(component as ThinkingView, thinkingRowState());
-  const groupingActive = () => diagnostics.active("tool-groups", "Consecutive tool cards can be grouped.");
+  const groupingActive = () => diagnostics.active("tool-groups", "tool grouping ready");
 
   const syncVisibleMessages = (): void => {
     const ctx = liveContext();
@@ -386,7 +386,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     }, () => { chatSurface?.dispose(); chatSurface = undefined; });
     hiddenThinkingLabel.sync(ctx.ui, chatSurface ? HIDDEN_THINKING_LABEL : undefined);
     if (owns("transcript")) {
-      if (chatSurface) diagnostics.active("transcript", "Display-only message window mounted.");
+      if (chatSurface) diagnostics.active("transcript", "message window mounted");
       else diagnostics.fallback("transcript", "Native transcript retained; no compatible fullscreen chat surface.");
     }
     if (claudeTools) {
@@ -428,14 +428,14 @@ export default function piSlate(pi: ExtensionAPI): void {
       const commands = pi.getCommands();
       const catalog = commandResources(commands);
       skills.discoverCommands(commands);
-      diagnostics.active("command-catalog", "Public command and skill catalog available.");
+      diagnostics.active("command-catalog", "catalog available");
       return catalog;
     }, () => resources);
     const mcp = diagnostics.attempt("mcp-catalog", "Previous MCP declarations retained; the catalog could not be read. Use /mcp for live status.", () => {
       const registered = typeof pi.getMcpServers === "function" ? pi.getMcpServers() : [];
       const snapshot = mcpFiles.snapshot(getAgentDir(), ctx.cwd, typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted(), registered);
       if (snapshot.mcpError) diagnostics.fallback("mcp-catalog", `${snapshot.mcpError}. Check global mcp.json and trusted .pi/mcp.json; use /mcp for validation.`);
-      else diagnostics.active("mcp-catalog", "Read-only configured state; Pi owns validation and connections.");
+      else diagnostics.active("mcp-catalog", "configuration loaded");
       return snapshot;
     }, () => ({ mcp: resources.mcp, ...(resources.mcpError ? { mcpError: resources.mcpError } : {}) }));
     resources = { commands: catalog.commands, prompts: catalog.prompts, skills: skills.snapshot(), ...mcp };
@@ -458,7 +458,7 @@ export default function piSlate(pi: ExtensionAPI): void {
           const ctx = liveContext();
           if (ctx?.mode !== "tui") return;
           refreshResources(ctx);
-          diagnostics.active("resource-refresh", "Resources refreshed after discovery.");
+          diagnostics.active("resource-refresh", "resources refreshed");
         }, () => {}, { retry: true });
       });
     });
@@ -471,7 +471,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     diagnostics.reset();
     thinkingDurations.clear();
     if (requestedClaudeTools) {
-      if (claudeTools) diagnostics.active("tool-style", "Public tool renderer hook installed.");
+      if (claudeTools) diagnostics.active("tool-style", "renderer installed");
       else diagnostics.fallback("tool-style", "Slate default cards retained; the optional renderer hook is unavailable.");
     }
     invalidateSession(); sidebarYielded = false;
@@ -514,7 +514,7 @@ export default function piSlate(pi: ExtensionAPI): void {
         const lost = pi.getAllTools().filter((tool) => registeredCards.includes(tool.name)
           && resolve(tool.sourceInfo.path) !== fileURLToPath(import.meta.url));
         if (lost.length) diagnostics.fallback("tool-ownership", `Host registrations retained for ${lost.map((tool) => tool.name).join(", ")}; first registration wins.`);
-        else diagnostics.active("tool-ownership", "Selected tool registrations are available.");
+        else diagnostics.active("tool-ownership", "Slate tools registered");
       }, () => {});
     }
     if (owns("editor")) branch.start(ctx.cwd);
@@ -594,7 +594,7 @@ export default function piSlate(pi: ExtensionAPI): void {
             }, () => diagnostics.fault("sidebar-view", "Sidebar remains live with full redraws after a view-only redraw failed."));
             return sidebar.splitActive;
           }, () => { sidebar.dispose(); return false; });
-          if (attached) diagnostics.active("sidebar", "Sidebar mounted; visibility follows preferences and terminal size.");
+          if (attached) diagnostics.active("sidebar", "sidebar mounted");
           else diagnostics.fallback("sidebar", "Native layout retained; sidebar needs a compatible fullscreen viewport.");
           if (attached && !dashboardClock) {
             let ticks = 0, refreshFaulted = false;
@@ -606,7 +606,7 @@ export default function piSlate(pi: ExtensionAPI): void {
                 else if (ctx.sessionManager.getLeafId() !== branchFacts?.leaf) syncSidebar(ctx);
                 sidebar.tick();
                 if (refreshFaulted) {
-                  diagnostics.active("dashboard", "Background dashboard refresh resumed.");
+                  diagnostics.active("dashboard", "dashboard refresh running");
                   refreshFaulted = false;
                 }
               }, () => { refreshFaulted = true; }, { retry: true });
@@ -620,7 +620,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     if (owns("header")) {
       ctx.ui.setHeader((tui, theme) => {
         requestRender = (force = false) => tui.requestRender(force);
-        diagnostics.active("session-notices", "Native notices and conversation content are retained without text-based filtering.");
+        diagnostics.active("session-notices", "native notices retained");
         return new SlateHeader(theme, liveContext, columnWidth, () => {
           const ctx = liveContext();
           return {
@@ -938,17 +938,17 @@ export default function piSlate(pi: ExtensionAPI): void {
   const applyEffortBorder = (ctx: ExtensionContext, on = !config.effortBorderColor, preview = false) =>
     apply({ effortBorderColor: on }, on ? "Effort border color on" : "Effort border color off", ctx, preview);
   const applyDensity = (ctx: ExtensionContext, density: SlateConfig["density"] = config.density === "compact" ? "comfortable" : "compact", preview = false) =>
-    apply({ density }, `Density set to ${density}`, ctx, preview);
+    apply({ density }, `Message Spacing set to ${density}`, ctx, preview);
   const applyFooter = (ctx: ExtensionContext, footer: SlateConfig["composerMetadata"] = config.composerMetadata === "minimal" ? "standard" : "minimal", preview = false) =>
     apply({ composerMetadata: footer }, `Composer metadata set to ${footer}`, ctx, preview);
 
   const styleSettings = (ctx: ExtensionContext) => ({
+    effortBorder: valueSetting("Effort border", "Colors the composer border by effort.", ON_OFF,
+      () => config.effortBorderColor === true, (on, preview) => applyEffortBorder(ctx, on, preview)),
     logo: valueSetting("Logo", "The mark in the header.", [["original", "Original"], ["minimal", "Minimal"]] as const,
       () => config.logo ?? "minimal", (logo, preview) => apply({ logo }, `Header logo set to ${logo}`, ctx, preview)),
     progress: valueSetting("Working animation", "Shown while Pi is working.", PROGRESS_STYLES.map(style => [style, PROGRESS_LABELS[style]] as const),
       () => config.progress ?? "waves", (progress, preview) => preview || apply({ progress }, `Progress indicator set to ${PROGRESS_LABELS[progress]}`, ctx)),
-    effortBorder: valueSetting("Effort border", "Colors the composer border by effort.", ON_OFF,
-      () => config.effortBorderColor === true, (on, preview) => applyEffortBorder(ctx, on, preview)),
   });
   const pickTheme = (ctx: ExtensionContext) => selectSlateTheme(ctx, name => applyNamedTheme(ctx, name), styleSettings(ctx));
 
@@ -1010,7 +1010,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     },
   });
 
-  const report = () => diagnostics.report(SLATE_VERSION, VERSION, selected);
+  const report = diagnostics.report.bind(diagnostics, SLATE_VERSION, VERSION, selected);
 
   const settingsRows = (ctx: ExtensionContext): SettingsRow[] => {
     const layout = (setting: ReturnType<typeof valueSetting>, aliases: string, preview?: SettingsRow["preview"]): SettingsRow =>
@@ -1021,32 +1021,32 @@ export default function piSlate(pi: ExtensionAPI): void {
     const saved = () => ({ sidebarPercent: config.sidebarPercent ?? SIDEBAR_PERCENT_DEFAULT, sidebar: sidebarShown(),
       comfortable: config.density === "comfortable", details: config.composerMetadata !== "minimal", pid: pidShown() });
     return [
-      layout(valueSetting("Sidebar", "Shows or hides the sidebar.", [[true, "Shown"], [false, "Hidden"]] as const,
-        sidebarShown, (shown, preview) => applyFocused(ctx, !shown, preview)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
-      layout(valueSetting<number | undefined>("Sidebar width", "Default uses 20%, up to 40 columns.",
-        [[undefined, "Default"], [SIDEBAR_PERCENT_NARROW, "Narrow"], [SIDEBAR_PERCENT_MEDIUM, "Medium"], [SIDEBAR_PERCENT_WIDE, "Wide"]],
-        () => config.sidebarPercent, (sidebarPercent, preview) => apply({ sidebarPercent }, widthMessage(sidebarPercent), ctx, preview), {
-          parse: input => { const parsed = parseSidebarWidthArg(input); return parsed.ok ? { value: parsed.percent } : undefined; },
-          format: String, unit: "%", initial: "30", error: "Enter a width from 0 to 80%.",
-        }), "width", () => ({ ...saved(), part: "sidebar", on: true })),
-      layout(valueSetting("Sidebar styling", "Default stacks speed and cache.",
-        [["default", "Default"], ["compact", "Compact"]] as const, () => config.sidebarStyle ?? "default",
-        (sidebarStyle, preview) => apply({ sidebarStyle }, `Sidebar styling set to ${sidebarStyle}`, ctx, preview)),
-        "style", () => ({ ...saved(), part: "perf", on: true, sidebarStyle: config.sidebarStyle })),
-      layout(valueSetting("Spacing", "Room between messages and around the composer.",
-        [["comfortable", "Comfortable"], ["compact", "Compact"]] as const, () => config.density,
-        (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
       layout(valueSetting("Composer details", "Minimal hides the model and thinking level.",
         [["standard", "Standard"], ["minimal", "Minimal"]] as const, () => config.composerMetadata,
         (footer, preview) => applyFooter(ctx, footer, preview)), "footer", () => ({ ...saved(), part: "details", on: config.composerMetadata === "standard" })),
-      layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
-        pidShown, (on, preview) => applyPid(ctx, on, preview)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
       layout(valueSetting<SlateConfig["messageLength"]>("Message history", "Visible messages when the transcript surface is enabled.",
         [[undefined, "Default"], ["all", "All"]], () => config.messageLength,
         (messageLength, preview) => apply({ messageLength }, messageLengthMessage(messageLength), ctx, preview), {
           parse: input => { const parsed = parseMessageLengthArg(input); return parsed.ok ? { value: parsed.value } : undefined; },
           format: String, initial: String(MESSAGE_LENGTH_DEFAULT), error: "Enter a message count from 1 to 2000.",
         }), "message-length"),
+      layout(valueSetting("Message Spacing", "Room between messages and around the composer.",
+        [["comfortable", "Comfortable"], ["compact", "Compact"]] as const, () => config.density,
+        (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
+      layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
+        pidShown, (on, preview) => applyPid(ctx, on, preview)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
+      layout(valueSetting("Sidebar", "Shows or hides the sidebar.", [[true, "Shown"], [false, "Hidden"]] as const,
+        sidebarShown, (shown, preview) => applyFocused(ctx, !shown, preview)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
+      layout(valueSetting("Sidebar styling", "Default stacks speed and cache.",
+        [["default", "Default"], ["compact", "Compact"]] as const, () => config.sidebarStyle ?? "default",
+        (sidebarStyle, preview) => apply({ sidebarStyle }, `Sidebar styling set to ${sidebarStyle}`, ctx, preview)),
+        "style", () => ({ ...saved(), part: "perf", on: true, sidebarStyle: config.sidebarStyle })),
+      layout(valueSetting<number | undefined>("Sidebar width", "Default uses 20%, up to 40 columns.",
+        [[undefined, "Default"], [SIDEBAR_PERCENT_NARROW, "Narrow"], [SIDEBAR_PERCENT_MEDIUM, "Medium"], [SIDEBAR_PERCENT_WIDE, "Wide"]],
+        () => config.sidebarPercent, (sidebarPercent, preview) => apply({ sidebarPercent }, widthMessage(sidebarPercent), ctx, preview), {
+          parse: input => { const parsed = parseSidebarWidthArg(input); return parsed.ok ? { value: parsed.percent } : undefined; },
+          format: String, unit: "%", initial: "30", error: "Enter a width from 0 to 80%.",
+        }), "width", () => ({ ...saved(), part: "sidebar", on: true })),
       ...SURFACES.map((surface): SettingsRow => {
         const label = { header: "Header", footer: "Footer", editor: "Editor", sidebar: "Sidebar", "tool-cards": "Tool cards", transcript: "Transcript" }[surface];
         const detail = {
@@ -1062,7 +1062,7 @@ export default function piSlate(pi: ExtensionAPI): void {
             `${label} surface ${on ? "on" : "off"} (reload required)`, ctx));
         return { section: SURFACES_SECTION, label, detail, aliases: `surfaces ${surface}`, setting,
           preview: edit => ({ ...saved(), part: surface, on: setting.selection(edit?.index) }) };
-      }),
+      }).sort((a, b) => a.label.localeCompare(b.label)),
     ];
   };
 
