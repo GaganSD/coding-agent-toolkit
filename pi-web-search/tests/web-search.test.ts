@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { Check } from "typebox/value";
 
@@ -10,7 +7,6 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { SearchOutputSchema, type WebSearchDetails } from "../src/format.ts";
-import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 import type { SearchTransport } from "../src/providers/index.ts";
 import { type StreamResult, providerError } from "../src/providers/types.ts";
 import { MCP_PROTOCOL_VERSION } from "../src/providers/mcp.ts";
@@ -19,6 +15,7 @@ import { exaObjective } from "../src/providers/exa.ts";
 import { SearchSchema, search } from "../src/search.ts";
 import { renderResult } from "../src/ui/transcript.ts";
 import { plainTheme } from "./fixtures/panel.ts";
+import { withConfigFile } from "./fixtures/config.ts";
 
 const VALID_CONFIG = JSON.stringify({ web: { provider: "exa", fallback: [] } });
 
@@ -32,27 +29,6 @@ const SEARCH_RESULT: StreamResult = {
 
 /** Context is unused by search; the tool only needs the provider settings. */
 const ctx = {} as unknown as ExtensionContext;
-
-async function withConfigFile(
-	contents: string,
-	run: (configPath: string) => Promise<void>,
-): Promise<void> {
-	const dir = await mkdtemp(join(tmpdir(), "pi-web-search-"));
-	const configPath = join(dir, "web-search.json");
-	const previous = process.env[CONFIG_PATH_ENV_VAR];
-	try {
-		await writeFile(configPath, contents, "utf-8");
-		process.env[CONFIG_PATH_ENV_VAR] = configPath;
-		await run(configPath);
-	} finally {
-		if (previous === undefined) {
-			delete process.env[CONFIG_PATH_ENV_VAR];
-		} else {
-			process.env[CONFIG_PATH_ENV_VAR] = previous;
-		}
-		await rm(dir, { recursive: true, force: true });
-	}
-}
 
 function textOf(result: AgentToolResult<WebSearchDetails>): string {
 	const part = result.content[0];

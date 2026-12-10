@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readUrls } from "../src/read/index.ts";
 import { search } from "../src/search.ts";
 import { searchReadRef } from "../src/search_read.ts";
 import { evidenceStore } from "../src/evidence.ts";
 import { classifierRegistry } from "./fixtures/native-classifier.ts";
+import { withConfigFile } from "./fixtures/config.ts";
 import type { StreamResult } from "../src/providers/types.ts";
 
 const safe = { url: "https://example.com/safe", citedText: "safe evidence ".repeat(100) };
@@ -17,15 +15,8 @@ const result: StreamResult = { text: "", providerKind: "exa", searchResults: [sa
 const context = { sessionManager: { getSessionId: () => "execution-evidence" } } as ExtensionContext;
 
 async function configured(config: object, run: () => Promise<void>) {
-	const dir = await mkdtemp(join(tmpdir(), "evidence-execution-"));
-	const previous = process.env.PI_WEB_SEARCH_CONFIG;
-	process.env.PI_WEB_SEARCH_CONFIG = join(dir, "config.json");
-	try { await writeFile(process.env.PI_WEB_SEARCH_CONFIG, JSON.stringify(config)); await run(); }
-	finally {
-		if (previous === undefined) delete process.env.PI_WEB_SEARCH_CONFIG; else process.env.PI_WEB_SEARCH_CONFIG = previous;
-		evidenceStore.clear("execution-evidence");
-		await rm(dir, { recursive: true, force: true });
-	}
+	try { await withConfigFile(config, run); }
+	finally { evidenceStore.clear("execution-evidence"); }
 }
 
 test("URL reads reject non-HTTP and credential-bearing targets before retrieval", async () => {
