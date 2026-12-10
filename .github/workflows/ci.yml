@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      base: ${{ steps.base.outputs.sha }}
       has_packages: ${{ steps.detect.outputs.has_packages }}
       matrix: ${{ steps.detect.outputs.matrix }}
       run_insights: ${{ steps.detect.outputs.run_insights }}
@@ -95,6 +96,7 @@ jobs:
       # One combined lane per package: current Node and Pi, on Linux.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -116,25 +118,13 @@ jobs:
         run: npm run test:unit --prefix "${{ matrix.package }}"
       - name: Integration tests
         run: npm run test:integration --prefix "${{ matrix.package }}"
-      # Snyk scans production and development dependencies. Skipped on fork
-      # PRs, where GitHub withholds secrets. Exit 1 means advisories and fails;
-      # exit 2 means the scanner could not run (API/outage) and is retried, then
-      # skipped with a warning rather than failing the build for an upstream
-      # outage. The separate Snyk PR check still gates advisories.
       - if: env.SNYK_TOKEN != ''
         name: Snyk dependency scan (production and development)
-        working-directory: ${{ matrix.package }}
-        run: |
-          set +e
-          for attempt in 1 2 3 4 5; do
-            snyk test --severity-threshold=high --dev
-            status=$?
-            if [ "$status" -eq 0 ] || [ "$status" -eq 1 ]; then exit "$status"; fi
-            echo "Snyk transient failure (exit $status); retry $attempt/5"
-            sleep 20
-          done
-          echo "::warning::Snyk could not complete after 5 attempts (exit $status); skipping this scan"
-          exit 0
+        env:
+          PACKAGE: ${{ matrix.package }}
+          # Regular PR/main CI compares dev findings; scheduled/manual audits are strict.
+          BASE: ${{ contains(fromJSON('["pull_request", "push"]'), github.event_name) && needs.changes.outputs.base || '' }}
+        run: node scripts/dependency-audit.mjs "$PACKAGE" "$BASE"
       - if: env.SNYK_TOKEN != '' && github.event_name == 'push'
         name: Snyk monitor on main (best effort)
         working-directory: ${{ matrix.package }}
