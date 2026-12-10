@@ -2,11 +2,7 @@
 
 ## Unreleased
 
-## 0.5.2
-
-- Include release notes in the package so Pi can show them after updates.
-
-## 0.5.1
+## 0.5.3
 
 - Support Pi 1.9 (#239).
 - Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)
