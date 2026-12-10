@@ -1082,8 +1082,8 @@ test("Session Name previews live and round-trips through config", async t => {
     assert.equal(id, "01a26057");
     assert.match(bar!, /^━+$/);
     sendShortcut(panel, shortcutEnter, "\x1b[B");
-    assert.equal(identity(f), idRow);
-    assert.deepEqual(sketchRail(), ["fix login bug", bar]);
+    assert(!identity(f).includes("Session") && !identity(f).includes(f.manager.getSessionId().slice(0, 8)), "an unnamed session hides the line");
+    assert.deepEqual(sketchRail(), ["fix login bug", bar], "the preview still shows a sample name");
     assert.equal(sketchRail(88)[0], "fix logi…");
     sendShortcut(panel, "\x1b[B");
     assert.doesNotMatch(identity(f), /Session|\/name/);
@@ -1097,7 +1097,7 @@ test("Session Name previews live and round-trips through config", async t => {
   const saved = await readFile(f.path, "utf8");
   assert.deepEqual(JSON.parse(saved), { ...original, sessionLabel: "name" });
   const reloaded = await fixture(t, saved);
-  assert.match(identity(reloaded), new RegExp(`Session\\s+${reloaded.manager.getSessionId().slice(0, 8)}`));
+  assert(!identity(reloaded).includes("Session"), "a reloaded unnamed session in name mode hides the line");
   await settingsInput(t, reloaded, "session name", shortcutEnter, "\x1b[B", shortcutEnter);
   const off = await readFile(reloaded.path, "utf8");
   assert.deepEqual(JSON.parse(off), { ...original, sessionLabel: "off" });
