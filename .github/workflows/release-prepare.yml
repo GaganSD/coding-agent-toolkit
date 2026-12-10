@@ -15,6 +15,9 @@ on:
         description: Reviewed release summary (Markdown)
         required: true
         type: string
+      replace_unpublished:
+        description: 'Optional comma-separated withdrawn patch versions, oldest first; one package only'
+        type: string
 
 permissions:
   contents: read
@@ -50,11 +53,13 @@ jobs:
           SOURCE: ${{ inputs.source_sha }}
           PACKAGES: ${{ inputs.packages }}
           NOTES: ${{ inputs.notes }}
+          REPLACE_UNPUBLISHED: ${{ inputs.replace_unpublished }}
           GH_TOKEN: ${{ github.token }}
         run: |
           IFS=',' read -ra selections <<< "$PACKAGES"
           args=()
           for selection in "${selections[@]}"; do args+=(--package "$selection"); done
+          if [[ -n "$REPLACE_UNPUBLISHED" ]]; then args+=(--replace-unpublished "$REPLACE_UNPUBLISHED"); fi
           npm run release:apply -- --source-sha "$SOURCE" --notes="$NOTES" "${args[@]}"
       # An App token makes the bot's PR trigger ordinary pull_request CI.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

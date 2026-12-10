@@ -36,6 +36,13 @@ export function selections(values, defaultBump) {
   return selected;
 }
 
+function registryVersion(item) {
+  if (!item.replaces) return item.from;
+  const [major, minor, patch] = item.replaces[0].split(".").map(Number);
+  assert(patch > 0, "Replacement must follow a published version in the same patch series");
+  return `${major}.${minor}.${patch - 1}`;
+}
+
 export function validatePlan(plan) {
   assert.deepEqual(Object.keys(plan).sort(), ["notes", "packages", "schema", "sourceSha"]);
   assert.equal(plan.schema, 1);
@@ -46,19 +53,32 @@ export function validatePlan(plan) {
   const paths = plan.packages.map(item => item.path);
   assert.deepEqual(paths, [...new Set(paths)].sort(), "Packages must be unique and sorted");
   for (const item of plan.packages) {
-    assert.deepEqual(Object.keys(item).sort(), ["bump", "from", "name", "path", "to"]);
+    const replacing = Object.hasOwn(item, "replaces");
+    const keys = replacing ? ["bump", "from", "name", "path", "replaces", "to"] : ["bump", "from", "name", "path", "to"];
+    assert.deepEqual(Object.keys(item).sort(), keys);
     assert.equal(item.name, packageConfig(item.path).name);
     assert.equal(item.to, bumpVersion(item.from, item.bump));
+    if (replacing) {
+      assert.equal(plan.packages.length, 1, "Replace unpublished versions one package at a time");
+      assert.equal(item.bump, "patch", "Replacement releases must use a patch bump");
+      assert(Array.isArray(item.replaces) && item.replaces.length > 0, "List the unpublished versions");
+      for (const [i, version] of item.replaces.entries()) {
+        assert.equal(bumpVersion(version, "patch"), item.replaces[i + 1] ?? item.to,
+          "Replacement versions must be consecutive and end at the current source version");
+      }
+      registryVersion(item);
+    }
   }
   return plan;
 }
 
-export function makePlan(sourceSha, selected, notes, read) {
+export function makePlan(sourceSha, selected, notes, read, replaces) {
   const plan = { schema: 1, sourceSha, notes, packages: selected.map(({ path, bump }) => {
     const manifest = JSON.parse(read(`${path}/package.json`));
     assert.equal(manifest.name, packageConfig(path).name);
     assert.notEqual(manifest.private, true);
-    return { path, name: manifest.name, from: manifest.version, to: bumpVersion(manifest.version, bump), bump };
+    return { path, name: manifest.name, from: manifest.version, to: bumpVersion(manifest.version, bump), bump,
+      ...(replaces === undefined ? {} : { replaces }) };
   }) };
   return validatePlan(plan);
 }
@@ -77,7 +97,12 @@ export function releaseFiles(plan, read) {
     files[manifestPath] = json(manifest);
     files[lockPath] = json(lock);
     const changelogPath = `${item.path}/CHANGELOG.md`;
-    const previous = read(changelogPath, true) ?? "# Changelog\n\n";
+    let previous = read(changelogPath, true) ?? "# Changelog\n\n";
+    if (item.replaces) {
+      const headings = new Set(item.replaces.map(version => `## ${version}`));
+      previous = previous.split(/(?=^## )/m).filter(section => !headings.delete(section.split("\n", 1)[0].trimEnd())).join("");
+      assert.equal(headings.size, 0, "Missing unpublished changelog section");
+    }
     const heading = `## ${item.to}\n\n${plan.notes.trim()}\n\n`;
     const unreleased = /^## Unreleased\s*\n/m.exec(previous);
     if (unreleased) {
@@ -160,11 +185,18 @@ export async function verifyUnpublished(plan, lookup = npmMetadata) {
   }
 }
 
-async function checkRegistry(plan) {
+async function verifyReplacement(item, lookup) {
+  for (const version of item.replaces ?? []) {
+    assert.equal(await lookup(item.name, version), null, `${item.name}@${version} is still published`);
+  }
+}
+
+export async function checkRegistry(plan, lookup = npmMetadata) {
   for (const item of plan.packages) {
-    const latest = await npmMetadata(item.name, "latest");
-    assert.equal(latest?.version, item.from, `${item.name}: main must match npm latest before preparing a release`);
-    assert.equal(await npmMetadata(item.name, item.to), null, `${item.name}@${item.to} already exists`);
+    await verifyReplacement(item, lookup);
+    const latest = await lookup(item.name, "latest");
+    assert.equal(latest?.version, registryVersion(item), `${item.name}: npm latest must match the release baseline`);
+    assert.equal(await lookup(item.name, item.to), null, `${item.name}@${item.to} already exists`);
   }
 }
 
@@ -178,7 +210,7 @@ async function prepare(args, apply) {
   const { values } = parseArgs({ args, options: {
     package: { type: "string", multiple: true }, bump: { type: "string" },
     notes: { type: "string" }, "dry-run": { type: "boolean", default: false },
-    "source-sha": { type: "string" },
+    "source-sha": { type: "string" }, "replace-unpublished": { type: "string" },
   } });
   const selected = selections(values.package, values.bump);
   const latestSha = run("gh", ["api", `repos/${repository}/commits/main`, "--jq", ".sha"]).trim();
@@ -187,11 +219,14 @@ async function prepare(args, apply) {
   assert.equal(source, latestSha, "Requested source is no longer main; retry from current trunk");
   run("git", ["fetch", "--no-tags", `https://github.com/${repository}.git`, source]);
   const sourceFiles = readAt(source);
-  const plan = makePlan(source, selected, values.notes ?? "", sourceFiles);
+  const replaces = values["replace-unpublished"]?.split(",");
+  const plan = makePlan(source, selected, values.notes ?? "", sourceFiles, replaces);
+  const generated = releaseFiles(plan, sourceFiles);
   const previous = sourceFiles(planPath, true);
   if (previous) {
     // One release at a time, including failed/partially published releases.
     for (const item of validatePlan(JSON.parse(previous)).packages) {
+      if (plan.packages.some(next => next.path === item.path && next.replaces?.includes(item.to))) continue;
       assert(await npmMetadata(item.name, item.to), "Finish or retry the previous release before preparing another");
       run("gh", ["api", `repos/${repository}/releases/tags/${item.path}-v${item.to}`]);
     }
@@ -202,20 +237,22 @@ async function prepare(args, apply) {
   if (!apply) {
     run("gh", ["workflow", "run", "release-prepare.yml", "--repo", repository, "--ref", "main",
       "-f", `source_sha=${source}`, "-f", `packages=${selected.map(item => `${item.path}:${item.bump}`).join(",")}`,
-      "-f", `notes=${plan.notes}`], { stdio: "inherit" });
+      "-f", `notes=${plan.notes}`, ...(replaces ? ["-f", `replace_unpublished=${replaces.join(",")}`] : [])],
+    { stdio: "inherit" });
     return;
   }
   assert.equal(process.env.GITHUB_ACTIONS, "true", "Only GitHub Actions may apply a release plan");
   assert.equal(process.env.GITHUB_REF, "refs/heads/main", "Release preparation must run from main");
   assert.equal(git("rev-parse", "HEAD"), source);
   assert.equal(git("status", "--porcelain"), "", "Release workspace must be clean");
-  for (const [path, content] of Object.entries(releaseFiles(plan, readAt(source)))) {
+  for (const [path, content] of Object.entries(generated)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
   writeFileSync(join(root, ".release/body.md"),
     `Release from \`${source}\`. Merging this PR publishes only these packages after CI passes.\n\n` +
-    plan.packages.map(item => `- **${item.name}**: ${item.from} → ${item.to} (${item.bump})`).join("\n") +
+    plan.packages.map(item => `- **${item.name}**: ${registryVersion(item)} → ${item.to} (${item.bump})` +
+      (item.replaces ? `; replaces unpublished ${item.replaces.join(", ")}` : "")).join("\n") +
     `\n\n${plan.notes}\n\nIf main advances, rerun release preparation before merging.\n`);
 }
 
@@ -247,7 +284,7 @@ export function publicationState(item, integrity, existing, latest) {
     assert.equal(existing.dist.integrity, integrity, "Published version has different bytes; refusing to overwrite or skip");
     return "already-published";
   }
-  assert.equal(latest?.version, item.from, "Registry advanced; refusing an out-of-order publication");
+  assert.equal(latest?.version, registryVersion(item), "Registry advanced; refusing an out-of-order publication");
   return "publish";
 }
 
@@ -270,6 +307,7 @@ async function publish() {
     const manifest = JSON.parse(run("tar", ["-xOf", archive, "package/package.json"]));
     assert.equal(manifest.name, item.name);
     assert.equal(manifest.version, item.to);
+    await verifyReplacement(item, npmMetadata);
     const existing = await npmMetadata(item.name, item.to);
     publicationState(item, integrity, existing, existing ? null : await npmMetadata(item.name, "latest"));
     const tag = `${item.path}-v${item.to}`;
