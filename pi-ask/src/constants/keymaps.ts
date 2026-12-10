@@ -49,33 +49,14 @@ const RESERVED_BINDINGS = new Set([
 	"9",
 ]);
 
-const CONTEXT_LABELS: Record<AskKeymapContext, string> = {
-	global: "Global",
-	main: "Main flow",
-	editor: "Answer editor",
-	noteEditor: "Note editor",
-	settingsModal: "Settings modal",
-};
-
 type KeyId = Parameters<typeof matchesKey>[1];
-type InputKey = KeyId | (string & {});
 type ModifierName = (typeof MODIFIER_ORDER)[number];
 
 export type AskKeymapContext = keyof AskConfigKeymaps;
 export type AskKeymapAction<C extends AskKeymapContext = AskKeymapContext> =
 	keyof AskConfigKeymaps[C] & string;
-export type AskKeyBindingKind = "command" | "affordance";
-export type AskKeyBindingId =
-	| `${AskKeymapContext}.${string}`
-	| "numberShortcut"
-	| "fileReference";
-
 export interface AskKeyBinding {
-	contexts: readonly string[];
-	description: string;
-	id: AskKeyBindingId;
-	keys: readonly InputKey[];
-	kind: AskKeyBindingKind;
+	keys: readonly string[];
 	label: string;
 }
 
@@ -132,51 +113,6 @@ export const DEFAULT_ASK_KEYMAPS: AskConfigKeymaps = {
 	},
 };
 
-const DESCRIPTIONS: Record<AskKeymapContext, Record<string, string>> = {
-	global: {
-		dismiss: "Dismiss the active ask surface",
-		settings: "Open ask settings",
-		later: "Answer later: defer a blocking form, or hide the panel",
-		panelFocus: "Switch keyboard focus between the question panel and the input",
-	},
-	main: {
-		confirm: "Confirm selection, continue, or submit",
-		cancel: "Cancel flow",
-		changeQuestionType: "Change current question type",
-		toggle: "Toggle selected option",
-		nextTab: "Switch to next tab",
-		previousTab: "Switch to previous tab",
-		nextOption: "Move to next option/action",
-		previousOption: "Move to previous option/action",
-		optionNote: "Edit selected option note",
-		questionNote: "Edit question note",
-		skip: "Skip the current question without cancelling",
-		cancelComment: "Cancel the form with a comment (review tab)",
-	},
-	editor: {
-		submit: "Submit custom answer",
-		close: "Close editor and preserve draft",
-		nextTabWhenEmpty: "Switch to next tab when editor is empty",
-		previousTabWhenEmpty: "Switch to previous tab when editor is empty",
-		nextOptionWhenEmpty: "Move to next option when editor is empty",
-		previousOptionWhenEmpty: "Move to previous option when editor is empty",
-	},
-	noteEditor: {
-		save: "Save note",
-		close: "Close note editor",
-		nextTabWhenEmpty: "Switch to next tab when editor is empty",
-		previousTabWhenEmpty: "Switch to previous tab when editor is empty",
-		nextOptionWhenEmpty: "Move to next option when editor is empty",
-		previousOptionWhenEmpty: "Move to previous option when editor is empty",
-	},
-	settingsModal: {
-		close: "Close settings",
-		nextOption: "Move to next setting",
-		previousOption: "Move to previous setting",
-		toggle: "Toggle selected setting",
-	},
-};
-
 /** An unbound action (empty key list) has no hint. */
 const footerHint = (
 	binding: AskKeyBinding,
@@ -230,65 +166,15 @@ export function matchesDigitShortcut(data: string): number | null {
 	return DIGIT_SHORTCUT_PATTERN.test(data) ? Number(data) : null;
 }
 
-export function getAskKeyBindings(
-	config: AskConfig
-): Record<string, AskKeyBinding> {
-	const entries: [string, AskKeyBinding][] = [];
-	for (const context of Object.keys(config.keymaps) as AskKeymapContext[]) {
-		const actions = config.keymaps[context] as Record<
-			string,
-			readonly string[]
-		>;
-		for (const [action, keys] of Object.entries(actions)) {
-			const id = `${context}.${action}` as AskKeyBindingId;
-			entries.push([
-				id,
-				{
-					contexts: [CONTEXT_LABELS[context]],
-					description: DESCRIPTIONS[context][action] ?? action,
-					id,
-					keys,
-					kind: "command",
-					label: formatBindingLabel(keys),
-				},
-			]);
-		}
-	}
-	entries.push([
-		"numberShortcut",
-		{
-			contexts: ["Submit tab"],
-			description: "Review actions",
-			id: "numberShortcut",
-			keys: ["1..2"],
-			kind: "command",
-			label: "1..2",
-		},
-	]);
-	entries.push([
-		"fileReference",
-		{
-			contexts: ["Editors"],
-			description: "Reference files while typing answers or notes",
-			id: "fileReference",
-			keys: ["@"],
-			kind: "affordance",
-			label: "@",
-		},
-	]);
-	return Object.fromEntries(entries);
-}
-
 export function getAskContextBindings<C extends AskKeymapContext>(
 	config: AskConfig,
 	context: C
 ): Record<AskKeymapAction<C>, AskKeyBinding> {
-	const bindings = getAskKeyBindings(config);
 	const actions = config.keymaps[context] as Record<string, readonly string[]>;
 	return Object.fromEntries(
-		Object.keys(actions).map((action) => [
+		Object.entries(actions).map(([action, keys]) => [
 			action,
-			bindings[`${context}.${action}`],
+			{ keys, label: formatBindingLabel(keys) },
 		])
 	) as Record<AskKeymapAction<C>, AskKeyBinding>;
 }

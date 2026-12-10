@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import { type ExtensionAPI, SessionManager } from "@earendil-works/pi-coding-agent";
-import { registerAskTool } from "../src/ask-tool.ts";
-import { registerAskBackground } from "../src/background.ts";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { getAskConfigStore } from "../src/config/store.ts";
-import { createAskRuntime } from "../src/runtime.ts";
+import { boot as bootBackground, kinds } from "./support/background.ts";
 import { fakeClock } from "./support/fake-clock.ts";
-import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
+import { KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
 const DB = {
 	id: "db",
@@ -43,18 +41,10 @@ function boot(
 	} = {}
 ) {
 	const time = options.clock ?? fakeClock();
-	const host = fakePi(options.session);
-	const runtime = createAskRuntime(host.pi, time.clock);
-	registerAskBackground(host.pi, runtime);
-	registerAskTool(host.pi, {
-		runtime,
-		features: { background: true, expiry: options.expiry ?? true },
-	});
-	let calls = 0;
-	const ask = (params: object) =>
-		host.tools[0].execute(`call-${++calls}`, params, undefined, () => {}, host.ctx);
-	const askInBackground = (params: object) => ask({ ...params, background: true });
-	return { ...host, host, time, runtime, ask, askInBackground };
+	return {
+		...bootBackground(options.session, { clock: time.clock, expiry: options.expiry ?? true }),
+		time,
+	};
 }
 
 type Host = ReturnType<typeof boot>;
@@ -64,7 +54,6 @@ async function start(host: Host, reason = "startup") {
 	await tick();
 }
 
-const kinds = (host: Host) => host.journal().map((entry) => entry.kind);
 const outcomes = (host: Host) =>
 	host.journal().filter((entry) => entry.kind === "outcome");
 

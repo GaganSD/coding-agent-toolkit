@@ -20,25 +20,6 @@ export interface AskNotificationPayload {
 	title: string;
 }
 
-export type NotificationAttemptStatus = "attempted" | "failed" | "skipped";
-
-export interface NotificationAttempt {
-	channel: string;
-	error?: string;
-	status: NotificationAttemptStatus;
-}
-
-/**
- * Whether the user was told. A disabled notification or an inert channel
- * counts as success: nothing failed. Only a failed channel leaves the
- * expiry clock unarmed.
- */
-export function notificationSucceeded(
-	attempts: readonly NotificationAttempt[]
-): boolean {
-	return attempts.every((attempt) => attempt.status !== "failed");
-}
-
 export function createQuestionWaitingNotification(
 	question: Pick<AskQuestion, "label" | "prompt">,
 	formTitle?: string
@@ -55,62 +36,47 @@ export function createQuestionWaitingNotification(
 	};
 }
 
+/** Disabled notifications count as success; a failed channel does not stop later ones. */
 export async function notifyQuestionWaiting(
 	config: AskConfig,
 	payload: AskNotificationPayload
-): Promise<NotificationAttempt[]> {
+): Promise<boolean> {
 	if (!config.notifications.enabled) {
-		return [{ channel: "notifications", status: "skipped" }];
+		return true;
 	}
-	const attempts: NotificationAttempt[] = [];
+	let succeeded = true;
 	for (const channel of config.notifications.channels) {
-		attempts.push(await notifyChannel(channel, payload));
-	}
-	return attempts;
-}
-
-async function notifyChannel(
-	channel: AskConfig["notifications"]["channels"][number],
-	payload: AskNotificationPayload
-): Promise<NotificationAttempt> {
-	const type = typeof channel === "string" ? channel : channel.type;
-	try {
-		switch (type) {
-			case "bell":
-				process.stdout.write("\x07");
-				return { channel: type, status: "attempted" };
-			case "osc9":
-				process.stdout.write(`\x1b]9;${sanitizeOsc(payload.message)}\x07`);
-				return { channel: type, status: "attempted" };
-			case "osc777":
-				process.stdout.write(
-					`\x1b]777;notify;${sanitizeOscField(payload.title)};${sanitizeOscField(payload.message)}\x07`
-				);
-				return { channel: type, status: "attempted" };
-			case "command": {
-				if (typeof channel === "string") {
-					return { channel: type, status: "failed", error: "Missing command" };
-				}
-				const env = { ...process.env };
-				env.ASK_NOTIFY_EVENT = payload.event;
-				env.ASK_NOTIFY_MESSAGE = payload.message;
-				env.ASK_NOTIFY_TITLE = payload.title;
-				await execAsync(channel.command, {
-					env,
-					timeout: COMMAND_TIMEOUT_MS,
-				});
-				return { channel: type, status: "attempted" };
+		try {
+			switch (channel) {
+				case "bell":
+					process.stdout.write("\x07");
+					break;
+				case "osc9":
+					process.stdout.write(`\x1b]9;${sanitizeOsc(payload.message)}\x07`);
+					break;
+				case "osc777":
+					process.stdout.write(
+						`\x1b]777;notify;${sanitizeOscField(payload.title)};${sanitizeOscField(payload.message)}\x07`
+					);
+					break;
+				default:
+					if (channel.type === "command") {
+						await execAsync(channel.command, {
+							env: {
+								...process.env,
+								ASK_NOTIFY_EVENT: payload.event,
+								ASK_NOTIFY_MESSAGE: payload.message,
+								ASK_NOTIFY_TITLE: payload.title,
+							},
+							timeout: COMMAND_TIMEOUT_MS,
+						});
+					}
 			}
-			default:
-				return { channel: String(type), status: "skipped" };
+		} catch {
+			succeeded = false;
 		}
-	} catch (error) {
-		return {
-			channel: type,
-			error: error instanceof Error ? error.message : String(error),
-			status: "failed",
-		};
 	}
+	return succeeded;
 }
 
 function singleLine(value: string): string {

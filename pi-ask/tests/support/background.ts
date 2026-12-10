@@ -3,6 +3,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { registerAskTool } from "../../src/ask-tool.ts";
 import { registerAskBackground } from "../../src/background.ts";
 import { createAskRuntime } from "../../src/runtime.ts";
+import type { ExpiryClock } from "../../src/state/expiry.ts";
 import { fakePi, KEY, tick } from "./fake-pi.ts";
 
 const question = (id: string, prompt: string, first: string, second: string) => ({
@@ -35,24 +36,26 @@ export function boot(
 	session?: SessionManager,
 	options: {
 		background?: boolean;
+		clock?: ExpiryClock;
+		expiry?: boolean;
 		holdToolResults?: boolean;
 		mode?: string;
 		persistToolResults?: boolean;
 	} = {}
 ) {
 	const host = fakePi(session, options);
-	const runtime = createAskRuntime(host.pi);
+	const runtime = createAskRuntime(host.pi, options.clock);
 	registerAskBackground(host.pi, runtime);
 	registerAskTool(host.pi, {
 		runtime,
-		features: { background: options.background ?? true, expiry: false },
+		features: { background: options.background ?? true, expiry: options.expiry ?? false },
 	});
 	let calls = 0;
 	const ask = (params: object = PARAMS) =>
 		host.tools[0].execute(`call-${++calls}`, params, undefined, () => {}, host.ctx);
 	const askInBackground = (params: object = PARAMS) =>
 		ask({ ...params, background: true });
-	return { ...host, host, ask, askInBackground };
+	return { ...host, host, runtime, ask, askInBackground };
 }
 
 type Host = ReturnType<typeof boot>;

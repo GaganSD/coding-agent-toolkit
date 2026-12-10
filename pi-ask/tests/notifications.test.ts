@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import {
@@ -98,27 +101,28 @@ test("disabled notifications do not ring the configured bell", async (t) => {
 	assert.equal(bells, 0);
 });
 
-test("a failed notification command does not block later commands from receiving the payload", async () => {
-	const payload = createQuestionWaitingNotification({
-		label: "Scope",
-		prompt: "Prompt",
-	});
-	const attempts = await notifyQuestionWaiting(
+test("a failed notification command does not block later commands from receiving the payload", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-ask-notification-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const output = join(root, "payload.json");
+	const encoded = Buffer.from(output).toString("base64");
+	const recordPayload = `node -e 'const e = process.env; require("node:fs").writeFileSync(Buffer.from("${encoded}", "base64").toString(), JSON.stringify([e.ASK_NOTIFY_EVENT, e.ASK_NOTIFY_TITLE, e.ASK_NOTIFY_MESSAGE]))'`;
+	const succeeded = await notifyQuestionWaiting(
 		{
 			...DEFAULT_ASK_CONFIG,
 			notifications: {
 				channels: [
 					{ command: "node -e 'process.exit(3)'", type: "command" },
-					{
-						command: "node -e 'const env = process.env; if (env.ASK_NOTIFY_EVENT !== \"question.waiting\" || env.ASK_NOTIFY_TITLE !== \"pi ask\" || env.ASK_NOTIFY_MESSAGE !== \"Question waiting: Scope\") process.exit(7)'",
-						type: "command",
-					},
+					{ command: recordPayload, type: "command" },
 				],
 				enabled: true,
 			},
 		},
-		payload
+		createQuestionWaitingNotification({ label: "Scope", prompt: "Prompt" })
 	);
 
-	assert.deepEqual(attempts.map(({ status }) => status), ["failed", "attempted"]);
+	assert.equal(succeeded, false);
+	assert.deepEqual(JSON.parse(await readFile(output, "utf8")), [
+		"question.waiting", "pi ask", "Question waiting: Scope",
+	]);
 });

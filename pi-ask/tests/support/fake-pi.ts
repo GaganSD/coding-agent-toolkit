@@ -86,7 +86,6 @@ export function fakePi(
 		persistToolResults?: boolean;
 		/** The tool result lands only when the test calls `landToolResults`. */
 		holdToolResults?: boolean;
-		persistSentMessages?: boolean;
 	} = {}
 ) {
 	const handlers = new Map<string, Array<(...args: any[]) => unknown>>();
@@ -141,9 +140,6 @@ export function fakePi(
 	};
 
 	function persist(message: SentMessage["message"] | CustomMessageEntryDraft) {
-		if (options.persistSentMessages === false) {
-			return;
-		}
 		session.appendCustomMessageEntry(
 			message.customType,
 			message.content,

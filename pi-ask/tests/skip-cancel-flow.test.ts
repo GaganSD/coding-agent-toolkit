@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { registerAskTool } from "../src/ask-tool.ts";
-import { registerAskBackground } from "../src/background.ts";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { getAskConfigStore } from "../src/config/store.ts";
-import { createAskRuntime } from "../src/runtime.ts";
-import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
+import { boot as bootBackground } from "./support/background.ts";
+import { KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
 const choice = (id: string) => ({
 	id,
@@ -20,17 +18,8 @@ const PARAMS = { title: "Plan", questions: [choice("a"), choice("b")] };
 const TAB = "\t";
 
 function boot() {
-	const host = fakePi();
-	const runtime = createAskRuntime(host.pi);
-	registerAskBackground(host.pi, runtime);
-	registerAskTool(host.pi, {
-		runtime,
-		features: { background: true, expiry: true },
-	});
-	let calls = 0;
-	const ask = (params: object = PARAMS) =>
-		host.tools[0].execute(`call-${++calls}`, params, undefined, () => {}, host.ctx);
-	return { ...host, host, ask };
+	const host = bootBackground(undefined, { expiry: true });
+	return { ...host, ask: (params: object = PARAMS) => host.ask(params) };
 }
 
 const typeText = (press: (...keys: string[]) => void, text: string) =>
