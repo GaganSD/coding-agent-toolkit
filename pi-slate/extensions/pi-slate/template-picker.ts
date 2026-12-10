@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { copyToClipboard, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Input, isKeyRelease, isKeyRepeat, matchesKey, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
@@ -85,18 +85,28 @@ const templateLabel = (template: Template) => oneLine(template.name ?? "") || on
 // Wider than other pickers so the grouped footer keeps its labels on one row.
 const TEMPLATE_OVERLAY = { ...PICKER_OVERLAY, overlayOptions: { ...PICKER_OVERLAY.overlayOptions, width: 96 } } as const;
 const argument = /(\$\{[^}]*\}|\$ARGUMENTS\b|\$[1-9]|\$@)/gu;
-const markdownLine = (th: Theme, source: string) => {
-  const heading = /^(#{1,6})(?!#)\s*(.*)$/u.exec(source);
+const markdownLine = (th: Theme, source: string, literal: boolean) => {
+  const heading = !literal && /^(#{1,6})(?!#)\s*(.*)$/u.exec(source);
   const body = heading ? heading[2]! : source;
-  return body.split("**").map((part, index) => {
+  return (literal ? [body] : body.split(/(?<![\\*])\*\*((?!\s)[^*]+?(?<!\s))\*\*(?!\*)/u)).map((part, index) => {
     const bold = !!heading || index % 2 === 1;
     return part.split(argument).map((text, piece) => !text ? ""
       : piece % 2 ? th.fg("accent", bold ? th.bold(text) : text)
         : th.fg("text", bold ? th.bold(text) : text)).join("");
   }).join("");
 };
-const wrapMarkdown = (th: Theme, text: string, columns: number) =>
-  text.split("\n").flatMap(line => wrapTextWithAnsi(markdownLine(th, line), Math.max(1, columns)));
+const wrapMarkdown = (th: Theme, text: string, columns: number) => {
+  let fence: string | undefined;
+  return text.split("\n").flatMap(line => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    const literal = !!(fence || marker);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = undefined;
+    }
+    return wrapTextWithAnsi(markdownLine(th, line, literal), Math.max(1, columns));
+  });
+};
 
 function renderDetails(th: Theme, template: Template, columns: number, rows: number, emptyBody: string): string[] {
   const lines = [th.style(templateLabel(template), { fg: "accent", bold: true })];
@@ -265,8 +275,17 @@ const openTemplateOverlay =
 
   };
 
-export const installTemplatePicker = (pi: ExtensionAPI, options: PickerOptions, shortcut?: string, copy = copyToClipboard): void => {
-  const description = `Pick a ${options.source}`;
+export const installTemplatePicker = (pi: ExtensionAPI, source: PickerOptions["source"], shortcut?: string, copy = copyToClipboard): void => {
+  const options: PickerOptions = source === "prompt" ? {
+    source, title: "Prompts", heading: "Templates", unreadable: "prompt template", emptyBody: "Empty template",
+    emptyCatalogue: "No readable prompt templates. Add templates and run /reload.",
+    id: path => basename(path, ".md").replace(/^prompt:/, ""), insertText: template => template.content,
+  } : {
+    source, title: "Skills", heading: "Skills", unreadable: "skill", emptyBody: "Empty skill",
+    emptyCatalogue: "No readable skills. Add skills and run /reload.",
+    id: (_path, name) => name, insertText: skill => `/${skill.id} `,
+  };
+  const description = `Pick a ${source}`;
   let open = false;
   let generation = 0;
   pi.on("session_shutdown", () => { generation += 1; open = false; });

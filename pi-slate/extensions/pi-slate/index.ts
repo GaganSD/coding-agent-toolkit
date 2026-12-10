@@ -23,8 +23,7 @@ import { ComposerSelectionController } from "./composer-selection.ts";
 import { installConversationBridge } from "./conversation-bridge.ts";
 import { installImagePlaceholders } from "./image-placeholders.ts";
 import { installExitCommand } from "./exit.ts";
-import { installPromptPicker } from "./prompts.ts";
-import { installSkillPicker } from "./skills.ts";
+import { installTemplatePicker } from "./template-picker.ts";
 import { installDiff } from "./diff.ts";
 import { installRead } from "./read.ts";
 import { installToolStyle } from "./tool-style.ts";
@@ -238,8 +237,8 @@ export default function piSlate(pi: ExtensionAPI): void {
     shortcutWarnings.push(`Skipped Slate shortcut ${id} (${shortcutLabel(key)}): ${shortcutStatus(result)}`);
   };
   if (owns("editor")) {
-    installPromptPicker(pi, configuredShortcut("prompts"));
-    installSkillPicker(pi, configuredShortcut("skills"));
+    installTemplatePicker(pi, "prompt", configuredShortcut("prompts"));
+    installTemplatePicker(pi, "skill", configuredShortcut("skills"));
   }
   installExitCommand(pi);
   const sidebar = new Sidebar();

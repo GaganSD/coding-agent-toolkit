@@ -1,87 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import {
-  initTheme,
-  type ExtensionAPI,
-  type ExtensionContext,
-  type Theme,
-} from "@earendil-works/pi-coding-agent";
-import {
-  CURSOR_MARKER,
-  getKeybindings,
-  setKeybindings,
-  visibleWidth,
-  type Component,
-  type Focusable,
-  type TUI,
-} from "@earendil-works/pi-tui";
+import { CURSOR_MARKER, visibleWidth } from "@earendil-works/pi-tui";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
-import { installPromptPicker } from "../extensions/pi-slate/prompts.ts";
-
-type Picker = Component & Focusable & { handleInput(data: string): void };
-type Factory = (tui: TUI, theme: Theme, kb: KeybindingsManager, done: (value?: unknown) => void) => Picker;
-const theme = {
-  fg: (name: string, text: string) => name === "border" ? `\x1b[34m${text}\x1b[39m`
-    : name === "borderAccent" ? `\x1b[33m${text}\x1b[39m` : text,
-  bold: (text: string) => text,
-  style: (text: string, options: { bg?: unknown }) => options.bg === "selectedBg" ? `\x1b[46m${text}\x1b[49m` : text,
-} satisfies Pick<Theme, "fg" | "bold" | "style">;
-
-async function fixture(t: test.TestContext, files: Record<string, string>, kb = new KeybindingsManager(), chord?: string) {
-  initTheme("dark", false);
-  const dir = await mkdtemp(join(tmpdir(), "slate-prompts-"));
-  const previous = getKeybindings();
-  setKeybindings(kb);
-  t.after(async () => { setKeybindings(previous); await rm(dir, { recursive: true, force: true }); });
-  for (const [name, content] of Object.entries(files)) await writeFile(join(dir, `${name}.md`), content);
-  let commands = Object.keys(files).map((name) => ({ name, source: "prompt", sourceInfo: { path: join(dir, `${name}.md`) } }));
-  let handler!: (args: string, ctx: ExtensionContext) => Promise<void>;
-  let shortcut: string | undefined;
-  const pasted: string[] = [];
-  const copied: string[] = [];
-  const launches: { command: string; args: string[] }[] = [];
-  let openerExitCode = 0;
-  const notices: string[] = [];
-  let opened = 0;
-  const terminal = { rows: 30 };
-  let shutdown = () => {};
-  let interact: (picker: Picker, done: (value?: unknown) => void) => void = () => {};
-  installPromptPicker({
-    on: (event: string, handler: () => void) => { assert.equal(event, "session_shutdown"); shutdown = handler; },
-    getCommands: () => commands,
-    registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; },
-    registerShortcut: (key: string) => { shortcut = key; },
-    exec: async (command: string, args: string[]) => { launches.push({ command, args }); return { code: openerExitCode }; },
-  } as unknown as ExtensionAPI, chord, async body => { copied.push(body); });
-  const ctx = {
-    mode: "tui",
-    ui: {
-      custom: (factory: Factory) => new Promise<unknown>((resolve) => {
-        opened++;
-        const picker = factory({ terminal, requestRender() {} } as TUI, theme as unknown as Theme, kb, resolve);
-        picker.focused = true;
-        interact(picker, resolve);
-      }),
-      pasteToEditor: (text: string) => pasted.push(text),
-      notify: (text: string) => notices.push(text),
-    },
-  } as unknown as ExtensionContext;
-  return {
-    ctx, pasted, copied, launches, notices, terminal,
-    failOpen: () => { openerExitCode = 1; },
-    get opened() { return opened; },
-    get shortcut() { return shortcut; },
-    open: (context = ctx) => handler("", context),
-    shutdown: () => shutdown(),
-    interact: (next: typeof interact) => { interact = next; },
-    commands: (next: typeof commands) => { commands = next; },
-    path: (name: string) => join(dir, `${name}.md`),
-  };
-}
+import { templateFixture as fixture, type Picker } from "./template-fixture.ts";
 
 const textOf = (picker: Picker, width = 60) => stripVTControlCharacters(picker.render(width).join("\n"));
 
@@ -154,19 +77,21 @@ test("picker uses Slate's split frame and previews only the selected template", 
   assert.deepEqual(f.pasted, [body]);
 });
 
-test("previews render light markdown while insert and copy keep the raw template", async (t) => {
-  const body = "# Heading\nUse **bold** and ${1:-x} $ARGUMENTS $2 $@\nplain";
+test("previews render light markdown without changing literal globs or fenced code", async (t) => {
+  const body = "# Heading\nUse **bold** and ${1:-x} $ARGUMENTS $2 $@\n**/*.ts\n```sh\n# not a heading\n**not bold** $1\n```\n# After fence";
   const f = await fixture(t, { md: `---\nname: Markdown\n---\n${body}` });
   f.interact(picker => {
-    const list = textOf(picker, 96);
-    assert.match(list, /Heading/u);
-    assert.doesNotMatch(list, /# Heading|\*\*/u);
-    assert.match(list, /Use bold and \$\{1:-x\} \$ARGUMENTS \$2 \$@/u);
-    picker.handleInput("\x1b[C");
-    const preview = textOf(picker, 96);
-    assert.match(preview, /Heading/u);
-    assert.doesNotMatch(preview, /# Heading|\*\*/u);
-    assert.match(preview, /Use bold and \$\{1:-x\} \$ARGUMENTS \$2 \$@/u);
+    for (const focus of [false, true]) {
+      if (focus) picker.handleInput("\x1b[C");
+      const preview = textOf(picker, 96);
+      assert.match(preview, /Heading/u);
+      assert.doesNotMatch(preview, /# Heading|# After fence/u);
+      assert.match(preview, /Use bold and \$\{1:-x\} \$ARGUMENTS \$2 \$@/u);
+      assert.match(preview, /\*\*\/\*\.ts/u);
+      assert.match(preview, /# not a heading/u);
+      assert.match(preview, /\*\*not bold\*\* \$1/u);
+      assert.match(preview, /After fence/u);
+    }
     picker.handleInput("\r");
   });
   await f.open();
