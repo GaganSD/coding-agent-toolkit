@@ -176,61 +176,21 @@ test("the /web-search command reports presence without keys", async () => {
 	);
 });
 
-test("setup selects an explicit provider, preserves tuning/search settings, and never writes auth", async () => {
-	const initial = { web: { provider: "parallel", fallback: [] }, timeoutMs: 3456,
-		classifier: { safetyThreshold: 0.9, weights: { answers: 0.8 } } };
-	const auth = { openrouter: { type: "api_key", key: "existing-harness-secret" } };
-	await loadExtension(JSON.stringify(initial), async ({ commands }, dir) => {
-		const authBefore = await readFile(join(dir, "auth.json"), "utf8");
-		const pins = [
-			{ provider: "typesafe", id: "jev-latest" },
-			{ provider: "openrouter", id: "~typesafe/jev-latest" },
-		];
-		for (const pin of pins) {
-			let report = "";
-			await commands[0].handler(`classifier ${pin.provider}/${pin.id}`, { mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } } });
-			const saved = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
-			assert.deepEqual(saved.web, initial.web);
-			assert.equal(saved.timeoutMs, initial.timeoutMs);
-			assert.equal(saved.research, undefined);
-			assert.deepEqual(saved.classifier, { ...initial.classifier, enabled: true, provider: pin.provider, model: pin.id });
-			assert.match(report, /✓ Saved — applies to the next search\n▲ Turn on Multi-source to use it/);
-			assert.doesNotMatch(report, /existing-harness-secret/);
-		}
-		const headless = { hasUI: false, ui: { notify: () => { throw new Error("headless"); } } };
-		for (const args of ["classifier none", "off"]) {
-			await commands[0].handler("classifier typesafe/jev-latest", headless);
-			const enabled = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
-			assert.equal(enabled.classifier.enabled, true);
-			await commands[0].handler(args, headless);
-			const saved = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
-			assert.equal(saved.classifier.enabled, false);
-			assert.equal(saved.research, undefined);
-		}
-		assert.equal(await readFile(join(dir, "auth.json"), "utf8"), authBefore);
-		assert.deepEqual((await readdir(dir)).sort(), ["auth.json", "web-search.json"]);
-	}, auth);
-});
-
-test("first-time headless setup creates the overridden config path without any keys", async () => {
+test("headless status does not create config or auth at the overridden path", async () => {
 	await loadExtension(undefined, async ({ commands, messages }, dir) => {
-		const path = join(dir, "nested", "web-search.json");
-		process.env[CONFIG_PATH_ENV_VAR] = path;
-		await commands[0].handler("classifier openrouter/~typesafe/jev-latest", { hasUI: false, ui: { notify: () => { throw new Error("headless"); } } });
-		assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
-			classifier: { enabled: true, provider: "openrouter", model: "~typesafe/jev-latest" },
-		});
+		process.env[CONFIG_PATH_ENV_VAR] = join(dir, "nested", "web-search.json");
+		await commands[0].handler("status", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
 		assert.equal(messages.length, 1);
-		assert.match(messages[0].content, /✓ Saved — applies to the next search\n▲ Turn on Multi-source to use it/);
-		assert.deepEqual(await readdir(dir), ["nested"]);
+		assert.match(messages[0].content, /Search tool\s+On/);
+		assert.deepEqual(await readdir(dir), []);
 	});
 });
 
-test("setup refuses malformed config and unknown arguments without leaking their content", async () => {
+test("status and usage do not leak config values or unknown arguments", async () => {
 	for (const config of ["{ broken", JSON.stringify({ unrelated: "private-config-value" })]) {
 		await loadExtension(config, async ({ commands }, dir) => {
 			let report = "";
-			await commands[0].handler("classifier typesafe/jev-latest", { mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } } });
+			await commands[0].handler("status", { mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } } });
 			assert.match(report, /✕ .*web-search\.json: .*Open \/web-search/);
 			assert.equal(await readFile(join(dir, "web-search.json"), "utf8"), config);
 			assert.doesNotMatch(report, /private-config-value/);

@@ -18,7 +18,8 @@ globalThis.fetch = async (input) => {
 	}
 	throw new Error("Package smoke validation must not access the network");
 };
-writeFileSync(configPath, JSON.stringify({ code: { provider: "context7", fallback: [] } }));
+const settings = { code: { provider: "context7", fallback: [] } };
+writeFileSync(configPath, JSON.stringify({ ...settings, enabled: false }));
 // Standalone Pi's package directory contains assets, not a dependency tree.
 process.env.PI_PACKAGE_DIR = process.env.HOME;
 const loaded = await discoverAndLoadExtensions([packageRoot], packageRoot, getAgentDir());
@@ -28,14 +29,20 @@ const extension = loaded.extensions.find(({ resolvedPath }) => resolvedPath === 
 assert.ok(extension, "Installed entrypoint was not loaded");
 const configure = extension.commands.get("web-search");
 assert.ok(configure, "Packed package must register the settings command");
-await configure.handler("off", {
-	mode: "tui", hasUI: true, ui: { notify: () => {} },
+let status = "";
+await configure.handler("status", {
+	mode: "tui", hasUI: true, ui: { notify: (message: string) => { status = message; } },
 } as unknown as ExtensionCommandContext);
-assert.equal(JSON.parse(readFileSync(configPath, "utf8")).classifier.enabled, false);
+assert.match(status, /Search tool\s+Off/);
 const tool = extension.tools.get("search")?.definition;
 assert.ok(tool, "Packed package must register the search tool");
-const retrieved = await tool.execute("smoke", { query: "fixture", scope: "code" }, undefined, undefined,
-	{ sessionManager: { getSessionId: () => "artifact-smoke" } } as unknown as ExtensionToolContext);
+const context = { sessionManager: { getSessionId: () => "artifact-smoke" } } as unknown as ExtensionToolContext;
+const run = () => tool.execute("smoke", { query: "fixture", scope: "code" }, undefined, undefined, context);
+const blocked = await run();
+assert.equal(blocked.isError, true);
+assert.match((blocked.content[0] as { text: string }).text, /search_disabled/u);
+writeFileSync(configPath, JSON.stringify(settings));
+const retrieved = await run();
 assert.equal(retrieved.isError, false, "Packed package first retrieval failed");
 assert.match((retrieved.content[0] as { text: string }).text, /Offline package smoke evidence/u);
 const worker = new Worker(new URL("./src/read/worker.mjs", pathToFileURL(packageRoot) + "/"), {

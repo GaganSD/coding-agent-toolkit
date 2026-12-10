@@ -16,7 +16,7 @@ import { PICKER_OVERLAY } from "./frame.ts";
 import { providerName } from "./provider-names.ts";
 import { renderPanel, type Message } from "./panel-view.ts";
 
-export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
+export const SEARCH_ROWS = ["enabled", "web", "fallback", "code", "thorough", "results"] as const;
 export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
@@ -128,7 +128,8 @@ export class WebSearchPanel implements Component, Focusable {
 		const issue = this.error?.issue;
 		const path = issue?.propertyPath;
 		const field = path?.length === 1 ? issue?.fix?.to ?? path[0] : path?.[0];
-		if (field === "maxResults") this.selected = "results";
+		if (field === "enabled") this.selected = "enabled";
+		else if (field === "maxResults") this.selected = "results";
 		else if (field === "research") this.selected = "thorough";
 		else if (field === "classifier") this.selected = "classifier";
 		else if (field === "web" && (issue?.fix?.to ?? path?.[1]) === "fallback") this.selected = "fallback";
@@ -221,10 +222,14 @@ export class WebSearchPanel implements Component, Focusable {
 			} });
 			return options;
 		}
-		if (row === "thorough") return [true, false].map((value) => ({
-			id: String(value), label: value ? "On" : "Off", current: settings.researchEnabled === value,
-			run: () => settings.researchEnabled !== value ? this.save(() => saveSearchSetting({ kind: "set", field: "research", value }), writeFailed) : undefined,
-		}));
+		if (row === "enabled" || row === "thorough") {
+			const current = row === "enabled" ? settings.enabled : settings.researchEnabled;
+			const field = row === "enabled" ? "enabled" : "research";
+			return [true, false].map((value) => ({
+				id: String(value), label: value ? "On" : "Off", current: current === value,
+				run: () => current !== value ? this.save(() => saveSearchSetting({ kind: "set", field, value }), writeFailed) : undefined,
+			}));
+		}
 		if (row === "results") return Array.from({ length: 20 }, (_, i) => ({
 			id: String(i + 1), label: String(i + 1), current: settings.maxResults === i + 1,
 			run: () => settings.maxResults !== i + 1 ? this.save(() => saveSearchSetting({ kind: "set", field: "maxResults", value: i + 1 }), writeFailed) : undefined,

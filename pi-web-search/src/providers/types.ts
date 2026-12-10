@@ -123,6 +123,7 @@ const CODES = [
 	"blocked_private_network",
 	"missing_credentials",
 	"invalid_config",
+	"search_disabled",
 	"http_error",
 	"rate_limited",
 	"network_error",

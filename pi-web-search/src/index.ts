@@ -55,11 +55,10 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 		renderResult,
 	});
 
-	const panel = { first: true };
 	pi.registerCommand(WEB_SEARCH_COMMAND, {
-		description: "Search settings, provider keys, or classifier pin",
+		description: "Open search settings or show status",
 		getArgumentCompletions: webSearchCompletions,
-		handler: (args, ctx) => handleWebSearchCommand(args, ctx, pi, panel),
+		handler: (args, ctx) => handleWebSearchCommand(args, ctx, pi),
 	});
 }
 

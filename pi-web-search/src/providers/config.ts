@@ -51,6 +51,7 @@ export interface ClassifierSettings {
 }
 
 export interface ResolvedSettings {
+	enabled: boolean;
 	timeoutMs: number;
 	maxResults: number;
 	configPath: string;
@@ -81,6 +82,7 @@ export interface ConfigIssue {
 }
 
 export interface WebSearchConfig {
+	enabled?: boolean;
 	timeoutMs?: number;
 	maxResults?: number;
 	web?: Partial<FamilyChain> & { fallbackOnOffTopic?: boolean };
@@ -106,7 +108,7 @@ export type WebSearchConfigResult =
 	| { status: "ok"; path: string; config: WebSearchConfig };
 
 const PROVIDER_KIND_SET = new Set<string>(PROVIDER_KINDS);
-const CONFIG_KEYS = new Set(["web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch"]);
+const CONFIG_KEYS = new Set(["enabled", "web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch"]);
 
 export const DEFAULT_CLASSIFIER_SETTINGS: ClassifierSettings = {
 	enabled: false,
@@ -176,6 +178,11 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 	const unknown = unknownKeys(parsed, CONFIG_KEYS);
 	if (unknown.length) return fail(`Unsupported configuration keys: ${unknown.join(", ")}. Use web/code provider chains and research.enabled.`,
 		[unknown[0]], { allowed: CONFIG_KEYS, object: parsed });
+
+	if ("enabled" in parsed) {
+		if (typeof parsed.enabled !== "boolean") return fail('"enabled" must be a boolean.', ["enabled"]);
+		config.enabled = parsed.enabled;
+	}
 
 	for (const key of ["timeoutMs", "maxResults"] as const) {
 		if (!(key in parsed)) continue;
@@ -293,6 +300,7 @@ export async function configureJudgment(
 }
 
 export type SearchSettingEdit =
+	| { kind: "set"; field: "enabled"; value: boolean }
 	| { kind: "set"; field: "research"; value: boolean }
 	| { kind: "set"; field: "maxResults"; value: number }
 	| { kind: "promote" | "include" | "remove"; family: ProviderFamily; provider: ProviderKind }
@@ -302,7 +310,8 @@ export type SearchSettingEdit =
 export async function saveSearchSetting(edit: SearchSettingEdit): Promise<boolean> {
 	return updateConfig((config) => {
 		if (edit.kind === "set") {
-			if (edit.field === "research") config.research = { ...config.research, enabled: edit.value };
+			if (edit.field === "enabled") config.enabled = edit.value;
+			else if (edit.field === "research") config.research = { ...config.research, enabled: edit.value };
 			else config.maxResults = clampMaxResults(edit.value);
 			return;
 		}
@@ -430,25 +439,6 @@ export async function applyConfigFix(path: string, expected: NonNullable<ConfigI
 	});
 }
 
-export function parseJudgmentArgs(args: string): JudgmentAction | "status" | undefined {
-	const trimmed = args.trim();
-	if (trimmed.length === 0) {
-		return "status";
-	}
-	if (trimmed === "on" || trimmed === "off") {
-		return trimmed;
-	}
-	const parts = trimmed.split(/\s+/);
-	if (parts.length === 2 && parts[0] && parts[1]) {
-		return { provider: parts[0], id: parts[1] };
-	}
-	const slash = trimmed.indexOf("/");
-	if (slash > 0 && slash < trimmed.length - 1) {
-		return { provider: trimmed.slice(0, slash), id: trimmed.slice(slash + 1) };
-	}
-	return undefined;
-}
-
 function pinnedClassifier(
 	classifier: WebSearchConfig["classifier"],
 ): { provider: string; model: string } | undefined {
@@ -485,6 +475,7 @@ export function applyConfig(
 	const offTopicFallback = offTopicCalibration(config);
 
 	return {
+		enabled: config.enabled !== false,
 		timeoutMs: normalizeTimeoutMs(config.timeoutMs),
 		maxResults: clampMaxResults(config.maxResults ?? DEFAULT_MAX_RESULTS),
 		configPath,

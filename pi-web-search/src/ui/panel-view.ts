@@ -11,17 +11,18 @@ import { plainLine } from "./transcript.ts";
 export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted"; text: string };
 
 const labels: Record<PanelRow, string> = {
-	web: "Web search", fallback: "Backup", code: "Code search", thorough: "Multi-source", results: "Results",
+	enabled: "Search tool", web: "Web search", fallback: "Backup", code: "Code search", thorough: "Multi-source", results: "Results",
 	...providerName, classifier: "Classifier",
 };
 const descriptions: Partial<Record<PanelRow, string>> = {
+	enabled: "Turns the search tool on or off without changing your other settings.",
 	web: "First choice for web search.", fallback: "Tried in numbered order when web search errors or is rate limited.",
 	code: "Searches public repositories. Use Edit backups to change the code backup order.",
 	thorough: "Lets the model ask up to two sources at once for harder questions. Slower, more complete.",
 	results: "Maximum number of results returned per search.",
 	classifier: "Ranks multi-source results and hides unsafe ones. Billed to that provider’s account.",
 };
-const sections: Partial<Record<PanelRow, string>> = { web: "Search", exa: "Accounts", classifier: "Ranking" };
+const sections: Partial<Record<PanelRow, string>> = { enabled: "Search", exa: "Accounts", classifier: "Ranking" };
 const CURSOR_MARKER = "\x1b_pi:c\x07";
 const gutter = "  ";
 const ready = "● Ready";
@@ -42,6 +43,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	const accountWidth = Math.max(...Array.from(accountValues.values(), visibleWidth));
 	const value = (id: PanelRow): string => {
 		if (isAccount(id)) return accountValues.get(id)!;
+		if (id === "enabled") return settings.enabled ? "On" : "Off";
 		if (id === "web" || id === "code") return providerName[settings[id].provider];
 		if (id === "fallback") return settings.web.fallback.filter((kind) => kind !== settings.web.provider).map((kind) => providerName[kind]).join(" → ") || "None";
 		if (id === "thorough") return settings.researchEnabled ? "On" : "Off";
