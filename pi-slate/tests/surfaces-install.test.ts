@@ -1060,27 +1060,34 @@ test("Session Name previews live and round-trips through config", async t => {
   const original = { surfaces: ["sidebar"], focused: false, customPreference: "keep" };
   const f = await fixture(t, JSON.stringify(original));
   const identity = (fixture: typeof f) => unstyled(railOf(fixture).render(40)[2]!);
-  assert.ok(identity(f).includes(f.manager.getSessionId().slice(0, 8)));
+  const idRow = identity(f);
+  assert.ok(idRow.includes(f.manager.getSessionId().slice(0, 8)));
   driveShortcuts(t, f, async panel => {
     sendShortcut(panel, "session name");
     const render = () => unstyled(panel.render(88).join("\n"));
-    const topRail = () => {
-      const lines = render().split("\n");
+    const sketchRail = (width = 120) => {
+      const lines = panel.render(width).map(unstyled);
+      assert(lines.every(line => visibleWidth(line) <= width));
       const sketch = lines.findIndex(line => line.includes("╭─ Pi "));
       assert(sketch >= 0);
-      const rail = /│([^│]*)│ │$/.exec(lines[sketch + 1]!);
-      assert(rail);
-      return rail[1]!.trim();
+      return lines.slice(sketch + 1, sketch + 3).map(line => {
+        const rail = /│([^│]*)│ │$/.exec(line);
+        assert(rail);
+        return rail[1]!.trim();
+      });
     };
     assert.match(render(), /● Session ID/);
-    assert.match(render(), /Names come from \/name\./);
-    assert.match(topRail(), /^━+ ━+$/);
+    assert.match(render().replace(/[│\s]+/g, " "), /Show the session ID or the name set with \/name\. Unnamed sessions hide the line\./);
+    const [id, bar] = sketchRail();
+    assert.equal(id, "01a26057");
+    assert.match(bar!, /^━+$/);
     sendShortcut(panel, shortcutEnter, "\x1b[B");
-    assert.match(identity(f), /Session\s+\/name/);
-    assert.match(topRail(), /^━+$/);
+    assert.equal(identity(f), idRow);
+    assert.deepEqual(sketchRail(), ["fix login bug", bar]);
+    assert.equal(sketchRail(88)[0], "fix logi…");
     sendShortcut(panel, "\x1b[B");
     assert.doesNotMatch(identity(f), /Session|\/name/);
-    assert.equal(topRail(), "");
+    assert.deepEqual(sketchRail(), ["", bar]);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
     sendShortcut(panel, shortcutEsc);
     assert.ok(identity(f).includes(f.manager.getSessionId().slice(0, 8)));
@@ -1090,7 +1097,7 @@ test("Session Name previews live and round-trips through config", async t => {
   const saved = await readFile(f.path, "utf8");
   assert.deepEqual(JSON.parse(saved), { ...original, sessionLabel: "name" });
   const reloaded = await fixture(t, saved);
-  assert.match(identity(reloaded), /Session\s+\/name/);
+  assert.match(identity(reloaded), new RegExp(`Session\\s+${reloaded.manager.getSessionId().slice(0, 8)}`));
   await settingsInput(t, reloaded, "session name", shortcutEnter, "\x1b[B", shortcutEnter);
   const off = await readFile(reloaded.path, "utf8");
   assert.deepEqual(JSON.parse(off), { ...original, sessionLabel: "off" });
@@ -1208,7 +1215,7 @@ test("session titles restore, repaint on rename/clear events, and clear when swi
   assert(rows().some(row => row.includes("手动固定的标题")));
   f.manager.appendSessionInfo("");
   await f.emit("session_info_changed", { name: "" });
-  assert.match(rows()[2]!, /^│ Session\s+\/name /, "clearing the stored name brings back the /name hint");
+  assert(!rows().some(row => /^│ Session\b/.test(row) || row.includes(f.manager.getSessionId().slice(0, 8))), "clearing the stored name hides the line");
   assert.match(sidebar.sessionDetails(), /Title: —/);
   const restored = SessionManager.inMemory(f.ctx.cwd);
   restored.appendSessionInfo("已恢复的标题");

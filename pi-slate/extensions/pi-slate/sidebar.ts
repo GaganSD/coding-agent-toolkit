@@ -323,10 +323,8 @@ export class Sidebar implements Component {
   private identityRow(width: number): Row | undefined {
     const { id, name } = this.session;
     if (this.sessionLabel === "off") return undefined;
+    if (this.sessionLabel === "name") return name ? { text: this.heading(name, "accent"), action: () => this.actions?.copy(name) } : undefined;
     const heading = this.heading("Session");
-    if (this.sessionLabel === "name") return name
-      ? { text: this.heading(name, "accent"), action: () => this.actions?.copy(name) }
-      : { text: this.pair(heading, width >= 13 ? this.paint("dim", "/name") : "", width) };
     const shortId = sidebarText(id).slice(0, 8) || "—";
     const idWidth = visibleWidth(shortId);
     if (width < idWidth + 13) return { text: heading };

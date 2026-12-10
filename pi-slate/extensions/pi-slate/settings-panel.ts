@@ -50,7 +50,7 @@ function windowPreview(th: Theme, columns: number, { part, on, sidebarPercent, .
   const perfBar = bar(Math.min(3, Math.floor((side - 3) / 2)));
   const [topRail, bottomRail]: [string, string] = part === "perf" ? [compact ? ` ${perfBar} ${perfBar}` : ` ${perfBar}`, compact ? "" : ` ${perfBar}`]
     : [` ${bar(Math.max(1, side - 3))}`, ` ${bar(Math.max(1, side - 4))}`];
-  const identityRail = !on ? "" : saved.sessionLabel === "name" ? topRail : ` ${perfBar} ${perfBar}`;
+  const identityRail = !on ? "" : saved.sessionLabel === "name" ? "fix login bug" : "01a26057";
   const row = (area: Preview["part"], text: string, rail: string, railArea?: Preview["part"]) =>
     border("│") + tone(part === "spacing" ? "spacing" : area, cell(text, main)) + sidebar(rail, railArea) + border("│");
   const comfortable = part === "spacing" ? on : saved.comfortable === true;

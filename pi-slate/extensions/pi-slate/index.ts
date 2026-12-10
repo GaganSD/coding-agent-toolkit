@@ -1039,7 +1039,7 @@ export default function piSlate(pi: ExtensionAPI): void {
         (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
       layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
         pidShown, (on, preview) => applyPid(ctx, on, preview)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
-      layout(valueSetting("Session Name", "Names come from /name.",
+      layout(valueSetting("Session Name", "Show the session ID or the name set with /name. Unnamed sessions hide the line.",
         [["id", "Session ID"], ["name", "Session name"], ["off", "Off"]] as const, () => config.sessionLabel ?? "id",
         (sessionLabel, preview) => apply({ sessionLabel }, `Session label set to ${sessionLabel}`, ctx, preview)),
         "title", () => ({ ...saved(), part: "identity", on: config.sessionLabel !== "off", sessionLabel: config.sessionLabel })),

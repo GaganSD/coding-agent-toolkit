@@ -234,6 +234,7 @@ test("identity mode controls what is shown and copied, but not session details",
   sidebar.setActions({ copy: value => copied.push(value), openFile() {}, inspect: title => inspected.push(title) });
   const rows = () => plain(sidebar.render(40));
 
+  const idRow = sidebar.render(40)[2];
   assert.match(rows()[2]!, /^Session\s+01234567$/);
   assert.equal(sidebar.handleMouse(mouse(2)), undefined);
   sidebar.handleMouse(mouse(2, { x: 37 }));
@@ -245,9 +246,12 @@ test("identity mode controls what is shown and copied, but not session details",
   assert.deepEqual(copied, [id, name]);
 
   sidebar.setSession({ ...session, id, name: "" });
-  assert.match(rows()[2]!, /^Session\s+\/name$/);
-  assert.match(sidebar.render(40)[2]!, /\x1b\[2m\/name/);
-  assert.equal(sidebar.handleMouse(mouse(2, { x: 37 })), undefined);
+  assert.deepEqual(rows().slice(2, 6), named.slice(3, 7), "an unnamed session hides the line");
+  assert(rows().every(line => !line.includes("01234567") && !line.startsWith("Session")));
+  sidebar.setSessionLabel("id");
+  assert.equal(sidebar.render(40)[2], idRow);
+  sidebar.handleMouse(mouse(2, { x: 37 }));
+  sidebar.setSessionLabel("name");
 
   sidebar.setSession({ ...session, id, name });
   sidebar.setSessionLabel("off");
@@ -259,7 +263,7 @@ test("identity mode controls what is shown and copied, but not session details",
   assert(context >= 0);
   sidebar.handleMouse(mouse(context));
   assert.deepEqual(inspected, ["Branch usage"]);
-  assert.deepEqual(copied, [id, name]);
+  assert.deepEqual(copied, [id, name, id]);
   assert.ok(sidebar.sessionDetails().startsWith(`Session ${id} · PID 8421\n`));
   assert.match(sidebar.sessionDetails(), /Title: Slate 的会话标题/);
 });
@@ -289,7 +293,7 @@ test("long titles stay bounded, copy without ellipsis, and refresh on same-sessi
   sidebar.setSession({ ...session, name: " \n\x1b[2J" });
   sidebar.handleMouse(mouse(2, { width: 28 }));
   assert.deepEqual(copied, [name, name, "改名后的会话"], "the renamed title stays clickable until its replacement paints");
-  assert.match(plain(sidebar.render(28))[2]!, /^Session/);
+  assert.match(plain(sidebar.render(28))[2]!, /^sonnet-4\.6/, "an empty title hides the line");
   assert.equal(sidebar.handleMouse(mouse(2, { width: 28 })), undefined, "an empty title has no stale copy hit");
   assert.deepEqual(copied, [name, name, "改名后的会话"]);
 });
