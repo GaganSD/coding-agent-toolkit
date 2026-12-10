@@ -92,9 +92,8 @@ export function parseExaSearchText(text: string): SearchResultDetail[] {
 	let group: ExaGroup | undefined;
 	let inHighlights = false;
 
-	const lines = text.split("\n");
-	for (const [index, rawLine] of lines.entries()) {
-		const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+	const lines = text.split(/\r?\n/u);
+	for (const [index, line] of lines.entries()) {
 		if (line.trim().length === 0 || line.trim() === "---") {
 			const next = lines[index + 1] ?? "";
 			const afterNext = lines[index + 2] ?? "";
