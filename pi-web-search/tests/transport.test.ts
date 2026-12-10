@@ -32,22 +32,6 @@ test("a parent timeout is reported as timeout, not as a user abort", async () =>
 
 // --- http: bounded response body --------------------------------------------
 
-test("postJson rejects a response body over the byte cap", async () => {
-	await assert.rejects(
-		postJson("https://x.test", {
-			body: {},
-			maxResponseBytes: 8,
-			fetchImpl: () =>
-				Promise.resolve(fakeResponse("0123456789")),
-		}),
-		(error: unknown) => {
-			assert.equal((error as { code: string }).code, "parse_error");
-			assert.match((error as Error).message, /byte response cap/);
-			return true;
-		},
-	);
-});
-
 test("postJson caps streamed bytes and cancels an oversized body before EOF", async () => {
 	let cancelled = false;
 	const body = new ReadableStream<Uint8Array>({

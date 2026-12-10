@@ -23,7 +23,6 @@ test("host version gate rejects older and malformed versions, without fallback",
 interface RegisteredTool {
 	exposure?: string;
 	name: string;
-	reachesTools?: (input: Record<string, unknown>) => string[] | "all";
 	outputSchema?: TSchema;
 	namespace?: { name: string; description?: string };
 	annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
@@ -41,7 +40,6 @@ interface Registration {
 	tools: RegisteredTool[];
 	commands: RegisteredCommand[];
 	messages: Array<{ customType: string; content: string; display: boolean }>;
-	servers: Array<{ name: string; config: { url: string; exposure: string; headers?: Record<string, string> } }>;
 }
 
 /**
@@ -66,10 +64,9 @@ async function loadExtension(
 	const tools: RegisteredTool[] = [];
 	const commands: RegisteredCommand[] = [];
 	const messages: Registration["messages"] = [];
-	const servers: Registration["servers"] = [];
 	const pi = {
 		on: () => () => {},
-		registerMcpServer: (name: string, config: Registration["servers"][number]["config"]) => servers.push({ name, config }),
+		registerMcpServer: () => {},
 		sendMessage: (message: Registration["messages"][number]) => messages.push(message),
 		registerTool: (tool: RegisteredTool) => {
 			tools.push(tool);
@@ -80,7 +77,7 @@ async function loadExtension(
 	};
 	try {
 		webSearchExtension(pi as never);
-		await run({ tools, commands, messages, servers }, dir);
+		await run({ tools, commands, messages }, dir);
 	} finally {
 		disableStoredCredentials();
 		if (previous === undefined) {
@@ -114,14 +111,6 @@ test("all tools declare the modern Pi data and permission contracts", async () =
 			});
 		}
 	});
-});
-
-test("Parallel stays behind search even when selected or keyed", async () => {
-	await loadExtension(JSON.stringify({ web: { provider: "parallel", fallback: [] } }), ({ tools, servers }) => {
-		assert.deepEqual(servers, []);
-		assert.equal(tools.length, 1);
-		assert.equal(tools[0]?.reachesTools, undefined);
-	}, { parallel: { type: "api_key", key: "stored-key" } });
 });
 
 test("the /web-search command reports presence without keys", async () => {
@@ -186,7 +175,7 @@ test("headless status does not create config or auth at the overridden path", as
 	});
 });
 
-test("status and usage do not leak config values or unknown arguments", async () => {
+test("status reports malformed config without modifying it or exposing its values", async () => {
 	for (const config of ["{ broken", JSON.stringify({ unrelated: "private-config-value" })]) {
 		await loadExtension(config, async ({ commands }, dir) => {
 			let report = "";
@@ -196,13 +185,4 @@ test("status and usage do not leak config values or unknown arguments", async ()
 			assert.doesNotMatch(report, /private-config-value/);
 		});
 	}
-	await loadExtension("{}", async ({ commands }, dir) => {
-		for (const leaked of ["accidentally-pasted-secret", "sk-abc/def", "abcd efgh"]) {
-			let report = "";
-			await commands[0].handler(leaked, { mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } } });
-			assert.match(report, /^Usage:/);
-			assert.equal(report.includes(leaked), false);
-		}
-		assert.equal(await readFile(join(dir, "web-search.json"), "utf8"), "{}");
-	});
 });

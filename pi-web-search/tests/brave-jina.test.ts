@@ -7,7 +7,7 @@ import { braveApiKey, disableStoredCredentials, enableStoredCredentials, resolve
 import { applyConfig, parseWebSearchConfig } from "../src/providers/config.ts";
 import { BRAVE_SEARCH_URL, braveSearch } from "../src/providers/brave.ts";
 import { JINA_READER_URL, jinaFetch } from "../src/providers/jina.ts";
-import { listRunnableProviders, providerAvailability, resolveProviderChain, type SearchRequest } from "../src/providers/index.ts";
+import { runParallelSearch, runSearch, type SearchRequest } from "../src/providers/index.ts";
 import type { FetchLike, RequestInitLike } from "../src/providers/http.ts";
 import { providerError } from "../src/providers/types.ts";
 
@@ -176,16 +176,37 @@ test("Brave search and Jina extraction run concurrently with compact independent
 	});
 });
 
-test("only Brave joins search routing; keyless defaults and code-family isolation remain unchanged", async () => {
+test("unkeyed web search falls back to Parallel; a Brave key adds web evidence only", async () => {
 	await withKey(undefined, async () => {
-		const settings = applyConfig("fixture", {});
-		assert.equal(providerAvailability().brave, false);
-		assert.deepEqual(resolveProviderChain(settings), ["exa", "parallel"]);
-		assert.equal(listRunnableProviders(settings).includes("brave"), false);
+		const calls: string[] = [];
+		const hit = (kind: "parallel" | "brave" | "grep") => async () => {
+			calls.push(kind);
+			return { text: "", providerKind: kind, searchResults: [{ url: `https://${kind}.example/doc`, citedText: kind }] };
+		};
+		const transports = { parallel: hit("parallel"), brave: hit("brave"), grep: hit("grep") };
+		const req = request({ settings: applyConfig("fixture", {}) });
+		const fallback = await runSearch(req, { transports: {
+			...transports, exa: async () => { throw providerError("network_error", "offline Exa fixture"); },
+		} });
+		assert.equal(fallback.searchResults?.[0].url, "https://parallel.example/doc");
+		assert.deepEqual(calls, ["parallel"]);
+
+		calls.length = 0;
+		const unkeyed = await runParallelSearch(req, { family: "web", transports });
+		assert.deepEqual(unkeyed.searchResults?.map(({ url }) => url), ["https://parallel.example/doc"]);
+		assert.deepEqual(calls, ["parallel"]);
+
 		process.env.BRAVE_API_KEY = "key";
-		assert.equal(listRunnableProviders(settings, providerAvailability("web"), "web").includes("brave"), true);
-		assert.equal(listRunnableProviders(settings, providerAvailability("code"), "code").includes("brave"), false);
-		assert.equal(parseWebSearchConfig({ web: { provider: "brave" } }, "fixture").status, "ok");
-		assert.equal(parseWebSearchConfig({ web: { provider: "jina" } }, "fixture").status, "invalid");
+		const web = await runParallelSearch(req, { family: "web", transports });
+		assert.ok(web.searchResults?.some(({ url }) => url === "https://brave.example/doc"));
+		calls.length = 0;
+		const code = await runParallelSearch(req, { family: "code", transports });
+		assert.deepEqual(code.searchResults?.map(({ url }) => url), ["https://grep.example/doc"]);
+		assert.deepEqual(calls, ["grep"]);
 	});
+});
+
+test("Brave is configurable as a web source but Jina is extraction-only", () => {
+	assert.equal(parseWebSearchConfig({ web: { provider: "brave" } }, "fixture").status, "ok");
+	assert.equal(parseWebSearchConfig({ web: { provider: "jina" } }, "fixture").status, "invalid");
 });

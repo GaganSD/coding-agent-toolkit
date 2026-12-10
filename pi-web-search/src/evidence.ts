@@ -3,8 +3,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { EvidenceProvider, SearchResultDetail, StreamResult } from "./providers/types.ts";
 
 /** Idle expiry: successful reads slide it forward, never past the maximum lifetime. */
-export const EVIDENCE_TTL_MS = 10 * 60_000;
-export const EVIDENCE_MAX_LIFETIME_MS = 60 * 60_000;
+const EVIDENCE_TTL_MS = 10 * 60_000;
+const EVIDENCE_MAX_LIFETIME_MS = 60 * 60_000;
 const MAX_ENTRIES = 32;
 const MAX_BYTES = 8 * 1024 * 1024;
 const ENTRY_CHARS = 256_000;

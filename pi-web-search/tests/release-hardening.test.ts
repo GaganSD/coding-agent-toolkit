@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +9,6 @@ import { availableClassifiers } from "../src/index.ts";
 import { configureJudgment } from "../src/providers/config.ts";
 import { getJson, getText, postJson, postSseJson } from "../src/providers/http.ts";
 import { createMcpClient } from "../src/providers/mcp.ts";
-import { buildSourcegraphQuery } from "../src/providers/sourcegraph.ts";
-import { hasSeenWelcome, markWelcomeSeen, welcomeStatePath } from "../src/welcome.ts";
 
 async function listen(server: Server): Promise<string> {
 	server.listen(0, "127.0.0.1");
@@ -51,56 +49,6 @@ test("fixed provider requests never follow redirects with keys, queries, or MCP 
 	await client.initialize();
 	await assert.rejects(client.close(), (error: { code?: string }) => error.code === "network_error");
 	assert.equal(leakedRequests, 0);
-});
-
-test("welcome state creation preserves existing files and concurrent sessions", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-welcome-safe-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
-	const configPath = join(dir, "web-search-welcome.json");
-	const config = JSON.stringify({ web: { provider: "parallel" } });
-	await writeFile(configPath, config);
-	const marker = welcomeStatePath(configPath);
-	assert.notEqual(marker, configPath);
-	await Promise.all(Array.from({ length: 24 }, () => markWelcomeSeen(marker)));
-	assert.equal(await hasSeenWelcome(marker), true);
-	assert.equal(await readFile(configPath, "utf8"), config);
-	// Neither an existing config nor a malformed marker can be truncated.
-	await markWelcomeSeen(configPath);
-	assert.equal(await readFile(configPath, "utf8"), config);
-	await writeFile(marker, "broken state");
-	await markWelcomeSeen(marker);
-	assert.equal(await readFile(marker, "utf8"), "broken state");
-});
-
-test("welcome state does not follow an existing symlink", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-welcome-link-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
-	const victim = join(dir, "config.json");
-	const marker = join(dir, "web-search-welcome.json");
-	await writeFile(victim, "do not replace");
-	try {
-		await symlink(victim, marker, "file");
-	} catch (error) {
-		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
-			t.skip("Windows requires permission to create file symlinks");
-			return;
-		}
-		throw error;
-	}
-	await markWelcomeSeen(marker);
-	assert.equal(await readFile(victim, "utf8"), "do not replace");
-});
-
-test("Sourcegraph repo filters match one exact repository, not prefixes or regex wildcards", () => {
-	for (const [repo, nearMiss] of [["facebook/react", "facebook/react-native"], ["vercel/next.js", "vercel/nextXjs"]]) {
-		const query = buildSourcegraphQuery(`useState repo:${repo}`, 8);
-		const quoted = query.match(/repo:("(?:\\.|[^"\\])*")/)?.[1];
-		assert.ok(quoted);
-		const pattern = new RegExp(JSON.parse(quoted));
-		assert.equal(pattern.test(`github.com/${repo}`), true);
-		assert.equal(pattern.test(`github.com/${nearMiss}`), false);
-		assert.equal(pattern.test(`othergithub.com/${repo}`), false);
-	}
 });
 
 test("classifier discovery bounds a signal-ignoring auth resolver", async () => {

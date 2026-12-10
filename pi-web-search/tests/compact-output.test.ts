@@ -42,28 +42,34 @@ test("hit refs are one-based, identical in rendered text and structured data", (
 	assert.doesNotMatch(textOf(output), /stored results shown/);
 });
 
-test("budget omission keeps stored-order refs, not visible-array indexes", () => {
-	const huge = `https://example.com/huge?q=${"u".repeat(OUTPUT_BUDGET_CHARS)}`;
+test("oversized citations are omitted whole without renumbering the remaining hits", () => {
+	const first = `https://example.com/too-long-first?q=${"f".repeat(20_000)}`;
+	const middle = `https://example.com/too-long-middle?q=${"m".repeat(OUTPUT_BUDGET_CHARS)}`;
 	const output = formatWebSearchResult({
 		text: "",
 		providerKind: "exa",
 		searchResults: [
+			{ title: "Oversized first", url: first, citedText: "oversized" },
 			{ title: "Keep", url: "https://example.com/keep", citedText: "small" },
-			{ title: "Huge", url: huge, citedText: "payload" },
+			{ title: "Oversized middle", url: middle, citedText: "oversized too" },
 			{ title: "After", url: "https://example.com/after", citedText: "later" },
 		],
+		sources: [{ title: "Duplicate of omitted first hit", url: first }],
 	}, undefined, { resultId, storedCount: 5, storedClipped: false });
 
 	const rendered = textOf(output);
 	const data = output.structuredContent as { searchResults: Array<{ ref?: string; url?: string }>; cursor?: string; more?: boolean };
-	assert.equal(data.searchResults[0].ref, `${resultId}:1`);
-	assert.equal(data.searchResults[1].ref, `${resultId}:3`);
-	assert.equal(data.searchResults.length, 2);
-	assert.equal(output.details.searchResults?.[1].url, huge);
-	assert.match(rendered, new RegExp(`${resultId}:1`));
-	assert.match(rendered, new RegExp(`${resultId}:3`));
-	assert.equal(rendered.includes(huge), false);
-	assert.equal(rendered.includes(`${resultId}:2`), false);
+	assert.deepEqual(data.searchResults.map(({ ref, url }) => [ref, url]), [
+		[`${resultId}:2`, "https://example.com/keep"], [`${resultId}:4`, "https://example.com/after"],
+	]);
+	assert.equal(output.details.searchResults?.[0].url, first);
+	assert.equal(output.details.searchResults?.[2].url, middle);
+	assert.match(rendered, new RegExp(`${resultId}:2`));
+	assert.match(rendered, new RegExp(`${resultId}:4`));
+	for (const contents of [rendered, JSON.stringify(data)]) {
+		assert.doesNotMatch(contents, /https:\/\/example\.com\/too-long-/);
+		assert.doesNotMatch(contents, new RegExp(`${resultId}:[13]\\b`));
+	}
 	assert.ok(rendered.length <= OUTPUT_BUDGET_CHARS);
 	assert.ok(JSON.stringify(data).length <= OUTPUT_BUDGET_CHARS);
 	assert.match(rendered, /omitted/);
@@ -137,20 +143,6 @@ test("previewEvidence reserves both families and stamps stored indexes when it o
 	assert.match(preview.warnings?.join(" ") ?? "", /search\(\{ref\}\)/);
 });
 
-test("an oversized first URL cannot bypass either output budget", () => {
-	const giant = `https://example.com/${"x".repeat(20_000)}`;
-	const output = formatWebSearchResult({ text: "", providerKind: "exa",
-		searchResults: [{ url: giant, citedText: "oversized" }, { url: "https://example.com/ok", citedText: "useful" }],
-		sources: [{ title: "duplicate citation", url: giant }],
-	}, undefined, { resultId: "stored", storedCount: 2, storedClipped: false });
-	assert.ok(textOf(output).length <= OUTPUT_BUDGET_CHARS);
-	assert.ok(JSON.stringify(output.structuredContent).length <= OUTPUT_BUDGET_CHARS);
-	assert.ok(!textOf(output).includes(giant.slice(0, 200)), "never emit a partial citation URL");
-	assert.ok(textOf(output).includes("stored:2"));
-	assert.match(textOf(output), /omitted/);
-	assert.ok(JSON.stringify(output.structuredContent).includes("useful"));
-});
-
 test("oversized standalone sources are omitted whole, never sliced mid-URL", () => {
 	const url = `https://example.com/${"z".repeat(9000)}`;
 	const output = formatWebSearchResult({ text: "", providerKind: "exa", sources: [{ title: "long", url }] });
@@ -171,18 +163,23 @@ test("source-only records and fixed fields include JSON escaping in their budget
 	}
 });
 
-test("escaped failure envelopes fit without changing error identity or shortening paths", () => {
-	const error = Object.assign(providerError("http_error", "\u0001".repeat(1000), { status: 503 }), {
-		configPath: "\u0001".repeat(20_000),
-	});
-	const output = formatSearchError("search", error);
-	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
-	assert.ok(JSON.stringify(output.structuredContent).length <= OUTPUT_BUDGET_CHARS);
-	assert.equal(output.details.error?.code, "http_error");
-	assert.equal(output.details.error?.status, 503);
-	assert.equal(output.details.error?.configPath, undefined);
-	assert.match(textOf(output), /Truncated/);
-	assert.match(output.details.warnings!.join(" "), /path omitted/);
+test("huge and escape-heavy errors fit without changing their identity or shortening paths", () => {
+	for (const [message, configPath] of [
+		["x".repeat(100_000), undefined],
+		["\u0001".repeat(1000), "\u0001".repeat(20_000)],
+	] as const) {
+		const error = Object.assign(providerError("http_error", message, { status: 503 }), { configPath });
+		const output = formatSearchError("search", error);
+		assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
+		assert.equal(output.isError, true);
+		assert.ok(JSON.stringify(output.structuredContent).length <= OUTPUT_BUDGET_CHARS);
+		assert.ok(textOf(output).length <= OUTPUT_BUDGET_CHARS);
+		assert.equal(output.details.error?.code, "http_error");
+		assert.equal(output.details.error?.status, 503);
+		assert.equal(output.details.error?.configPath, undefined);
+		assert.match(textOf(output), /^search failed \(http_error\):[\s\S]*\[Truncated\]/);
+		if (configPath) assert.match(output.details.warnings!.join(" "), /path omitted/);
+	}
 });
 
 test("mixed-family reservation survives final output packing with stable refs", () => {

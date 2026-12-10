@@ -19,9 +19,9 @@ import type {
 export const EXCERPT_MAX_CHARS = PREVIEW_PASSAGE_CHARS;
 
 /** Rich renderer details are bounded separately; model-visible search snippets use EXCERPT_MAX_CHARS. */
-export const STRUCTURED_EXCERPT_MAX_CHARS = 4_000;
-export const STRUCTURED_EXCERPT_TOTAL_CHARS = 12_000;
-export const PROVIDER_TEXT_MAX_CHARS = 8_000;
+const STRUCTURED_EXCERPT_MAX_CHARS = 4_000;
+const STRUCTURED_EXCERPT_TOTAL_CHARS = 12_000;
+const PROVIDER_TEXT_MAX_CHARS = 8_000;
 /** Conservative character budget for ordinary model text. No tokenizer dependency. */
 export const OUTPUT_BUDGET_CHARS = 8_000;
 export const CLIP_MARKER = "…";

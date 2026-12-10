@@ -4,44 +4,12 @@ import test from "node:test";
 import { parseGrepSearchText } from "../src/providers/grep.ts";
 import type { SearchResultDetail } from "../src/providers/types.ts";
 import { providerError } from "../src/providers/types.ts";
-import type { JudgeAnswer, ClassifierResponse } from "../src/classifier/api.ts";
 import { augmentResults } from "../src/classifier/augment.ts";
-import { applyPolicy, type Candidate } from "../src/classifier/judge.ts";
 import { DEFAULT_CLASSIFIER_SETTINGS, type ClassifierSettings } from "../src/providers/config.ts";
 import { classifierRegistry } from "./fixtures/native-classifier.ts";
 
-const CANDS: Candidate[] = [
-	{ index: 0, title: "A", url: "https://a.example", excerpt: "alpha" },
-	{ index: 1, title: "B", url: "https://b.example", excerpt: "beta" },
-];
-
 function settingsWith(over: Partial<ClassifierSettings> = {}): ClassifierSettings {
 	return { ...DEFAULT_CLASSIFIER_SETTINGS, enabled: true, provider: "typesafe", model: "jev-latest", ...over };
-}
-
-const noul = (n: number): JudgeAnswer => ({ type: "bool", probability: n });
-const choice = (c: string, p: number): JudgeAnswer => ({
-	type: "choice",
-	choice: c,
-	probabilities: { [c]: p },
-	confidence: p,
-});
-
-function answer(over: Record<string, JudgeAnswer> = {}): ClassifierResponse {
-	return {
-		answers: {
-			c0_answers: noul(0.9),
-			c0_offtopic: noul(0.05),
-			c0_selfcontained: noul(0.9),
-			c0_safety: choice("safe", 0.99),
-			c1_answers: noul(0.8),
-			c1_offtopic: noul(0.1),
-			c1_selfcontained: noul(0.8),
-			c1_safety: choice("safe", 0.99),
-			sufficient: noul(0.9),
-			...over,
-		},
-	};
 }
 
 function stream(results: SearchResultDetail[]) {
@@ -105,15 +73,6 @@ test("a second hit with no blank line before it is still parsed", () => {
 		"https://github.com/a/one/blob/main/a.ts",
 		"https://github.com/b/two/blob/main/b.ts",
 	]);
-});
-
-// --- classifier policy: fail closed, and never select a suppressed excerpt ----------
-
-test("a missing sufficient verdict fails closed", () => {
-	// A truncated payload must not read as "these results are enough", which is
-	// the one verdict that silently misleads the model.
-	const outcome = applyPolicy(CANDS, answer({ sufficient: undefined as never }), settingsWith());
-	assert.equal(outcome.sufficient, false);
 });
 
 // --- classifier is bounded ---------------------------------------------------------

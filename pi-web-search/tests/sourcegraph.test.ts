@@ -3,28 +3,39 @@ import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
 import { type FetchLike } from "../src/providers/http.ts";
-import {
-	buildSourcegraphQuery,
-	parseSourcegraphStream,
-	sourcegraphSearch,
-	toSourcegraphRepo,
-} from "../src/providers/sourcegraph.ts";
+import { sourcegraphSearch } from "../src/providers/sourcegraph.ts";
 
-test("owner/name repos are scoped to github.com on Sourcegraph", () => {
-	assert.equal(toSourcegraphRepo("facebook/react"), "github.com/facebook/react");
-	assert.equal(toSourcegraphRepo("vercel/next.js"), "github.com/vercel/next.js");
-	assert.equal(toSourcegraphRepo("github.com/vercel/next.js"), "github.com/vercel/next.js");
-	assert.equal(
-		buildSourcegraphQuery("useState( repo:acme/thing language:TypeScript", 5),
-		String.raw`useState( repo:"^github\\.com/acme/thing$" lang:TypeScript count:5`,
-	);
-	assert.equal(
-		buildSourcegraphQuery('foo language:"Protocol Buffer"', 8),
-		'foo lang:"Protocol Buffer" count:8',
-	);
+const settings = applyConfig("/unused.json", { maxResults: 5 });
+
+test("Sourcegraph sends an exact repository filter alongside the literal, language and result limit", async () => {
+	for (const [repo, nearMiss] of [
+		["facebook/react", "facebook/react-native"],
+		["vercel/next.js", "vercel/nextXjs"],
+		["github.com/vercel/next.js", "vercel/nextXjs"],
+	]) {
+		const queries: Array<string | null> = [];
+		await sourcegraphSearch({ query: `useState( repo:${repo} language:"Protocol Buffer"`, settings }, {
+			fetchImpl: async (url) => {
+				queries.push(new URL(url).searchParams.get("q"));
+				return new Response("event: done\ndata: {}\n\n");
+			},
+		});
+		const [sent] = queries;
+		assert.ok(sent);
+		assert.match(sent, /^useState\( /);
+		assert.match(sent, /\blang:"Protocol Buffer"/);
+		assert.match(sent, /\bcount:5\b/);
+		const quoted = sent.match(/repo:("(?:\\.|[^"\\])*")/)?.[1];
+		assert.ok(quoted);
+		const pattern = new RegExp(JSON.parse(quoted));
+		const slug = repo.replace(/^github\.com\//, "");
+		assert.ok(pattern.test(`github.com/${slug}`));
+		assert.ok(!pattern.test(`github.com/${nearMiss}`));
+		assert.ok(!pattern.test(`othergithub.com/${slug}`));
+	}
 });
 
-test("Sourcegraph stream matches become public file hits", () => {
+test("Sourcegraph stream matches become public file hits", async () => {
 	const body = [
 		"event: matches",
 		`data: ${JSON.stringify([{
@@ -39,25 +50,21 @@ test("Sourcegraph stream matches become public file hits", () => {
 		"data: {}",
 		"",
 	].join("\n");
-	const parsed = parseSourcegraphStream(body, 8);
-	assert.equal(parsed.results.length, 1);
-	assert.equal(parsed.results[0].title, "vercel/next.js/packages/next/index.ts");
+	const result = await sourcegraphSearch({ query: "useState(", settings }, { fetchImpl: async () => new Response(body) });
+	const hits = result.searchResults!;
+	assert.equal(hits.length, 1);
+	assert.equal(hits[0].title, "vercel/next.js/packages/next/index.ts");
 	assert.equal(
-		parsed.results[0].url,
+		hits[0].url,
 		"https://github.com/vercel/next.js/blob/abc/packages/next/index.ts",
 	);
-	assert.match(parsed.results[0].citedText ?? "", /useState/);
+	assert.match(hits[0].citedText ?? "", /useState/);
 });
 
-test("malformed Sourcegraph matches are a parse error, not an empty success", () => {
-	const parsed = parseSourcegraphStream([
-		"event: matches",
-		"data: not-json",
-		"",
-	].join("\n"), 8);
-	assert.equal(parsed.results.length, 0);
-	assert.equal(parsed.fatalCode, "parse_error");
-	assert.match(parsed.fatal ?? "", /JSON array/);
+test("malformed Sourcegraph matches are a parse error, not an empty success", async () => {
+	await assert.rejects(sourcegraphSearch({ query: "useState(", settings }, {
+		fetchImpl: async () => new Response("event: matches\ndata: not-json\n\n"),
+	}), { code: "parse_error", message: /JSON array/ });
 });
 
 test("a Sourcegraph error after matches keeps the hits and warns", async () => {
@@ -79,13 +86,11 @@ test("a Sourcegraph error after matches keeps the hits and warns", async () => {
 });
 
 test("Sourcegraph alerts are warnings; fatal errors stay retryable", async () => {
-	const alert = parseSourcegraphStream([
-		"event: alert",
-		`data: ${JSON.stringify({ title: "No repositories found", description: "try another repo" })}`,
-		"",
-	].join("\n"), 8);
-	assert.equal(alert.results.length, 0);
-	assert.match(alert.warnings.join(" "), /No repositories found/);
+	const alert = await sourcegraphSearch({ query: "useState(", settings }, {
+		fetchImpl: async () => new Response('event: alert\ndata: {"title":"No repositories found","description":"try another repo"}\n\n'),
+	});
+	assert.equal(alert.searchResults?.length, 0);
+	assert.match(alert.warnings?.join(" ") ?? "", /No repositories found/);
 
 	const fetchImpl: FetchLike = async () => new Response(
 		["event: error", `data: ${JSON.stringify({ message: "shard failed" })}`, ""].join("\n"),

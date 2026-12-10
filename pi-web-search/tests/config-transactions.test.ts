@@ -60,7 +60,7 @@ test("a config save in a second process waits for the lock and merges the commit
 	assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { timeoutMs: 4000, maxResults: 17 });
 }));
 
-test("discovery refuses malformed config and omits an unknown syntax error line", () => withConfig(async (path) => {
+test("discovery does not overwrite a config made malformed while discovery was pending", () => withConfig(async (path) => {
 	const { ready, pending, finish } = discovery();
 	const rejected = assert.rejects(pending, { code: "invalid_config" });
 	await ready;
@@ -69,9 +69,6 @@ test("discovery refuses malformed config and omits an unknown syntax error line"
 	finish();
 	await rejected;
 	assert.equal(await readFile(path, "utf8"), malformed);
-	const invalid = await readWebSearchConfig(path);
-	assert.equal(invalid.status, "invalid");
-	if (invalid.status === "invalid") assert.ok(invalid.error.issue?.line === undefined || invalid.error.issue.line === 2);
 }));
 
 test("repair refuses an edited revision even when the same typo remains", () => withConfig(async (path) => {

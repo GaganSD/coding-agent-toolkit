@@ -30,7 +30,9 @@ test("offline provider integration", async (t) => {
 		await t.test("citations and paginated refs resolve to exact source evidence without egress", async () => {
 			writeFileSync(config, JSON.stringify({ web: { provider: "exa", fallback: [] } }));
 			const query = "exact citation";
-			const evidence = evidenceFor("exact-citation", 0, "fact", "exa");
+			const evidence = evidenceFor("exact-citation", 0, "fact", "exa").map((item, index) => ({
+				...item, text: `Source ${index + 1} evidence. `.repeat(360) + `End of source ${index + 1}.`,
+			}));
 			const fixtures = [{ transport: "exa" as const, evidence, query }];
 			replay.use(fixtures);
 			const result = await run({ query });
@@ -43,7 +45,9 @@ test("offline provider integration", async (t) => {
 			replay.use([]);
 			let cursor: string | undefined;
 			let offset = 0;
+			let pages = 0;
 			do {
+				pages++;
 				const page = await run({ ref: hit.ref, ...(cursor ? { cursor } : {}) });
 				replay.assertClean();
 				const cited = page.details.searchResults?.[0]?.citedText;
@@ -55,7 +59,8 @@ test("offline provider integration", async (t) => {
 				offset += cited.length;
 				cursor = page.details.cursor;
 			} while (cursor);
-			assert.ok(offset > (hit.citedText?.length ?? 0));
+			assert.ok(pages > 1, "the long citation must exercise continuation");
+			assert.equal(offset, source.text.length, "the cursor chain returns the complete passage");
 			assert.equal(replay.attempts.length, 0);
 		});
 	} finally {

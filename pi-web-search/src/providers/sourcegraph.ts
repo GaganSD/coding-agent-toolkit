@@ -45,7 +45,7 @@ export async function sourcegraphSearch(
 	};
 }
 
-export function buildSourcegraphQuery(raw: string, maxResults: number): string {
+function buildSourcegraphQuery(raw: string, maxResults: number): string {
 	const parsed = parseCodeQuery(raw);
 	const parts = [parsed.literal];
 	if (parsed.repo !== undefined) {
@@ -59,11 +59,11 @@ export function buildSourcegraphQuery(raw: string, maxResults: number): string {
 	return parts.filter((part) => part.length > 0).join(" ");
 }
 
-export function quoteSourcegraphToken(value: string): string {
+function quoteSourcegraphToken(value: string): string {
 	return /^[A-Za-z0-9_./+-]+$/.test(value) ? value : `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-export function toSourcegraphRepo(repo: string): string {
+function toSourcegraphRepo(repo: string): string {
 	const trimmed = repo.replace(/^\/+/, "");
 	if (/^(github\.com|gitlab\.com|bitbucket\.org)\//.test(trimmed)) {
 		return trimmed;
@@ -71,7 +71,7 @@ export function toSourcegraphRepo(repo: string): string {
 	return /^[^/]+\/[^/]+$/.test(trimmed) ? `github.com/${trimmed}` : trimmed;
 }
 
-export function parseSourcegraphStream(
+function parseSourcegraphStream(
 	text: string,
 	maxResults: number,
 ): { results: SearchResultDetail[]; warnings: string[]; fatal?: string; fatalCode?: "tool_error" | "parse_error" } {

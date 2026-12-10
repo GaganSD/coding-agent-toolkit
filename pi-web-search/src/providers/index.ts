@@ -80,7 +80,7 @@ export function providerAvailability(family?: ProviderFamily): Record<ProviderKi
  * Providers that will actually run. `family` confines the set; without it
  * every available source is eligible. Config order wins, then family defaults.
  */
-export function listRunnableProviders(
+function listRunnableProviders(
 	settings: ResolvedSettings,
 	availability: Partial<Record<ProviderKind, boolean>> | undefined = undefined,
 	family?: ProviderFamily,
@@ -108,7 +108,7 @@ export function listRunnableProviders(
  * usable provider in that family; otherwise the family default is used, so
  * routing to `code` still works for an operator who only ever configured `exa`.
  */
-export function resolveProviderChain(
+function resolveProviderChain(
 	settings: ResolvedSettings,
 	availability: Partial<Record<ProviderKind, boolean>> | undefined = undefined,
 	family: ProviderFamily = "web",

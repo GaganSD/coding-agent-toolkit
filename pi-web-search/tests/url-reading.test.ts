@@ -9,7 +9,7 @@ import { jinaFetch } from "../src/providers/jina.ts";
 import type { SearchRequest } from "../src/providers/index.ts";
 import { readUrls, type UrlReaderOptions } from "../src/read/index.ts";
 import { cleanMarkdown, documentFromPage } from "../src/read/document.ts";
-import { fetchPinnedPage, MAX_BODY_BYTES, PAGE_ACCEPT, pinnedRequestOptions, type PageTransport } from "../src/read/http.ts";
+import { fetchPinnedPage, MAX_BODY_BYTES, pinnedRequestOptions, type PageTransport } from "../src/read/http.ts";
 import { search } from "../src/search.ts";
 import { acquireExtractionSlot } from "../src/read/worker-queue.ts";
 import { OUTPUT_BUDGET_CHARS } from "../src/format.ts";
@@ -56,7 +56,9 @@ test("URL tool reads Markdown and an HTML article locally with one Accept header
 	<a href="https://links.example/b">Anchor label</a><a href="/relative/page">Relative label</a><a href="#fragment">Fragment label</a><img src="https://images.example/b.png"><script>script text</script>
 	</article></body></html>`;
 	const fixture = replay(async (url, _ip, headers) => {
-		assert.equal(headers.Accept, PAGE_ACCEPT);
+		const accept = new Headers(headers).get("accept");
+		assert.match(accept ?? "", /^text\/markdown(?:[,;]|$)/);
+		assert.match(accept ?? "", /\btext\/html\b/);
 		if (url.pathname === "/markdown") return response(markdown, "text/markdown; charset=utf-8");
 		assert.equal(url.pathname, "/article");
 		return response(html, "text/html");

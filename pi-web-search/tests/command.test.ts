@@ -77,9 +77,8 @@ test("the registered command completes only status", () => withCommand(async ({ 
 	const values = (prefix: string) => getArgumentCompletions(prefix).map(({ value }) => value);
 	assert.deepEqual(values(""), ["status"]);
 	assert.deepEqual(values("sta"), ["status"]);
-	for (const prefix of ["pro", "provider ", "classifier ", "on", "off", "status "]) {
-		assert.deepEqual(values(prefix), []);
-	}
+	assert.deepEqual(values("unknown"), []);
+	assert.deepEqual(values("status "), []);
 }));
 
 test("the default command opens the panel on the first setting every time", async () => {
@@ -100,31 +99,22 @@ test("the default command opens the panel on the first setting every time", asyn
 	});
 });
 
-test("a remove argument is usage and does not change auth.json", async () => {
-	await withCommand(async ({ handler, dir, messages }) => {
-		await handler("provider parallel remove", {
-			hasUI: false,
-			ui: { notify: () => { throw new Error("headless"); } },
-		});
-		const auth = JSON.parse(await readFile(join(dir, "auth.json"), "utf8"));
-		assert.deepEqual(auth.parallel, { type: "api_key", key: "keep-parallel" });
-		assert.match(messages[0]?.content ?? "", /^Usage: \/web-search/);
-	}, { parallel: { type: "api_key", key: "keep-parallel" } });
-});
-
-test("a pasted key is neither echoed nor stored as a command argument", async () => {
+test("unknown command arguments are redacted and leave config and auth untouched", async () => {
+	const stored = { parallel: { type: "api_key", key: "keep-parallel" } };
 	await withCommand(async ({ handler, dir }) => {
-		for (const args of ["pasted-secret", "provider exa pasted-secret"]) {
+		const secrets = ["pasted-secret", "sk-abc/def", "abcd efgh"];
+		for (const [args, secret] of [...secrets.map((secret) => [secret, secret]), ["status status-secret", "status-secret"]]) {
 			let report = "";
 			await handler(args, {
 				mode: "tui", hasUI: true,
 				ui: { notify: (message) => { report = message; } },
 			});
 			assert.match(report, /^Usage: \/web-search/);
-			assert.doesNotMatch(report, /pasted-secret/);
-			assert.deepEqual(JSON.parse(await readFile(join(dir, "auth.json"), "utf8")), {});
+			assert.ok(!report.includes(secret));
+			assert.equal(await readFile(join(dir, "auth.json"), "utf8"), JSON.stringify(stored));
+			await assert.rejects(readFile(join(dir, "web-search.json")), { code: "ENOENT" });
 		}
-	});
+	}, stored);
 });
 
 test("status and the default command have the concise print summary", async () => {
@@ -143,16 +133,11 @@ test("status and the default command have the concise print summary", async () =
 	});
 });
 
-test("status reports Off and removed subcommands do not write settings", () => withCommand(async ({ handler, dir, messages }) => {
+test("status reports a disabled search tool without changing its settings", () => withCommand(async ({ handler, dir, messages }) => {
 	const path = join(dir, "web-search.json");
 	const config = '{"enabled":false,"classifier":{"enabled":true}}';
-	const ctx: CommandCtx = { hasUI: false, ui: { notify: () => assert.fail("headless") } };
 	await writeFile(path, config);
-	await handler("status", ctx);
+	await handler("status", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
 	assert.match(messages.at(-1)?.content ?? "", /Search tool\s+Off/);
-	for (const args of ["on", "off", "provider", "provider brave", "classifier", "classifier none", "classifier opencode/jev-1.13", "status extra"]) {
-		await handler(args, ctx);
-		assert.match(messages.at(-1)?.content ?? "", /^Usage: \/web-search \[status\]/);
-		assert.equal(await readFile(path, "utf8"), config);
-	}
+	assert.equal(await readFile(path, "utf8"), config);
 }));

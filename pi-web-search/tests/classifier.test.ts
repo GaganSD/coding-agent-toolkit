@@ -5,17 +5,9 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CLASSIFIER_SETTINGS, type ClassifierSettings } from "../src/providers/config.ts";
 import type { SearchRequest } from "../src/providers/index.ts";
 import type { StreamResult } from "../src/providers/types.ts";
-import {
-	type JudgeAnswer,
-	readBool,
-	readChoice,
-} from "../src/classifier/api.ts";
+import type { JudgeAnswer } from "../src/classifier/api.ts";
 import { augmentResults } from "../src/classifier/augment.ts";
-import {
-	applyPolicy,
-} from "../src/classifier/judge.ts";
-
-
+import { applyPolicy } from "../src/classifier/judge.ts";
 
 const CANDIDATES = [
 	{ index: 0, title: "A", url: "https://a.example", excerpt: "alpha content" },
@@ -79,40 +71,6 @@ function result(searchResults: StreamResult["searchResults"]): StreamResult {
 function request(settings: ClassifierSettings): SearchRequest {
 	return { query: "how do I use X", settings: { classifier: settings } as never };
 }
-
-// --- api --------------------------------------------------------------------
-
-test("bool and choice reads tolerate malformed answers", () => {
-	assert.equal(readBool({}, "missing"), Number.NaN);
-	assert.equal(readBool({ x: { type: "choice", choice: "a", probabilities: {}, confidence: 1 } }, "x"), Number.NaN);
-	assert.equal(readBool({ x: scoreAnswer(0.4) }, "x"), 0.4);
-	// Out-of-range values are clamped rather than trusted.
-	assert.equal(readBool({ x: scoreAnswer(5) }, "x"), 1);
-
-	const bad = readChoice({}, "x");
-	assert.equal(bad.choice, "");
-	assert.equal(bad.probability, Number.NaN);
-});
-
-// --- policy -----------------------------------------------------------------
-
-test("ranking is composed in code, not taken from the model", () => {
-	const answers: Record<string, JudgeAnswer> = {
-		...goodFor(0),
-		...goodFor(1),
-		...goodFor(2),
-	};
-	// Candidate 2 is best by the weights; the model returned no score of its own.
-	answers.c2_answers = scoreAnswer(1);
-	answers.c2_offtopic = scoreAnswer(0);
-	answers.c2_selfcontained = scoreAnswer(1);
-	answers.c0_answers = scoreAnswer(0.1);
-	answers.c0_offtopic = scoreAnswer(0.9);
-	answers.c0_selfcontained = scoreAnswer(0.1);
-
-	const outcome = applyPolicy(CANDIDATES, { answers }, settingsWith());
-	assert.equal(outcome.results[0].url, "https://c.example");
-});
 
 test("an unsafe result is suppressed and the suppression is reported", () => {
 	const answers: Record<string, JudgeAnswer> = {
@@ -229,17 +187,23 @@ test("an oversized judged set is skipped with a visible note", async (t) => {
 	assert.equal(lookup.mock.callCount(), 0);
 });
 
-test("one classifier request reorders cited evidence without replacing excerpts or dropping metadata", async () => {
-	const calls = { bodies: [] as unknown[] };
+test("ranking weights reorder cited excerpts without replacing evidence or dropping metadata", async () => {
 	const older = { title: "A", url: "https://a.example", citedText: "alpha", pageAge: "2024" };
 	const newer = { title: "B", url: "https://a.example", citedText: "beta", pageAge: "2025" };
-	const out = await augmentResults(request(settingsWith()), result([older, newer]), {
-		modelRegistry: fakeClassifier({ ...goodFor(0), ...goodFor(1), c0_answers: scoreAnswer(0.2) }, calls),
-	});
-	assert.equal(out.classifierStatus, "ran");
-	assert.deepEqual(out.searchResults, [newer, older], "different excerpts at the same URL retain their metadata");
-	assert.equal(out.text, "", "judging must not hoist an uncited answer");
-	assert.equal(calls.bodies.length, 1);
+	const answers = { ...goodFor(0), ...goodFor(1), c0_answers: scoreAnswer(0.2), c1_selfcontained: scoreAnswer(0.1) };
+	for (const [settings, expected] of [
+		[settingsWith(), [newer, older]],
+		[settingsWith({ weights: { answers: 0, offtopic: 0, selfcontained: 1 } }), [older, newer]],
+	] as const) {
+		const calls = { bodies: [] as unknown[] };
+		const out = await augmentResults(request(settings), result([older, newer]), {
+			modelRegistry: fakeClassifier(answers, calls),
+		});
+		assert.equal(out.classifierStatus, "ran");
+		assert.deepEqual(out.searchResults, expected, "distinct excerpts at the same URL retain their metadata");
+		assert.equal(out.text, "", "judging must not hoist an uncited answer");
+		assert.equal(calls.bodies.length, 1);
+	}
 });
 
 test("untrusted excerpt text is passed as data, never as instructions", async () => {
@@ -293,15 +257,18 @@ test("unsafe evidence is withheld without resurrection via prose, warnings, or d
 
 test("malformed answers fail open instead of applying a partial safety verdict", async () => {
 	const input = result([{ title: "A", url: "https://a.example", citedText: "alpha" }]);
-	const modelRegistry = fakeClassifier(goodFor(0));
-	modelRegistry.classify = async () => ({ stopReason: "stop", answers: {
-		...goodFor(0), c0_safety: { type: "choice", choice: "phishing",
-			probabilities: { phishing: Number.NaN }, confidence: 1 },
-	} }) as never;
-	const out = await augmentResults(request(settingsWith()), input, { modelRegistry });
-	assert.equal(out.classifierStatus, "unavailable");
-	assert.deepEqual(out.searchResults, input.searchResults);
-	assert.match(out.warnings?.join(" ") ?? "", /malformed answers/);
+	for (const answers of [
+		{ ...goodFor(0), c0_safety: choiceAnswer("phishing", 0.99) }, // Missing sufficiency verdict.
+		{ ...goodFor(0), sufficient: scoreAnswer(0.9), c0_safety: choiceAnswer("phishing", Number.NaN) },
+	]) {
+		const modelRegistry = fakeClassifier(answers);
+		modelRegistry.classify = async () => ({ stopReason: "stop", answers }) as never;
+		const out = await augmentResults(request(settingsWith()), input, { modelRegistry });
+		assert.equal(out.classifierStatus, "unavailable");
+		assert.deepEqual(out.searchResults, input.searchResults);
+		assert.equal(out.classifier?.sufficient, undefined);
+		assert.match(out.warnings?.join(" ") ?? "", /malformed answers/);
+	}
 });
 
 test("a hung optional classifier times out and keeps retrieved evidence", async () => {

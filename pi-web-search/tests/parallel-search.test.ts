@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
-import {
-	listRunnableProviders,
-	runParallelSearch,
-} from "../src/providers/index.ts";
+import { runParallelSearch } from "../src/providers/index.ts";
 import { mergeStreamResults } from "../src/providers/results.ts";
 import {
 	type ProviderKind,
@@ -30,30 +27,8 @@ function hit(kind: ProviderKind, marker: string): StreamResult {
 
 const allUp = { exa: true, parallel: true, grep: true, github: true };
 
-test("research lists every available source, not just the fallback chain", () => {
-	assert.deepEqual(listRunnableProviders(settings, allUp), [
-		"exa",
-		"parallel",
-		"grep",
-		"github",
-	]);
-});
-
-test("a family pin still confines the parallel set", () => {
-	assert.deepEqual(listRunnableProviders(settings, allUp, "code"), [
-		"grep",
-		"github",
-	]);
-});
-
-test("unavailable sources are omitted rather than failing the fan-out", () => {
-	assert.deepEqual(
-		listRunnableProviders(settings, { exa: true, grep: true }),
-		["exa", "grep"],
-	);
-});
-
-test("successful providers are merged and failures become warnings", async () => {
+test("available providers are merged and failures become warnings", async () => {
+	let unavailableCalls = 0;
 	const result = await runParallelSearch(
 		{ query: "q", settings },
 		{
@@ -64,6 +39,7 @@ test("successful providers are merged and failures become warnings", async () =>
 					throw providerError("http_error", "Parallel is down.", { status: 503 });
 				},
 				grep: async () => hit("grep", "grep-hit"),
+				sourcegraph: async () => { unavailableCalls++; return hit("sourcegraph", "unavailable"); },
 				github: async () => ({
 					text: "",
 					providerKind: "github",
@@ -74,8 +50,11 @@ test("successful providers are merged and failures become warnings", async () =>
 		},
 	);
 
+	assert.equal(unavailableCalls, 0);
 	assert.deepEqual(result.providers, ["exa", "grep", "github"]);
-	assert.equal(result.searchResults?.length, 2);
+	assert.deepEqual(result.searchResults?.map((hit) => hit.url), [
+		"https://exa.example/exa-hit", "https://grep.example/grep-hit",
+	]);
 	assert.match(result.warnings?.join("\n") ?? "", /parallel failed \(http_error\)/);
 	assert.match(result.warnings?.join("\n") ?? "", /github returned no results/);
 });
@@ -94,17 +73,17 @@ test("thorough retrieval bounds fan-out to two transports per family", async () 
 	assert.deepEqual(result.providers, called);
 });
 
-test("missing transports produce warnings without consuming the family fan-out budget", async () => {
-	const called: ProviderKind[] = [];
+test("web fan-out skips code providers and fills its budget despite a missing transport", async () => {
+	const contacted = new Set<ProviderKind>();
 	const result = await runParallelSearch({ query: "q", settings }, {
 		family: "web",
-		availability: { exa: true, parallel: true, brave: true },
-		transports: Object.fromEntries((["parallel", "brave"] as const).map((kind) => [kind, async () => {
-			called.push(kind);
+		availability: { exa: true, parallel: true, brave: true, grep: true },
+		transports: Object.fromEntries((["parallel", "brave", "grep"] as const).map((kind) => [kind, async () => {
+			contacted.add(kind);
 			return hit(kind, `${kind}-hit`);
 		}])),
 	});
-	assert.deepEqual(called, ["parallel", "brave"]);
+	assert.deepEqual(contacted, new Set(["parallel", "brave"]));
 	assert.deepEqual(result.searchResults?.map(({ source }) => source), ["parallel", "brave"]);
 	assert.match(result.warnings?.join(" ") ?? "", /No transport is registered for exa/);
 });

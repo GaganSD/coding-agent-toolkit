@@ -92,7 +92,6 @@ test("empty text with zero results emits no orphan header", () => {
 	assert.equal(textOf(output), "0 results — Exa");
 	assert.equal(output.details.grounded, false);
 	assert.equal(output.details.resultCount, 0);
-	assert.equal(output.details.grounded, false);
 });
 
 test("results, additional citations and warning bullets follow the provider summary", () => {

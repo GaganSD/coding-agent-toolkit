@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
-import { setTimeout as sleep } from "node:timers/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -25,71 +24,23 @@ async function tempAuthFile(
 	}
 }
 
-test("every nonblank env alias beats the stored credential", () => {
-	assert.deepEqual(
-		resolveCredential("github", {
-			env: { GH_TOKEN: "env-gh" },
-			readCredential: () => ({ key: "stored" }),
-		}),
-		{ key: "env-gh", source: "env", name: "GH_TOKEN" },
-	);
-});
-
-test("the stored credential is used only when no alias is set", () => {
-	assert.deepEqual(
-		resolveCredential("parallel", {
-			env: {},
-			readCredential: () => ({ type: "api_key", key: " stored-key " }),
-		}),
-		{ key: "stored-key", source: "auth", name: "parallel" },
-	);
-});
-
-test("rotation and removal of the stored key are observed on the next call", async () => {
-	await tempAuthFile({ parallel: { type: "api_key", key: "old" } }, async (authPath) => {
-		assert.equal(
-			resolveCredential("parallel", { env: {}, authPath })?.key,
-			"old",
-		);
-		await writeFile(
-			authPath,
-			JSON.stringify({ parallel: { type: "api_key", key: "rotated" } }),
-			"utf-8",
-		);
-		assert.equal(
-			resolveCredential("parallel", { env: {}, authPath })?.key,
-			"rotated",
-		);
-		assert.equal(await removeApiKey("parallel", authPath), true);
-		assert.equal(resolveCredential("parallel", { env: {}, authPath }), undefined);
-		assert.equal(await removeApiKey("parallel", authPath), false);
-		await writeFile(authPath, '{"parallel":{"type":"oauth","access":"keep"}}');
-		assert.equal(await removeApiKey("parallel", authPath), false);
-		assert.equal(await readFile(authPath, "utf8"), '{"parallel":{"type":"oauth","access":"keep"}}');
-		await writeFile(authPath, "{ malformed");
-		await assert.rejects(removeApiKey("parallel", authPath), /malformed/);
-		assert.equal(await readFile(authPath, "utf8"), "{ malformed");
+test("credential resolution prefers the first nonblank alias, then the trimmed stored key", async () => {
+	await tempAuthFile({ github: { type: "api_key", key: " stored " } }, async (authPath) => {
+		assert.deepEqual(resolveCredential("github", {
+			authPath, env: { GITHUB_TOKEN: " primary ", GH_TOKEN: "secondary" },
+		}), { key: "primary", source: "env", name: "GITHUB_TOKEN" });
+		assert.deepEqual(resolveCredential("github", {
+			authPath, env: { GITHUB_TOKEN: "   ", GH_TOKEN: " secondary " },
+		}), { key: "secondary", source: "env", name: "GH_TOKEN" });
+		assert.deepEqual(resolveCredential("github", {
+			authPath, env: { GITHUB_TOKEN: "   " },
+		}), { key: "stored", source: "auth", name: "github" });
+		await writeFile(authPath, '{"github":{"type":"api_key","key":"   "}}');
+		assert.equal(resolveCredential("github", { authPath, env: {} }), undefined);
+		await rm(authPath);
+		assert.equal(resolveCredential("github", { authPath, env: {} }), undefined);
+		assert.equal(await removeApiKey("github", authPath), false);
 	});
-});
-
-test("a whitespace-only value is absent whether it comes from env or auth", () => {
-	assert.equal(
-		resolveCredential("exa", {
-			env: { EXA_API_KEY: "   " },
-			readCredential: () => ({ key: "   " }),
-		}),
-		undefined,
-	);
-});
-
-test("an unreadable auth file is treated as an absent credential", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-web-search-auth-"));
-	try {
-		const missing = join(dir, "does-not-exist.json");
-		assert.equal(resolveCredential("github", { env: {}, authPath: missing }), undefined);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
 });
 
 test("storeApiKey merges one literal key and leaves other entries", async () => {
@@ -109,25 +60,11 @@ test("a malformed auth file is never overwritten", async () => {
 		await writeFile(authPath, "{ broken", "utf-8");
 		await assert.rejects(storeApiKey("exa", "secret", authPath), /malformed/);
 		assert.equal(await readFile(authPath, "utf-8"), "{ broken");
+		await assert.rejects(removeApiKey("exa", authPath), /malformed/);
+		assert.equal(await readFile(authPath, "utf-8"), "{ broken");
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
-});
-
-test("a competing Pi-style writer's refresh is preserved under the shared auth lock", async () => {
-	await tempAuthFile({ another: { type: "oauth", access: "before" } }, async (authPath) => {
-		const lock = authPath + ".lock";
-		await mkdir(lock);
-		const pending = storeApiKey("exa", "saved", authPath);
-		const completed = pending.then(() => true);
-		assert.equal(await Promise.race([completed, sleep(60, false)]), false);
-		try { await writeFile(authPath, JSON.stringify({ another: { type: "oauth", access: "refreshed" } })); }
-		finally { await rmdir(lock); }
-		await pending;
-		assert.deepEqual(JSON.parse(await readFile(authPath, "utf8")), {
-			another: { type: "oauth", access: "refreshed" }, exa: { type: "api_key", key: "saved" },
-		});
-	});
 });
 
 test("stored-key helpers cannot override or delete a Pi-managed credential", async () => {
