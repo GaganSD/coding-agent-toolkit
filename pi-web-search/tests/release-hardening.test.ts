@@ -111,7 +111,7 @@ test("classifier discovery bounds a signal-ignoring auth resolver", async () => 
 			observed = options.signal;
 			return new Promise(() => {});
 		},
-	} as never, undefined, 20), /Settings did not change.*provider\/model/);
+	} as never, undefined, 20), /Settings did not change.*Open \/web-search and select Classifier/);
 	assert.equal(observed?.aborted, true);
 	assert.ok(Date.now() - started < 2000);
 });

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { applyConfig } from "../src/providers/config.ts";
 import { githubToken } from "../src/env.ts";
+import { githubSearch } from "../src/providers/github.ts";
 import { normalizeHttpError } from "../src/providers/http.ts";
 import { runSearch } from "../src/providers/index.ts";
 import { providerError } from "../src/providers/types.ts";
@@ -24,6 +25,34 @@ test("a retryable code failure continues, then keeps the last empty result", asy
 	});
 	assert.equal(result.providerKind, "sourcegraph");
 	assert.match(result.warnings?.join(" ") ?? "", /grep failed \(http_error\)/);
+});
+
+test("GitHub quota 403s trigger code fallback while permission 403s stop", async (t) => {
+	const previous = process.env.GH_TOKEN;
+	process.env.GH_TOKEN = "fixture-token";
+	t.after(() => {
+		if (previous === undefined) delete process.env.GH_TOKEN;
+		else process.env.GH_TOKEN = previous;
+	});
+	const request = { query: "q", settings: applyConfig("/tmp/c.json", { code: { provider: "github", fallback: ["grep"] } }) };
+	const search = (headers: Record<string, string>) => runSearch(request, {
+		family: "code",
+		availability: { github: true, grep: true },
+		transports: {
+			github: (req) => githubSearch(req, { fetchImpl: async () => Response.json({ message: "Forbidden" }, { status: 403, headers }) }),
+			grep: async () => ({ text: "", providerKind: "grep", searchResults: [], sources: [] }),
+		},
+	});
+	const throttlingHeaders: Record<string, string>[] = [{ "x-ratelimit-remaining": "0" }, { "retry-after": "15" }];
+	for (const headers of throttlingHeaders) {
+		const result = await search(headers);
+		assert.equal(result.providerKind, "grep");
+		assert.match(result.warnings?.join(" ") ?? "", /github failed \(rate_limited\)/);
+	}
+	await assert.rejects(search({ "x-ratelimit-remaining": "10" }), { code: "http_error", status: 403, retryable: false });
+	await assert.rejects(githubSearch(request, {
+		fetchImpl: async () => Response.json({}, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 3600) } }),
+	}), { code: "rate_limited", status: 403, retryable: true, retryAfterMs: 60_000 });
 });
 
 test("HTML error pages are not dumped into the tool error", () => {

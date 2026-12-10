@@ -22,29 +22,29 @@ The classifier receives the query and candidate titles, URLs, and excerpts as st
 | **Any Pi classifier** including llama.cpp | Pin its exact `provider`/`model`. |
 | **OpenAI Decisions and other decision models** | Supported when registered as a classifier in Pi; pin the exact provider/model. |
 
-The provider-independent boundary makes other classifiers possible without rewriting retrieval or ranking. Pin any registered Pi classifier with `/web-search classifier`.
+The provider-independent boundary makes other classifiers possible without rewriting retrieval or ranking. Open `/web-search` and select **Classifier** to pin one.
 
 ### Try Jev with your existing Pi login
 
 For OpenRouter:
 
 1. Run `/login openrouter` **only if Pi isn't already authenticated**.
-2. Run `/web-search classifier` and pick `openrouter/~typesafe/jev-latest`, or `/web-search classifier openrouter/~typesafe/jev-latest`.
+2. Open `/web-search` → **Classifier** and pick `openrouter/~typesafe/jev-latest`.
 3. In `/web-search`, turn on Multi-source, or merge `{"research":{"enabled":true}}` into `web-search.json`.
 4. Ask: “Use search with effort thorough to search the web for AbortSignal.timeout.”
 
-| Use | Setup command | Default model |
-| --- | --- | --- |
-| TypeSafe | `/web-search classifier typesafe/jev-latest` | `jev-latest` |
-| Vercel AI Gateway | `/web-search classifier vercel-ai-gateway/typesafe-ai/jev` | `typesafe-ai/jev` |
-| OpenRouter | `/web-search classifier openrouter/~typesafe/jev-latest` | `~typesafe/jev-latest` |
-| OpenCode | `/web-search classifier opencode/jev-1.13` | `jev-1.13` |
-| OpenAI Decisions | `/web-search classifier vercel-ai-gateway/openai/gpt-6-luna-decisions` | `openai/gpt-6-luna-decisions` |
-| Cloudflare Workers AI | `/web-search classifier` and pick a listed Clef/Jev model | catalog |
+| Provider | Picker entry |
+| --- | --- |
+| TypeSafe | `typesafe/jev-latest` |
+| Vercel AI Gateway | `vercel-ai-gateway/typesafe-ai/jev` |
+| OpenRouter | `openrouter/~typesafe/jev-latest` |
+| OpenCode | `opencode/jev-1.13` |
+| OpenAI Decisions | `vercel-ai-gateway/openai/gpt-6-luna-decisions` |
+| Cloudflare Workers AI | A registered Clef/Jev model |
 
-`/web-search classifier` lists every classifier Pi currently registers, plus **None**. Classifiers do not appear in `/model`; this picker is the search-specific pin. Pinning enables judgment; turn on Multi-source separately for thorough search. Settings are read on the next search. **No second API key is needed.** Pi reuses its stored, environment, runtime, or model authentication. If needed, use Pi's `/login` for that provider.
+The **Classifier** picker lists every classifier Pi currently registers, plus **None**. Classifiers do not appear in `/model`; this picker is the search-specific pin. Pinning enables judgment; turn on Multi-source separately for thorough search. Settings are read on the next search. **No second API key is needed.** Pi reuses its stored, environment, runtime, or model authentication. If needed, use Pi's `/login` for that provider.
 
-`/web-search classifier none` disables judgment; search stays on. Hosted classification is billed to the pinned account.
+Choose **None** to disable judgment without turning off search. Hosted classification is billed to the pinned account.
 
 Classification is off by default. When enabled without an explicit provider/model pair, it uses **Jev** (`vercel-ai-gateway/typesafe-ai/jev`). Other Pi classifiers can be pinned explicitly. Failures keep retrieved evidence with warnings. Hosted classifiers receive excerpts before output clipping; safety judgments are not a security boundary. See [all settings and limits](research.md).
 
@@ -77,6 +77,7 @@ A missing file uses these defaults:
 
 ```json
 {
+  "enabled": true,
   "web": { "provider": "exa", "fallback": ["parallel"] },
   "code": { "provider": "grep", "fallback": ["sourcegraph", "github"] },
   "research": { "enabled": false },
@@ -89,6 +90,7 @@ A missing file uses these defaults:
 
 All fields are optional. Merge changes into the existing file. Network operations read config each time; ref reads stay local even when config is malformed.
 
+- `enabled: false` turns off the `search` tool for new calls without changing providers, credentials, or ranking settings. Re-enable it in `/web-search` → **Search tool**.
 - `web` accepts `exa`, `parallel`, and `brave`. `code` accepts `grep`, `sourcegraph`, `github`, and `context7`.
 - `brave.mode` selects `context` or `web`. `fetch.jinaFallback` controls fallback from direct URL reading to Jina Reader.
 - `maxResults` truncates to an integer, then clamps to **1–20**. It limits provider requests and the returned preview count per query or URL call. Requested URL extracts are prioritized; additional admitted evidence is available through `search({ref})`. Providers may return fewer results or ignore the requested limit.
@@ -108,7 +110,7 @@ To let fast web search try the next configured provider when the current respons
 }
 ```
 
-The feature is off by default and requires the calibrated `vercel-ai-gateway/typesafe-ai/jev` classifier through Pi authentication. A check sends the query and up to ten result titles, URLs, and excerpts to this billed classifier. A classifier failure or timeout keeps the current response with a warning. If fallback yields no usable response, the first off-topic response is returned with warnings. Code searches, URL reads, and ref reads make no off-topic classifier calls. Selecting **None** under `/web-search classifier` or switching to a different classifier disables fast off-topic fallback.
+The feature is off by default and requires the calibrated `vercel-ai-gateway/typesafe-ai/jev` classifier through Pi authentication. A check sends the query and up to ten result titles, URLs, and excerpts to this billed classifier. A classifier failure or timeout keeps the current response with a warning. If fallback yields no usable response, the first off-topic response is returned with warnings. Code searches, URL reads, and ref reads make no off-topic classifier calls. Selecting **None** in the **Classifier** picker or switching to a different classifier disables fast off-topic fallback.
 
 ### Optional thorough search and Jev
 
@@ -148,7 +150,7 @@ Merge this entry into existing `auth.json` without replacing other credentials:
 
 The [retrieval credential resolver](../src/env.ts) reads literal `.key` strings, not shell commands, embedded environment references, or OAuth refresh credentials. Unreadable/malformed auth means no stored key.
 
-`/web-search provider` adds or modifies a retrieval key in `auth.json` and shows where to create one. Keys are never command arguments, never written to `web-search.json`, and never displayed after you type them. Environment aliases still win over the stored value.
+The **Accounts** section in `/web-search` adds or modifies a retrieval key in `auth.json` and shows where to create one. Keys are never command arguments, never written to `web-search.json`, and never displayed after you type them. Environment aliases still win over the stored value.
 
 Pi supplies optional host peers. This package does not install another Pi copy. See the [npm advisory notes](release-validation.md#npm-advisory-and-host-dependencies).
 
@@ -160,7 +162,7 @@ Each provider controls quotas and billing. Keys do not guarantee quota or price 
 
 ### Optional Brave search
 
-Run `/web-search provider brave` to store a key privately, then merge this into `web-search.json`:
+Open `/web-search` → **Accounts** → **Brave** to store a key privately, then merge this into `web-search.json`:
 
 ```json
 { "web": { "provider": "brave", "fallback": ["exa", "parallel"] } }

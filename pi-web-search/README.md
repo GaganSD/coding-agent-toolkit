@@ -26,6 +26,8 @@ Compared with the most popular web access package, `npm:pi-web-access`:
 
 ## Use
 
+Open `/web-search` to turn the search tool on or off, manage accounts, or change ranking. Use `/web-search status` for a read-only summary.
+
 The agent sends exactly one of `query`, `urls` or `ref`:
 
 ```text
@@ -56,7 +58,7 @@ If a source returns nothing or fails, the tool tries the next one.
 
 ## Ranking
 
-Ranking is off by default and applies to `thorough` searches. You can select any decision model that Pi registers, for example Jev. The model ranks results. It hides results that it confidently flags as harmful or as prompt injection. It also judges whether the evidence answers the query. Pi uses your existing login, so you need no extra key. Run `/web-search classifier` to select a model.
+Ranking is off by default and applies to `thorough` searches. You can select any decision model that Pi registers, for example Jev. The model ranks results. It hides results that it confidently flags as harmful or as prompt injection. It also judges whether the evidence answers the query. Pi uses your existing login, so you need no extra key. Open `/web-search` → **Classifier** to select a model.
 
 ## Data handling
 

@@ -5,11 +5,11 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { MAX_DOMAINS, RECENCIES, normalizeDomain, type WebFilters } from "./providers/filters.ts";
-import { MAX_QUERY_CHARS } from "./providers/config.ts";
+import { MAX_QUERY_CHARS, resolveSettings } from "./providers/config.ts";
 import type { WebSearchDetails } from "./format.ts";
 import type { RunSearchOptions } from "./providers/index.ts";
 import { isProviderError, providerError } from "./providers/types.ts";
-import { type SearchToolName, formatSearchError, trimQuery } from "./utils.ts";
+import { type SearchToolName, formatSearchError, searchDisabledError, trimQuery } from "./utils.ts";
 import { searchReadRef } from "./search_read.ts";
 
 export const SEARCH_SCOPES = ["web", "code", "both"] as const;
@@ -64,8 +64,7 @@ type ValidatedSearch =
 	| { kind: "ref"; ref: string };
 
 /**
- * Local ref reads must stay local: this tool never resolves settings or starts
- * a provider for them. Everything else validates before any retrieval begins.
+ * Local ref reads never start a provider. Validate before any retrieval begins.
  */
 function validateSearchParams(params: SearchInput): ValidatedSearch | Error {
 	for (const key of Object.keys(params)) {
@@ -201,7 +200,10 @@ async function run(
 
 	if (validated.kind === "ref") {
 		try {
-			return await searchReadRef({
+			const resolved = await resolveSettings();
+			// Preserve offline access if a broken config cannot express an explicit Off.
+			if (!("error" in resolved) && !resolved.enabled) throw searchDisabledError();
+			return searchReadRef({
 				ref: validated.ref,
 				...(params.find === undefined ? {} : { find: params.find }),
 				...(params.cursor === undefined ? {} : { cursor: params.cursor }),

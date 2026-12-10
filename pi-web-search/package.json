@@ -48,7 +48,7 @@
     "prepublishOnly": "npm run audit:prod && npm test && npm run typecheck && npm run pack:check"
   },
   "dependencies": {
-    "@mixmark-io/domino": "2.2.0",
+    "@mixmark-io/domino": "2.3.0",
     "@mozilla/readability": "0.6.0",
     "cross-spawn": "8.0.0",
     "proper-lockfile": "4.1.2",
@@ -74,13 +74,16 @@
       "optional": true
     }
   },
+  "overrides": {
+    "undici": "8.14.1"
+  },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@earendil-works/pi-tui": "1.9.0",
     "@types/node": "26.6.11",
     "@types/proper-lockfile": "4.1.4",
-    "typebox": "1.4.7",
+    "typebox": "1.4.8",
     "typescript": "7.0.2"
   },
   "pi": {

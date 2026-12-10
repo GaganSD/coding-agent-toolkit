@@ -12,7 +12,7 @@ import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 import { providerError, type StreamResult } from "../src/providers/types.ts";
 import { parseLibraryQuery } from "../src/library-query.ts";
 import { readUrls } from "../src/read/index.ts";
-import { search } from "../src/search.ts";
+import { search, type SearchInput } from "../src/search.ts";
 
 const ctx = {} as ExtensionContext;
 const localFailure = {
@@ -49,6 +49,28 @@ function document(providerKind: StreamResult["providerKind"], url = "https://exa
 		sources: [{ title: `${providerKind} evidence`, url }],
 	};
 }
+
+test("turning search off blocks all entry modes until re-enabled", () => withSettings({ enabled: false }, async () => {
+	const owner = { sessionManager: { getSessionId: () => "disabled-search-test" } } as ExtensionContext;
+	const handle = evidenceStore.put("disabled-search-test", document("exa"))!;
+	const mustNotRun = async () => assert.fail("disabled search must not reach a provider");
+	const options = { loadTransports: mustNotRun, readUrls: mustNotRun };
+	const inputs: SearchInput[] = [{ query: "web" }, { query: "code", scope: "code" }, { urls: ["https://example.test"] }, { ref: `${handle.resultId}:1` }];
+	try {
+		for (const input of inputs) {
+			const result = await search("call", input, undefined, undefined, owner, options);
+			assert.equal(result.isError, true);
+			assert.equal(result.details.error?.code, "search_disabled");
+		}
+		await writeFile(process.env[CONFIG_PATH_ENV_VAR]!, JSON.stringify({ enabled: true }));
+		for (const input of [{ query: "web" }, { ref: `${handle.resultId}:1` }]) {
+			const result = await search("call", input, undefined, undefined, owner, { transports: { exa: async () => document("exa") }, availability: { exa: true } });
+			assert.equal(result.isError, false);
+		}
+	} finally {
+		evidenceStore.clear("disabled-search-test");
+	}
+}));
 
 const pinnedClassifier = { provider: "vercel-ai-gateway", model: "typesafe-ai/jev" };
 const relevanceSettings = { web: { fallbackOnOffTopic: true }, classifier: pinnedClassifier };

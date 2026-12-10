@@ -53,7 +53,7 @@ export async function availableClassifiers(
 		return models.map((model) => ({ provider: model.provider, id: model.id }));
 	} catch {
 		throw new ClassifierDiscoveryError(
-			"Classifier discovery failed or stopped. Settings did not change. Use /web-search classifier provider/model to select a classifier directly.",
+			"Classifier discovery failed or stopped. Settings did not change. Open /web-search and select Classifier to choose a model.",
 		);
 	} finally {
 		deadline.dispose();

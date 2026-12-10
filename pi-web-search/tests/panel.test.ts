@@ -44,7 +44,7 @@ async function make(row: PanelRow, opts: {
 test("panel uses host keybindings, skips section headers, and fits narrow and tiny terminals", () => isolated(async ({ make }) => {
 	let closed = 0;
 	const panel = await make("results", { keys: bindings({ "tui.select.down": "j", "tui.select.up": "k", "tui.select.cancel": "q" }), done: () => closed++ });
-	assert.match(screen(panel), /Settings 5\/11/);
+	assert.match(screen(panel), /Settings 6\/12/);
 	assert.match(screen(panel), /── Search.*\n.*› Results.*8/s);
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
@@ -58,6 +58,22 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	assert.match(screen(tiny, 35), /Multi-source · .*Off/);
 	await panel.handleInput("q");
 	assert.equal(closed, 1);
+}));
+
+test("the first setting toggles search without changing other settings or credentials", () => isolated(async ({ auth, config, make }) => {
+	const original = { maxResults: 6, research: { enabled: true }, web: { provider: "parallel" } };
+	await writeFile(config, JSON.stringify(original));
+	const authBefore = await readFile(auth, "utf8");
+	const panel = await make("enabled");
+	assert.match(screen(panel), /Settings 1\/12/);
+	assert.match(screen(panel), /› Search tool\s+On/);
+	await press(panel, right, down, enter, left);
+	assert.match(screen(panel), /› Search tool\s+Off/);
+	assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { ...original, enabled: false });
+	await press(panel, right, up, enter, left);
+	assert.match(screen(panel), /› Search tool\s+On/);
+	assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { ...original, enabled: true });
+	assert.equal(await readFile(auth, "utf8"), authBefore);
 }));
 
 test("two-pane navigation saves choices only on selection, including backup order", () => isolated(async ({ config, make }) => {
@@ -144,7 +160,7 @@ test("classifier picker preserves Multi-source and links to the toggle", () => i
 	assert.match(screen(panel), /Multi-source/);
 	await panel.handleInput(" ");
 	assert.equal((await saved()).research.enabled, true);
-	await press(panel, left, up, up, up, up, right, up, up, enter);
+	await press(panel, left, up, up, up, up, up, right, up, up, enter);
 	assert.equal((await saved()).classifier.enabled, false);
 	assert.equal((await saved()).research.enabled, true);
 }));
