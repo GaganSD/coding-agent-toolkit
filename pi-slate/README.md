@@ -69,7 +69,7 @@ Run `/slate progress` to set the animation that shows while the model works.
 
 ### Prompt Templates
 
-Run `/prompts` to find a prompt template by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ to scroll. ← returns to search. Enter inserts without sending. In the preview, `o` opens the source file in its default app and `c` copies the prompt body. Esc closes the picker without changing the draft.
+Run `/prompts` to find a prompt template or `/skills` to find a skill by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ to scroll. ← returns to search. Enter inserts the prompt body or `/skill:<name>` without sending. In the preview, `o` opens the source file in its default app and `c` copies the body. Esc closes the picker without changing the draft.
 
 ### Claude Code Tool Style
 
@@ -129,6 +129,7 @@ Change or remove these keys in `/shortcuts`, or add one to clear the prompt.
 | `/theme` or `/slate theme` | Open the [theme picker](#themes) to preview and save a theme and palette. `/theme slate` is also accepted. |
 | `/shortcuts` | Open the [shortcuts panel](#shortcuts). Also available under **Shortcuts** in the `/slate` menu. |
 | `/prompts` | Search and insert a prompt template. Available only with the `editor` surface enabled. |
+| `/skills` | Search skills and insert a skill command. Available only with the `editor` surface enabled. |
 | `/slate diagnostics` | Show which features are active or using fallbacks, with next steps. |
 | `/slate bug` | Open the GitHub issue tracker. |
 | `/exit` | Quit Pi, like `/quit`. |

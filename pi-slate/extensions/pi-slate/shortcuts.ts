@@ -24,6 +24,7 @@ export type SlateShortcut = string | false;
 export const SHORTCUT_ACTIONS = [
   { id: "sidebar", section: "Layout", label: "Toggle sidebar", detail: "Shows or hides the sidebar.", command: "/slate focused" },
   { id: "prompts", section: "Pickers", label: "Prompt picker", detail: "Opens the prompt picker.", command: "/prompts" },
+  { id: "skills", section: "Pickers", label: "Skill picker", detail: "Opens the skill picker.", command: "/skills" },
   { id: "theme", section: "Pickers", label: "Theme picker", detail: "Opens the theme picker.", command: "/theme" },
   { id: "pid", section: "Display", label: "Process ID", detail: "Shows or hides the process ID.", command: "/slate pid" },
   { id: "effort-border", section: "Display", label: "Effort border", detail: "Colors the composer border by effort.", command: "/slate effort-border" },

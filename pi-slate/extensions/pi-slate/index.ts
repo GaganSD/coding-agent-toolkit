@@ -24,6 +24,7 @@ import { installConversationBridge } from "./conversation-bridge.ts";
 import { installImagePlaceholders } from "./image-placeholders.ts";
 import { installExitCommand } from "./exit.ts";
 import { installPromptPicker } from "./prompts.ts";
+import { installSkillPicker } from "./skills.ts";
 import { installDiff } from "./diff.ts";
 import { installRead } from "./read.ts";
 import { installToolStyle } from "./tool-style.ts";
@@ -240,7 +241,10 @@ export default function piSlate(pi: ExtensionAPI): void {
     if ("key" in result) return result.key;
     shortcutWarnings.push(`Skipped Slate shortcut ${id} (${shortcutLabel(key)}): ${shortcutStatus(result)}`);
   };
-  if (owns("editor")) installPromptPicker(pi, configuredShortcut("prompts"));
+  if (owns("editor")) {
+    installPromptPicker(pi, configuredShortcut("prompts"));
+    installSkillPicker(pi, configuredShortcut("skills"));
+  }
   installExitCommand(pi);
   const sidebar = new Sidebar();
   const images = owns("editor") ? installImagePlaceholders(pi, owns("sidebar") ? sidebar : undefined, () => editorActive()) : undefined;
@@ -1054,7 +1058,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     sidebar: applyFocused, theme: pickTheme, pid: applyPid, "effort-border": applyEffortBorder, density: applyDensity, footer: applyFooter,
   };
   for (const { id, label } of SHORTCUT_ACTIONS) {
-    if (id === "prompts" || isComposerAction(id)) continue;
+    if (id === "prompts" || id === "skills" || isComposerAction(id)) continue;
     const key = configuredShortcut(id);
     if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id as keyof typeof shortcutHandlers] });
   }

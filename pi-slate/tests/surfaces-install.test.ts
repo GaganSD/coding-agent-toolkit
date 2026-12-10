@@ -165,6 +165,7 @@ for (const surfaces of [[], ["editor"], [...FRESH_SURFACES], [...SURFACES], ["he
     assert.deepEqual(f.tools.map((tool) => tool.name).sort(), has(surfaces, "tool-cards") ? ["edit", "write"] : []);
     assert.equal(f.commands.has("exit"), true);
     assert.equal(f.commands.has("prompts"), has(surfaces, "editor"));
+    assert.equal(f.commands.has("skills"), has(surfaces, "editor"));
     assert.equal(f.chat.children.length, 105, "the host's canonical message collection is never trimmed");
     assert.equal(f.chat.render(80).length, has(surfaces, "transcript") ? 100 : 105);
     const message = { role: "assistant", content: [{ type: "thinking", thinking: "reasoning" }] };
@@ -615,9 +616,11 @@ test("a stale PID shortcut patches only PID and preserves newer settings", async
 });
 
 test("all bound actions register; density and footer keys toggle immediately", async t => {
-  const shortcuts = { sidebar: "f8", prompts: "f2", theme: "f3", pid: "f4", "effort-border": "f5", density: "f6", footer: "f7" };
+  const shortcuts = { sidebar: "f8", prompts: "f2", skills: "f9", theme: "f3", pid: "f4", "effort-border": "f5", density: "f6", footer: "f7" };
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"], shortcuts }));
   assert.deepEqual([...f.shortcuts].sort(), Object.values(shortcuts).sort());
+  await f.shortcutHandlers.get("f9")!(f.ctx);
+  assert.match(f.notices.at(-1)!, /No readable skills/);
   const read = async () => JSON.parse(await readFile(f.path, "utf8"));
   for (const [key, field, toggled, command, restored] of [
     ["f8", "focused", false, "focused", true],
@@ -737,9 +740,9 @@ test("unbinding a duplicate winner does not resurrect hidden owners on reload", 
 });
 
 for (const [name, initial, disk, prepare, edit, reason] of [
-  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], f2Input, "F2 is now used by Toggle sidebar"],
+  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter], f2Input, "F2 is now used by Toggle sidebar"],
   ["a newer binding later in catalog order", {}, { footer: "f2" }, [shortcutRight, shortcutEnter], f2Input, "F2 is now used by Composer details"],
-  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
+  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
   ["unbinding an action edited since opening", { sidebar: "f8" }, { sidebar: "f3" }, [shortcutDel], shortcutDel, "Toggle sidebar changed in another session"],
 ] as const) {
   test("shortcuts auto-save refuses " + name, async t => {
@@ -800,7 +803,7 @@ test("/shortcuts merges each auto-save into fresh settings and waits for idle on
   const reload = t.mock.method(f.ctx, "reload", async () => {});
   driveShortcuts(t, f, async panel => {
     await writeFile(f.path, JSON.stringify(latest));
-    sendShortcut(panel, "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input);
+    sendShortcut(panel, "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), { ...latest, shortcuts: moved });
     assert.match(panel.render(88).join("\n"), /✓ Saved — applies when you close/);
     sendShortcut(panel, shortcutEsc, "\x1b[B", shortcutRight, shortcutEnter, "\x1b[15~");
@@ -835,7 +838,7 @@ test("two panels closed while Pi is busy share a single wait and reload", async 
   driveShortcuts(t, f, panel => sendShortcut(panel, ...input));
   const first = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
-  input = ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
+  input = [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
   const second = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f7" });
@@ -873,7 +876,7 @@ test("idle arriving while a second shortcuts panel is open defers reload until i
   idle();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reload.mock.callCount(), 0);
-  sendShortcut(panels[1]!, "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
+  sendShortcut(panels[1]!, ...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
   await Promise.all([first, second]);
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f8" });
   assert.equal(wait.mock.callCount(), 1);

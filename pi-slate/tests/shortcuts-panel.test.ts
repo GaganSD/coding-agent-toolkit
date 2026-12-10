@@ -44,12 +44,12 @@ test("shortcuts uses the picker geometry at wide, stacked, and tiny sizes", () =
     assert(lines.every(line => visibleWidth(line) === width), `${width}x${rows}`);
   }
   f.terminal.rows = 40;
-  assert.match(f.render(), /Actions 1\/10\s+│ Toggle sidebar/);
+  assert.match(f.render(), /Actions 1\/11 ↓1\s+│ Toggle sidebar/);
   assert.match(f.render(), /› Toggle sidebar\s+F8\s+│/);
   assert.match(f.render(58), /Shortcut\s+\[ F8 \]/);
   assert.match(f.render(58), /│ ─{54} │/);
   f.terminal.rows = 15;
-  assert.match(f.render(58), /Actions 1\/10 ↓\d/);
+  assert.match(f.render(58), /Actions 1\/11 ↓\d/);
   assert.match(f.render(18), /Slate shortcuts/);
   assert.doesNotMatch(f.render(18), /╭/);
 });
@@ -79,7 +79,7 @@ test("muted section headers are skipped and navigation wraps both ways", () => {
   const f = themed();
   const render = () => f.render(500);
   for (const label of ["Layout", "Pickers", "Display", "Composer"]) assert(render().includes(fg("muted", `── ${label}`)));
-  for (const label of ["Prompt picker", "Theme picker", "Process ID", "Effort border", "Spacing", "Composer details", "Clear prompt", "Copy prompt", "Select all", "Toggle sidebar"]) {
+  for (const label of ["Prompt picker", "Skill picker", "Theme picker", "Process ID", "Effort border", "Spacing", "Composer details", "Clear prompt", "Copy prompt", "Select all", "Toggle sidebar"]) {
     f.input(down);
     const selected = render().split("\n").find(line => stripVTControlCharacters(line).includes(`› ${label}`))!;
     assert(selected.includes(fg("text", "›")), label);
@@ -122,7 +122,7 @@ test("left list has no health glyph and keycaps share one right-aligned column",
   assert.equal(keyEnd("Theme picker", "—"), column);
   f.input(right, enter);
   assert.equal(keyEnd("› Toggle sidebar", "●"), column);
-  f.input(esc, esc, down, down);
+  f.input(esc, esc, down, down, down);
   assert.equal(keyEnd("› Theme picker", "—"), column);
   f.input(right, enter);
   assert.equal(keyEnd("› Theme picker", "●"), column);
@@ -174,11 +174,12 @@ test("plain F1, F5 and F12 are bindable and record legacy function-key sequences
 
 test("composer rows show effective default keys in the list and detail", () => {
   const f = fixture();
+  f.input(up);
   const text = stripVTControlCharacters(f.render());
   assert.match(text, /Clear prompt\s+—/);
   assert.match(text, /Copy prompt\s+Ctrl\+C/);
   assert.match(text, /Select all\s+Ctrl\+A/);
-  f.input(down, down, down, down, down, down, down, right);
+  f.input(up, up, right);
   const detail = f.render(58);
   assert.match(detail, /Shortcut\s+Not set/);
   assert.match(detail, /○ Not set/);
@@ -213,7 +214,7 @@ test("removing a composer default saves false", () => {
 
 test("Ctrl+C is recorded for Copy prompt while recording", () => {
   const f = fixture();
-  f.input(down, down, down, down, down, down, down, down, right, enter, "\x03");
+  f.input(up, up, right, enter, "\x03");
   assert.deepEqual(f.saved, [{ "copy-prompt": "ctrl+c" }]);
   assert.match(f.render(), /Shortcut\s+\[ Ctrl\+C \]/);
   assert.deepEqual(f.done, []);
@@ -224,7 +225,7 @@ test("Ctrl+C is recorded for Copy prompt while recording", () => {
 
 test("composer rows need the editor surface", () => {
   const f = fixture(undefined, false);
-  f.input(down, down, down, down, down, down, down, right);
+  f.input(up, up, up, right);
   assert.match(pane(f).join("\n"), /Record shortcut\s*\n/);
   assert.match(f.render(), /Needs the editor surface/);
   f.input(enter);
@@ -308,7 +309,7 @@ test("footer chips honor remapped select controls and drop labels before chips",
   assert(f.render(500).includes(`${chip("F6")} ${fg("muted", "Choose")}`));
   assert.doesNotMatch(fixture().render(24), /Move|Open|Remove|Close/);
   f.input(left, "\x10");
-  assert.match(f.render(), /Actions 10\/10/);
+  assert.match(f.render(), /Actions 11\/11/);
   f.input(right, "\x1b[17~");
   assert(f.render(500).includes(`${chip("Esc")} ${fg("muted", "Cancel")}`));
   for (const label of ["Move", "Choose", "Remove", "Back"]) assert(!f.render(500).includes(fg("muted", label)));
@@ -599,7 +600,7 @@ test("narrow right footer keeps labels before dropping the optional removal hint
 test("configured navigation beats the Space fallback", () => {
   const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.down": "space" }));
   f.input(" ");
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   assert.deepEqual(f.saved, []);
   f.input(right);
   f.input(" ");
@@ -608,14 +609,14 @@ test("configured navigation beats the Space fallback", () => {
 
   const enterNav = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.down": "enter", "tui.select.confirm": "f6" }));
   enterNav.input(enter);
-  assert.match(enterNav.render(), /Actions 2\/10/);
+  assert.match(enterNav.render(), /Actions 2\/11/);
   enterNav.input(right, enter);
   assert.doesNotMatch(enterNav.render(), /Press a key…/);
   assert.deepEqual(enterNav.saved, []);
 
   const enterOnly = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.down": "enter" }));
   enterOnly.input(enter);
-  assert.match(enterOnly.render(), /Actions 2\/10/);
+  assert.match(enterOnly.render(), /Actions 2\/11/);
   enterOnly.input(right);
   assert.match(enterOnly.render(500), /Space\s+Choose/);
   enterOnly.input(enter);
@@ -629,7 +630,7 @@ test("configured navigation beats the Space fallback", () => {
 
   const downConfirm = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.confirm": "down" }));
   downConfirm.input(down);
-  assert.match(downConfirm.render(), /Actions 2\/10/);
+  assert.match(downConfirm.render(), /Actions 2\/11/);
   downConfirm.input(right, down);
   assert.doesNotMatch(downConfirm.render(), /Press a key…/);
   assert.match(downConfirm.render(), /Enter\s+Choose/);
@@ -660,7 +661,7 @@ test("navigation keys never arm direct removal", () => {
     const key = nav === "delete" ? del : bs;
     const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.down": nav }));
     f.input(key);
-    assert.match(f.render(), /Actions 2\/10/);
+    assert.match(f.render(), /Actions 2\/11/);
     assert.match(f.render(500), new RegExp(`${nav === "delete" ? "Backspace" : "Del"}\\s+Remove`));
     f.input(right, key);
     assert.doesNotMatch(f.render(), /again to remove F2/);
@@ -672,7 +673,7 @@ test("navigation keys never arm direct removal", () => {
 test("terminal aliases cannot turn navigation into removal", () => {
   const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.down": "ctrl+h" }));
   f.input("\x08");
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   assert.doesNotMatch(f.render(), /again to remove/);
   assert.deepEqual(f.saved, []);
 });
@@ -696,7 +697,7 @@ test("hints skip shadowed confirm and removal keys", () => {
 test("Right never opens when it is the configured navigation key", () => {
   const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.down": "right", "tui.select.confirm": "right" }));
   f.input(right);
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   assert.match(f.render(), /Enter\s+Open/);
   f.input(enter);
   assert.match(f.render(), /Choose/);
@@ -716,7 +717,7 @@ test("Ctrl+H cannot confirm a Backspace removal", () => {
 test("Enter opens only when it is not a configured navigation key", () => {
   const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.down": "ctrl+m" }));
   f.input(enter);
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   assert.doesNotMatch(f.render(), /Choose/);
 });
 
@@ -730,7 +731,7 @@ test("a cancel key shadows the confirm hint", () => {
 test("fallback Tab keeps remapped navigation usable", () => {
   const rightNav = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "right" }));
   rightNav.input(right);
-  assert.match(rightNav.render(), /Actions 2\/10/);
+  assert.match(rightNav.render(), /Actions 2\/11/);
   rightNav.input("\t");
   assert.match(rightNav.render(), /Choose/);
 
@@ -777,7 +778,7 @@ test("Space opens only when no preferred opener remains", () => {
 test("unprobed confirm aliases cannot suppress fallback opener", () => {
   const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": ["right", "j"], "tui.select.confirm": "j" }));
   f.input("j");
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   f.input(" ");
   assert.match(f.render(), /Choose/);
 });
@@ -785,7 +786,7 @@ test("unprobed confirm aliases cannot suppress fallback opener", () => {
 test("return aliases are normalized before fallback selection", () => {
   const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "right", "tui.select.confirm": "return" }));
   f.input(enter);
-  assert.match(f.render(), /Actions 10\/10/);
+  assert.match(f.render(), /Actions 11\/11/);
   assert.match(f.render(), /Space\s+Open/);
   f.input(" ");
   assert.match(f.render(), /Choose/);
@@ -864,7 +865,7 @@ test("Ctrl+H removal prompt names Ctrl+H and ignores Backspace", () => {
 test("Backspace removal survives a Ctrl+H navigation alias", () => {
   const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.down": "ctrl+h" }));
   f.input("\x08");
-  assert.match(f.render(), /Actions 2\/10/);
+  assert.match(f.render(), /Actions 2\/11/);
   f.input(bs, bs);
   assert.deepEqual(f.saved, [{ sidebar: "f8", prompts: false }]);
 });
@@ -904,11 +905,14 @@ test("narrow terminals keep the active label and recording prompt", () => {
   assert.match(recording.render(24), /Press a key/);
 });
 
-test("recording prompts requires the editor surface", () => {
-  const f = fixture(undefined, false);
-  f.input(down, right, enter, f2);
-  assert.match(f.render(), /✕ Needs the editor surface/);
-  assert.doesNotMatch(f.render(), /F2|Press a key…/);
+test("recording prompt and skill pickers requires the editor surface", () => {
+  for (const [label, moves] of [["Prompt picker", [down]], ["Skill picker", [down, down]]] as const) {
+    const f = fixture(undefined, false);
+    f.input(...moves, right, enter, f2);
+    assert.match(pane(f).join("\n"), new RegExp(label));
+    assert.match(f.render(), /✕ Needs the editor surface/);
+    assert.doesNotMatch(f.render(), /F2|Press a key…/);
+  }
 });
 
 test("unbind requires two matching presses and ignores Kitty repeats and releases", () => {

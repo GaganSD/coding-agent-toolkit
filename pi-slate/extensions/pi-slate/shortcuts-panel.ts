@@ -62,7 +62,7 @@ export class ShortcutsPanel implements Component {
   private get recording() { return this.mode.kind === "recording"; }
   private get removing() { return this.removal; }
   private get disabled() {
-    return (this.action.id === "prompts" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
+    return (this.action.id === "prompts" || this.action.id === "skills" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
   }
 
   finish(): void {

@@ -4,6 +4,7 @@
 
 - Fix inconsistency with border corners.
 - Restyle the `/prompts` picker to match the other Slate panels.
+- Add `/skills` to browse skills and insert a skill command into the composer.
 
 ## 0.4.3
 
