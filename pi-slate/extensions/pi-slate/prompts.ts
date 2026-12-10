@@ -102,56 +102,94 @@ const openPromptsOverlay =
   async (ctx: ExtensionContext, active: () => boolean): Promise<void> => {
     const selected = await ctx.ui.custom<string | undefined>(
       (tui, theme, keybindings, done) => {
-        const search = new Input({ prompt: "", placeholder: "Search templates…", placeholderStyle: text => theme.fg("muted", text) });
+        const search = new Input({ prompt: "" });
         const controls = selectionKeys(keybindings);
         const confirm = keybindings.getKeys("tui.select.confirm").map(shortcutLabel).join("/") || "—";
         const filter = filterPrompts(prompts);
         let matches = prompts;
         let selected = 0;
         let closed = false;
+        let focused = false;
+        let previewFocused = false;
+        let scroll = 0;
+        let page = 1;
+        let maxScroll = 0;
+        let wrapped: { prompt: Prompt; columns: number; lines: string[] } | undefined;
+        const focusPreview = (value: boolean) => {
+          previewFocused = value;
+          search.focused = focused && !value;
+          if (value) scroll = 0;
+        };
+        const scrollBy = (step: number) => { scroll = Math.max(0, Math.min(maxScroll, scroll + step)); };
         const finish = (value?: string) => { closed = true; done(value); };
-        const close = panelAction(controls.cancel, "Close", 2, controls.matchesCancel, () => finish());
+        const close = panelAction(controls.cancel, "Close", 4, controls.matchesCancel, () => finish());
         const move = moveAction(controls, 0, step => { if (matches.length) selected = cycle(selected, step, matches.length); }, true);
-        // Unlike settings pickers, Space and cursor keys belong to the search box by default.
-        const insert = panelAction(confirm, "Insert", 1, data => keybindings.matches(data, "tui.select.confirm"), () => {
+        const openPreview = panelAction("→", "Preview", 1, data => matchesKey(data, "right"), () => focusPreview(true));
+        const backToSearch = panelAction("←", "Search", 1, data => matchesKey(data, "left"), () => focusPreview(false));
+        const scrollLines = { ...moveAction(controls, 0, scrollBy, true), label: "Scroll" };
+        const scrollPages = { ...panelAction("PgUp/PgDn", "Page", 3,
+          data => matchesKey(data, "pageUp") || matchesKey(data, "pageDown"),
+          data => scrollBy(matchesKey(data, "pageUp") ? -page : page), true), optional: true };
+        // Unlike settings pickers, Space belongs to the search box by default.
+        const insert = panelAction(confirm, "Insert", 2, data => keybindings.matches(data, "tui.select.confirm"), () => {
           const prompt = matches[selected];
           if (prompt) finish(prompt.content);
         });
 
+        const actions = () => previewFocused ? [close, backToSearch, scrollLines, scrollPages, insert]
+          : [close, move, ...(matches[selected] ? [openPreview, insert] : [])];
+        const preview = (prompt: Prompt, columns: number, rows: number, heading: boolean) => {
+          if (!wrapped || wrapped.prompt !== prompt || wrapped.columns !== columns) {
+            const body = displayText(prompt.content);
+            wrapped = { prompt, columns, lines: body.trim() ? wrapTextWithAnsi(body, Math.max(1, columns)) : ["Empty template"] };
+          }
+          const { lines } = wrapped;
+          page = Math.max(1, rows - Number(heading));
+          maxScroll = Math.max(0, lines.length - page);
+          scrollBy(0);
+          const title = `Preview ${scroll + 1}–${Math.min(scroll + page, lines.length)}/${lines.length}`;
+          const body = lines.slice(scroll, scroll + page).map(line => theme.fg("text", line));
+          return compactPicker(heading ? [theme.style(title, { fg: "accent", bold: true }), ...body] : body, columns, rows);
+        };
+
         const render = (width: number) => {
           const { height, tiny, inner, bodyHeight } = pickerGeometry(width, tui.terminal.rows);
           const prompt = matches[selected];
-          const actions = [...(matches.length > 1 ? [move] : []), ...(prompt ? [insert] : []), close];
+          const hints = actions().filter(action => action !== move || matches.length > 1);
           const searchLine = (columns: number) => {
-            const label = columns >= 24 ? theme.fg("accent", "Filter  ") : "";
-            return label + search.render(columns - (label ? 8 : 0))[0];
+            const label = columns >= 9 ? "Search: " : "";
+            return theme.fg(previewFocused ? "muted" : "accent", label) + search.render(columns - label.length)[0];
           };
-          const row = (columns: number, index: number) => focusRow(theme, promptLabel(matches[index]!), index === selected, true, columns);
+          const row = (columns: number, index: number) => focusRow(theme, promptLabel(matches[index]!), index === selected, !previewFocused, columns);
           const empty = theme.fg("muted", "No matching prompts");
           if (tiny) {
+            if (previewFocused && prompt) {
+              const footer = height >= 3 ? [footerHints(theme, hints, width)] : [];
+              return [...preview(prompt, width, height - footer.length, height >= 2), ...compactPicker(footer, width, footer.length)];
+            }
             return compactPicker(priorityLines([
               { text: theme.bold("Prompts"), priority: 1 },
               { text: searchLine(width), priority: 5 },
               { text: prompt ? row(width, selected) : empty, priority: 4 },
-              { text: footerHints(theme, actions, width), priority: 3 },
+              { text: footerHints(theme, hints, width), priority: 3 },
             ], height), width, height);
           }
           const list = (columns: number, rows: number) => [searchLine(columns), ...viewport(theme, "Templates",
             selected, matches.length, selected, matches.length || 1, columns, rows - 1,
             index => prompt ? row(columns, index) : empty)];
-          const detail = (columns: number, rows: number) => prompt ? renderDetails(theme, prompt, columns, rows)
-            : compactPicker([theme.fg("muted", "Try another search.")], columns, rows);
+          const detail = (columns: number, rows: number) => !prompt ? compactPicker([theme.fg("muted", "Try another search.")], columns, rows)
+            : previewFocused ? preview(prompt, columns, rows, true) : renderDetails(theme, prompt, columns, rows);
           return framedPicker(theme, width, "Prompts", pickerBody(theme, width, inner, bodyHeight, list, detail),
-            ["", footerHints(theme, actions, inner), ""]);
+            ["", footerHints(theme, hints, inner), ""], previewFocused ? "borderAccent" : "border");
         };
 
         const handleInput = (data: string) => {
           if (closed || isKeyRelease(data)) return;
           if (matchesKey(data, "ctrl+c")) { finish(); return; }
-          const action = [close, move, insert].find(candidate => candidate.matches(data));
+          const action = actions().find(candidate => candidate.matches(data));
           if (action) {
             if (!isKeyRepeat(data) || action.repeatable) action.run(data);
-          } else {
+          } else if (!previewFocused) {
             const before = search.getValue();
             search.handleInput(data);
             if (search.getValue() !== before) { matches = filter(search.getValue()); selected = 0; }
@@ -165,10 +203,11 @@ const openPromptsOverlay =
           handleInput,
 
           get focused() {
-            return search.focused;
+            return focused;
           },
           set focused(value: boolean) {
-            search.focused = value;
+            focused = value;
+            search.focused = value && !previewFocused;
           },
         };
       },

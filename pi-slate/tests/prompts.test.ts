@@ -115,7 +115,7 @@ test("picker sorts names naturally and searches ids, names, and descriptions", a
 });
 
 test("picker uses Slate's split frame and previews only the selected template", async (t) => {
-  const body = "Preview body with \x1b[31mplain text\x1b[0m\n" + "long line\n".repeat(24);
+  const body = "Preview body with \x1b[31mplain text\x1b[0m\n" + Array(24).fill("long line").join("\n");
   const f = await fixture(t, {
     first: "Opening template",
     second: `---\nname: Second template\ndescription: Explains the second template\n---\n${body}`,
@@ -123,6 +123,8 @@ test("picker uses Slate's split frame and previews only the selected template", 
   f.interact(picker => {
     const initial = textOf(picker, 88);
     assert.match(initial, /^╭─+╮/u);
+    assert.match(initial, /│ Search: +\x1b_pi:c\x07/u);
+    assert.doesNotMatch(initial, /Search templates|Filter/u);
     assert.match(initial, /Templates 1\/2/u);
     assert.match(initial, /│ Opening template/u);
     assert.match(initial, /› first.*│/u);
@@ -137,6 +139,38 @@ test("picker uses Slate's split frame and previews only the selected template", 
     assert.match(second, /│ …\s+│/u);
     assert.doesNotMatch(picker.render(88).join("\n"), /\x1b\[31m/u);
     assert.deepEqual(f.pasted, []);
+    picker.handleInput("\r");
+  });
+  await f.open();
+  assert.deepEqual(f.pasted, [body]);
+});
+
+test("Right focuses the full prompt, arrows and page keys scroll it, and Left returns to search", async (t) => {
+  const body = Array.from({ length: 35 }, (_, i) => `Excerpt line ${i + 1}`).join("\n") + "\nFinal sentinel";
+  const f = await fixture(t, { a: body, b: "Other template" });
+  f.interact(picker => {
+    picker.handleInput("Excerpt");
+    assert.match(textOf(picker, 88), /→.*Preview/u);
+    assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
+    picker.handleInput("\x1b[C");
+    assert.match(textOf(picker, 88), /Preview 1–14\/36/u);
+    assert.ok(!picker.render(88).join("\n").includes(CURSOR_MARKER));
+    picker.handleInput("\x1b[B");
+    assert.match(textOf(picker, 88), /Preview 2–15\/36/u);
+    for (let i = 0; i < 4; i++) picker.handleInput("\x1b[6~");
+    assert.match(textOf(picker, 88), /Preview 23–36\/36/u);
+    assert.match(textOf(picker, 88), /Final sentinel/u);
+    picker.handleInput("\x1b[5~");
+    assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
+    picker.handleInput("\x1b[D");
+    assert.ok(picker.render(88).join("\n").includes(CURSOR_MARKER));
+    assert.match(textOf(picker, 88), /Search: Excerpt/u);
+    assert.match(textOf(picker, 88), /Templates 1\/1/u);
+    assert.deepEqual(f.pasted, []);
+    picker.handleInput("\x1b[C");
+    f.terminal.rows = 7;
+    for (let i = 0; i < 18; i++) { textOf(picker, 20); picker.handleInput("\x1b[6~"); }
+    assert.match(textOf(picker, 20), /Final sentinel/u);
     picker.handleInput("\r");
   });
   await f.open();
