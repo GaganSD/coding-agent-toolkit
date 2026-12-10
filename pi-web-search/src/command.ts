@@ -1,13 +1,8 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveSettings } from "./providers/config.ts";
-import { providerName } from "./ui/provider-names.ts";
 
-export const WEB_SEARCH_USAGE = "Usage: /web-search [status]. Change settings in the /web-search panel.";
+export const WEB_SEARCH_USAGE = "Usage: /web-search (opens settings, including Status).";
 export const WEB_SEARCH_COMMAND = "web-search";
-
-export function webSearchCompletions(prefix: string): { value: string; label: string }[] {
-	return "status".startsWith(prefix.trimStart()) ? [{ value: "status", label: "status" }] : [];
-}
 
 type CommandContext = Pick<ExtensionCommandContext, "mode" | "hasUI" | "ui" | "modelRegistry" | "signal">;
 
@@ -26,7 +21,7 @@ export async function handleWebSearchCommand(
 			await openWebSearchPanel(ctx, "web");
 			return;
 		}
-		report = !action || action === "status" ? await buildSettingsReport() : WEB_SEARCH_USAGE;
+		report = !action ? await buildSettingsReport() : WEB_SEARCH_USAGE;
 	} catch {
 		tone = "error";
 		const config = await resolveSettings();
@@ -41,20 +36,7 @@ function configError(error: { configPath: string; issue?: { summary: string } })
 }
 
 export async function buildSettingsReport(): Promise<string> {
-	const [{ accountsSummary }, config] = await Promise.all([import("./ui/accounts.ts"), resolveSettings()]);
+	const [{ summaryText }, config] = await Promise.all([import("./ui/summary.ts"), resolveSettings()]);
 	if ("error" in config) return `Web search\n${configError(config.error)}`;
-	const { enabled, provider, model } = config.classifier;
-	return [
-		"Web search",
-		`Search tool  ${config.enabled ? "On" : "Off"}`,
-		`Web     ${providerName[config.web.provider]}`,
-		`Backup  ${config.web.fallback.filter((id) => id !== config.web.provider).map((id) => providerName[id]).join(" → ") || "None"}`,
-		`Code    ${[...new Set([config.code.provider, ...config.code.fallback])].map((kind) => providerName[kind]).join(" → ")}`,
-		`Multi-source  ${config.researchEnabled ? "On" : "Off"}     Classifier  ${(enabled || config.offTopicFallback) && provider && model ? `${provider}/${model}` : "None"}`,
-		...(config.offTopicFallback ? ["Fast web off-topic fallback  On"] : []),
-		"",
-		accountsSummary(),
-		`Brave endpoint  ${config.brave?.mode === "web" ? "Web search" : "LLM Context"}`,
-		"Open /web-search in the terminal UI to change these.",
-	].join("\n");
+	return `${summaryText(config)}\nOpen /web-search in the terminal UI to change these.`;
 }

@@ -15,7 +15,7 @@ import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 
 interface Command {
 	handler: (args: string, ctx: CommandCtx) => Promise<void>;
-	getArgumentCompletions: (prefix: string) => Array<{ value: string }>;
+	getArgumentCompletions?: (prefix: string) => Array<{ value: string }>;
 }
 
 interface Harness extends Command {
@@ -73,12 +73,8 @@ async function withCommand(
 	}
 }
 
-test("the registered command completes only status", () => withCommand(async ({ getArgumentCompletions }) => {
-	const values = (prefix: string) => getArgumentCompletions(prefix).map(({ value }) => value);
-	assert.deepEqual(values(""), ["status"]);
-	assert.deepEqual(values("sta"), ["status"]);
-	assert.deepEqual(values("unknown"), []);
-	assert.deepEqual(values("status "), []);
+test("the registered command offers no subcommands", () => withCommand(async ({ getArgumentCompletions }) => {
+	assert.equal(getArgumentCompletions, undefined);
 }));
 
 test("the default command opens the panel on the first setting every time", async () => {
@@ -117,27 +113,31 @@ test("unknown command arguments are redacted and leave config and auth untouched
 	}, stored);
 });
 
-test("status and the default command have the concise print summary", async () => {
+test("the default command prints the status summary outside the TUI", async () => {
 	await withCommand(async ({ handler, messages }) => {
-		for (const args of ["", "status"]) await handler(args, {
-			mode: "print", hasUI: false, ui: { notify: () => assert.fail("not interactive") },
-		});
-		assert.equal(messages.length, 2);
-		assert.equal(messages[0].content, messages[1].content);
+		await handler("", { mode: "print", hasUI: false, ui: { notify: () => assert.fail("not interactive") } });
+		assert.equal(messages.length, 1);
 		assert.equal(messages[0].content, [
-			"Web search", "Search tool  On", "Web     Exa", "Backup  Parallel", "Code    grep.app → Sourcegraph → GitHub",
-			"Multi-source  Off     Classifier  None", "", "Exa ○  Parallel ○  GitHub ○  Brave ○  Context7 ○",
-			"Brave endpoint  LLM Context",
+			"Web search",
+			"Search tool                On",
+			"Main Search Provider       Exa",
+			"Backup Search Provider(s)  Parallel",
+			"Code Provider(s)           grep.app → Sourcegraph → GitHub",
+			"Multi-source               Off",
+			"Classifier                 None",
+			"Connected                  None",
+			"No key                     Exa, Parallel, GitHub, Brave, Context7",
+			"Brave mode                 LLM Context",
 			"Open /web-search in the terminal UI to change these.",
 		].join("\n"));
 	});
 });
 
-test("status reports a disabled search tool without changing its settings", () => withCommand(async ({ handler, dir, messages }) => {
+test("the summary reports a disabled search tool without changing its settings", () => withCommand(async ({ handler, dir, messages }) => {
 	const path = join(dir, "web-search.json");
 	const config = '{"enabled":false,"classifier":{"enabled":true}}';
 	await writeFile(path, config);
-	await handler("status", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
+	await handler("", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
 	assert.match(messages.at(-1)?.content ?? "", /Search tool\s+Off/);
 	assert.equal(await readFile(path, "utf8"), config);
 }));

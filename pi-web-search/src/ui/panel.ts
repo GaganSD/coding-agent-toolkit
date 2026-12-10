@@ -26,7 +26,7 @@ const RESULT_PRESETS = [10, 15, 20];
 
 export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
 // The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled"] as const;
+export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled", "status"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
 const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
@@ -281,6 +281,7 @@ export class WebSearchPanel implements Component, Focusable {
 			} });
 			return options;
 		}
+		if (row === "status") return [];
 		if (row === "enabled" || row === "thorough") {
 			const current = row === "enabled" ? settings.enabled : settings.researchEnabled;
 			const field = row === "enabled" ? "enabled" : "research";
@@ -497,9 +498,10 @@ export class WebSearchPanel implements Component, Focusable {
 
 		const moveActive = !editor && !error && (this.right ? options.length > 1 : visible.length > 1);
 		const confirmActive = error ? !!error.issue?.fix : editorKey ? !editor.pending : editorCheck ? false
-			: this.right ? !!active : !!row;
+			: this.right ? !!active : !!row && row !== "status";
 		const backActive = !error && (!!editor || this.right);
-		const openActive = !error && !this.right && !editor && !!row;
+		// Status is read-only: there is nothing to open or change.
+		const openActive = !error && !this.right && !editor && !!row && row !== "status";
 		const moveHint = hint(move, moveActive), confirmHint = hint(confirm, confirmActive), backHint = hint(back, backActive), openHint = hint(open, openActive);
 		return {
 			move: moveHint, confirm: confirmHint, back: backHint,

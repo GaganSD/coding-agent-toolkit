@@ -214,7 +214,7 @@ test("classifier picker preserves Multi-source and links to the toggle", () => i
 	assert.match(screen(panel), /Multi-source/);
 	await panel.handleInput(" ");
 	assert.equal((await saved()).research.enabled, true);
-	await press(panel, left, up, up, up, up, up, right, up, up, enter);
+	await press(panel, left, up, up, up, up, up, up, right, up, up, enter);
 	assert.equal((await saved()).classifier.enabled, false);
 	assert.equal((await saved()).research.enabled, true);
 }));
@@ -782,4 +782,21 @@ test("a short terminal keeps the selected account action visible", () => isolate
 	const panel = await make("exa", { rows: 7 });
 	await press(panel, right);
 	assert.match(screen(panel, 60), /› Replace key/);
+}));
+
+test("Status sits below the Search tool switch and is read-only", () => isolated(async ({ config, make }) => {
+	const panel = await make("status");
+	const view = screen(panel);
+	assert.match(view, /── Tool[\s\S]*Search tool[\s\S]*› Status/);
+	assert.match(view, /Main Search Provider\s+Exa/);
+	assert.match(view, /Enter\s+Open\s+·\s+←\s+Back\s+→\s+Edit/);
+	await press(panel, enter, right);
+	assert.equal(panel.right, false);
+	await assert.rejects(readFile(config, "utf8"));
+	// Every summary line stays whole at the real overlay width, and search finds the row.
+	assert.match(screen(panel, 88), /Code Provider\(s\)[\s\S]*GitHub/);
+	assert.match(screen(panel, 88), /Context7/);
+	const searched = await make("web");
+	await press(searched, "s", "t", "a", "t", "u", "s");
+	assert.match(screen(searched), /› Status/);
 }));

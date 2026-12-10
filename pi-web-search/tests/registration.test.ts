@@ -9,6 +9,7 @@ import { SearchOutputSchema } from "../src/format.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CREDENTIAL_ENV_ALIASES, disableStoredCredentials, enableStoredCredentials } from "../src/env.ts";
 import webSearchExtension, { assertSupportedPiVersion } from "../src/index.ts";
+import { buildSettingsReport } from "../src/command.ts";
 import { CONFIG_PATH_ENV_VAR } from "../src/providers/config.ts";
 
 test("host version gate rejects older and malformed versions, without fallback", () => {
@@ -140,20 +141,13 @@ test("the /web-search command reports presence without keys", async () => {
 				delete process.env[name];
 			}
 			process.env.PARALLEL_API_KEY = "parallel-secret-value";
-			let report = "";
+			let report: string;
 			try {
 				const command = commands.find(
 					(entry) => entry.name === "web-search",
 				);
 				assert.ok(command);
-				await command.handler("status", {
-					mode: "tui", hasUI: true,
-					ui: {
-						notify: (message) => {
-							report = message;
-						},
-					},
-				});
+				report = await buildSettingsReport();
 			} finally {
 				for (const [name, value] of previous) {
 					if (value === undefined) {
@@ -165,29 +159,28 @@ test("the /web-search command reports presence without keys", async () => {
 			}
 
 			assert.match(report, /^Web search\n/);
-			assert.match(report, /Multi-source {2}On {5}Classifier {2}None/);
-			assert.match(report, /Exa ○ {2}Parallel ● Env {2}GitHub ● {2}Brave ○/);
+			assert.match(report, /Multi-source\s+On\nClassifier\s+None/);
+			assert.match(report, /Connected\s+Parallel, GitHub\nNo key\s+Exa, Brave, Context7/);
 			assert.doesNotMatch(report, /gh-secret-value/);
 			assert.doesNotMatch(report, /parallel-secret-value/);
 		},
 	);
 });
 
-test("headless status does not create config or auth at the overridden path", async () => {
+test("the headless summary does not create config or auth at the overridden path", async () => {
 	await loadExtension(undefined, async ({ commands, messages }, dir) => {
 		process.env[CONFIG_PATH_ENV_VAR] = join(dir, "nested", "web-search.json");
-		await commands[0].handler("status", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
+		await commands[0].handler("", { hasUI: false, ui: { notify: () => assert.fail("headless") } });
 		assert.equal(messages.length, 1);
 		assert.match(messages[0].content, /Search tool\s+On/);
 		assert.deepEqual(await readdir(dir), []);
 	});
 });
 
-test("status reports malformed config without modifying it or exposing its values", async () => {
+test("the summary reports malformed config without modifying it or exposing its values", async () => {
 	for (const config of ["{ broken", JSON.stringify({ unrelated: "private-config-value" })]) {
-		await loadExtension(config, async ({ commands }, dir) => {
-			let report = "";
-			await commands[0].handler("status", { mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } } });
+		await loadExtension(config, async (_extension, dir) => {
+			const report = await buildSettingsReport();
 			assert.match(report, /✕ .*web-search\.json: .*Open \/web-search/);
 			assert.equal(await readFile(join(dir, "web-search.json"), "utf8"), config);
 			assert.doesNotMatch(report, /private-config-value/);

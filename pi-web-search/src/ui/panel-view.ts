@@ -8,6 +8,7 @@ import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
 import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
 import { descriptions, labels, sections } from "./rows.ts";
+import { settingsSummary } from "./summary.ts";
 import { plainLine } from "./transcript.ts";
 
 export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted"; text: string };
@@ -125,7 +126,25 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		// Ready is the normal state; only say something when the provider will be skipped.
 		return provider && !providerReady(provider) ? [status("warning", skipped)] : [];
 	};
+	// Label and value on one line when they fit; otherwise the value wraps under its label.
+	const statusRows = (columns: number) => {
+		const summary = settingsSummary(settings);
+		const width = Math.max(...summary.map(([label]) => label.length));
+		return summary.flatMap(([label, text]) => {
+		const line = `${th.fg("muted", label.padEnd(width))}  ${th.fg("text", text)}`;
+		if (visibleWidth(line) <= columns) return [line];
+		return [th.fg("muted", label), ...wrapTextWithAnsi(th.fg("text", text), Math.max(1, columns - 2)).map((part) => `  ${part}`)];
+		});
+	};
 	const detailContent = (columns: number, slots: number) => {
+		if (row === "status") {
+			const info = wrapTextWithAnsi(th.fg("text", descriptions.status!), columns);
+			const rows = statusRows(columns);
+			const intro = info.length + 1 + rows.length <= slots ? [...info, ""] : [];
+			const room = slots - intro.length;
+			if (rows.length <= room) return [...intro, ...rows];
+			return [...intro, ...rows.slice(0, Math.max(0, room - 1)), th.fg("dim", `↓ ${rows.length - room + 1} more`)];
+		}
 		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;
 		const link = row && isAccount(row) ? providerHelp[row].keyUrl : undefined;
 		const description = [...(info && columns > 0 ? wrapTextWithAnsi(th.fg("text", info), columns) : []), ...(link ? [th.fg("dim", link)] : [])];
@@ -158,7 +177,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 
 	if (tiny) {
 		const identity = `${!right && !error ? th.fg("accent", "›") + " " : gutter}${th.style(row ? labels[row] : "No matches", { bold: true })}`;
-		if (!error && (right || editor)) return compactPicker([...detailContent(width, Math.max(0, height - Number(!!priority))), ...(priority ? [priority] : [])], width, height);
+		if (!error && (right || editor || row === "status")) return compactPicker([...detailContent(width, Math.max(0, height - Number(!!priority))), ...(priority ? [priority] : [])], width, height);
 		if (height === 1) return compactPicker([priority || identity], width, height);
 		return compactPicker([searchLine(width), priority || identity, "Web search settings"], width, height);
 	}

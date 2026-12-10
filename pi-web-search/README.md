@@ -26,7 +26,7 @@ Compared with the most popular web access package, `npm:pi-web-access`:
 
 ## Use
 
-Open `/web-search` to turn the search tool on or off, manage accounts, or change ranking. Use `/web-search status` for a read-only summary.
+Open `/web-search` to turn the search tool on or off, manage accounts, change ranking, or check **Status**.
 
 The agent sends exactly one of `query`, `urls` or `ref`:
 

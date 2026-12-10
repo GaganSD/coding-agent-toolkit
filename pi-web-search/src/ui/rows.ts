@@ -3,16 +3,17 @@ import type { PanelRow } from "./panel.ts";
 
 export const labels: Record<PanelRow, string> = {
 	enabled: "Search tool", web: "Main Search Provider", fallback: "Backup Search Provider(s)", code: "Code Provider(s)", thorough: "Multi-source", results: "Results",
-	...providerName, classifier: "Classifier",
+	...providerName, classifier: "Classifier", status: "Status",
 };
 
 export const descriptions: Partial<Record<PanelRow, string>> = {
-	enabled: "Turns the search tool on or off without changing your other settings.",
-	web: "Searches the web first.", fallback: "Tried in numbered order when the main search provider errors or is rate limited.",
-	code: "Search public repositories. Use Edit backups to change the order.",
-	thorough: "Lets the model ask up to two sources at once for harder questions. Slower, more complete.",
+	enabled: "Turns the search tool on or off.",
+	web: "Searches the web first.", fallback: "Used in order when the main provider fails or is rate limited.",
+	code: "Searches public repositories. Reorder backups with Edit backups.",
+	thorough: "Lets the model ask up to two sources at once. Slower, more complete.",
 	results: "Maximum number of results returned per search.",
 	classifier: "Ranks multi-source results and hides unsafe ones. Billed to that provider’s account.",
+	status: "Read-only summary of your settings.",
 };
 
 export const sections: Partial<Record<PanelRow, string>> = { web: "Search", exa: "Accounts", classifier: "Ranking", enabled: "Tool" };
@@ -26,6 +27,7 @@ export const aliases: Partial<Record<PanelRow, string>> = {
 	thorough: "multi source research deep",
 	results: "max maximum count",
 	classifier: "ranking rank judgment classifier model",
+	status: "summary overview current setup",
 	exa: "account key credential",
 	parallel: "account key credential",
 	github: "account key token credential",
