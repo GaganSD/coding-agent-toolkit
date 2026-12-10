@@ -185,11 +185,12 @@ test("test suites partition every test exactly once and contain real integration
 
 test("package content checks reject missing entrypoints, secrets and development files", () => {
   const manifest = { pi: { extensions: ["./src/index.ts"] } };
-  const files = ["package.json", "README.md", "LICENSE", "src/index.ts"];
+  const files = ["package.json", "README.md", "LICENSE", "CHANGELOG.md", "src/index.ts"];
   validateContents(manifest, files);
   for (const extra of [".env", ".env.local", ".npmrc", "auth.json", "secrets/private.pem", "../secret", "/absolute", "node_modules/x.js", "scripts/publish.js", "tests/a.test.ts"]) {
     assert.throws(() => validateContents(manifest, [...files, extra]));
   }
   assert.throws(() => validateContents(manifest, files.slice(0, -1)), /entrypoint/);
+  assert.throws(() => validateContents(manifest, files.filter(file => file !== "CHANGELOG.md")), /CHANGELOG/);
   assert.throws(() => validateContents({ ...manifest, scripts: { postinstall: "anything" } }, files), /install hook/);
 });

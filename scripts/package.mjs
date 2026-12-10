@@ -8,6 +8,8 @@ import { isolatedEnvironment, isMain, npm, root, run } from "./lib.mjs";
 
 export function validateContents(manifest, files) {
   assert(files.includes("package.json") && files.includes("README.md") && files.includes("LICENSE"));
+  // Pi shows "Extension Updates" only from a shipped CHANGELOG.md.
+  assert(files.includes("CHANGELOG.md"), "Missing CHANGELOG.md: Pi cannot show release notes");
   for (const file of files) {
     assert(!file.startsWith("/") && !file.split("/").includes(".."), `Unsafe archive path: ${file}`);
     assert(!/(^|\/)(node_modules|tests?|scripts|\.git|\.github|\.pi)(\/|$)/.test(file), `Development file shipped: ${file}`);
