@@ -227,24 +227,15 @@ adding another runner. There is no separate Snyk workflow.
 
 For each affected package:
 
-One `snyk test --severity-threshold=high --dev` scan covers production and
-development dependencies (`scripts/dependency-audit.mjs`). A finding fails the
-job only when this repository can act on it:
-
-- Findings whose dependency path runs through the Pi host (`@earendil-works/*`)
-  never fail. Pi pins those versions and ships them to users itself; they are
-  reported as warnings until a Pi release fixes them.
-- PR and main CI compare the remaining findings against a scan of the base
-  revision. A new advisory, vulnerable version, dependency path, or severity
-  increase fails the job. Inherited findings are reported as warnings, so an
-  advisory disclosed against an existing dependency does not block unrelated
-  changes. Parent package versions along an unchanged path do not count.
-- Scheduled and manually dispatched scans have no baseline: a finding fails
-  only when Snyk lists a fixed version. Findings with no published fix are
-  warnings.
-- Scanner failures never count as a clean scan; transient API errors are tried
-  up to five times before failing. This job does not apply Snyk ignore rules;
-  the separate Snyk PR check is unchanged.
+- `snyk test --severity-threshold=high --fail-on=upgradable --dev` fails the
+  job on high or critical advisories that a direct dependency upgrade fixes.
+  Advisories pinned by Pi or with no published fix are listed but do not fail.
+  One scan is enough because `--dev` includes production **and** development
+  dependencies; Pi packages publish TypeScript source, so dev
+  dependencies stay on the build path. Advisories (exit code 1) fail
+  immediately. Transient Snyk API errors (exit code 2) are retried five times
+  and then skipped with a warning, so an upstream Snyk outage does not fail the
+  build; the separate Snyk PR check still gates advisories.
 - `snyk monitor` refreshes the package's snapshot in the Snyk web UI. It runs
   only on `main` pushes (`github.event_name == 'push'`) and is best-effort, so
   a Snyk outage cannot freeze a release.
@@ -260,15 +251,10 @@ Snyk requires the repository secret `SNYK_TOKEN`. Generate one at
 Settings → Secrets and variables → Actions. Fork pull requests cannot read
 repository secrets, so the Snyk steps are skipped there; selected checks and the
 unconditional secret lane still run. `publish.yml` passes `secrets: inherit` to `ci.yml` so the
-scan also gates `main`. Add `--org=<id>` to the test and monitor commands only if the
-token must report under a specific organization. The audit command is in
-`scripts/dependency-audit.mjs`.
+scan also gates `main`. Add `--org=<id>` to the two commands only when the
+token must report under a specific organization.
 
 Snyk's free tier covers public repositories without a monthly test limit.
-
-If Pi pins an affected dependency, a package can use an npm override once a
-compatible fixed version is published. Verify the resolved lockfile and remove
-the override when Pi ships a patched pin.
 
 ## Quickstart CI
 
