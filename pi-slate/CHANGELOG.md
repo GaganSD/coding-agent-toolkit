@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix inconsistency with border corners.
+- Restyle the `/prompts` picker to match the other Slate panels.
 
 ## 0.4.3
 

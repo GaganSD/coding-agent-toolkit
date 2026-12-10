@@ -75,6 +75,27 @@ export function footerHints(th: Theme, actions: readonly PanelAction[], columns:
   return variants.find(text => visibleWidth(text) <= columns) ?? (required.length < visible.length ? required : visible).map(({ key }) => key).join(" ");
 }
 
+export type FooterHint = { action: PanelAction; active: boolean };
+
+/**
+ * Footer hints in fixed groups split by `·`. Hints stay put across panel states: an unavailable one is
+ * muted, not removed, and `trailing` sits at the right edge. Falls back to `footerHints` of the active
+ * hints when the groups do not fit.
+ */
+export function groupedHints(th: Theme, groups: readonly (readonly FooterHint[])[], trailing: PanelAction, columns: number): string {
+  const chip = ({ action, active }: FooterHint) => th.style(` ${action.key} `, { fg: active ? "accent" : "dim", bg: "userMessageBg" });
+  const labeled = (hint: FooterHint) => `${chip(hint)} ${th.fg(hint.active ? "muted" : "dim", hint.action.label)}`;
+  const visible = groups.map(group => group.filter(({ action }) => action.key !== "—")).filter(group => group.length);
+  const tail = { action: trailing, active: true };
+  // Labels first, then bare keys; both keep every hint in place. The plain fallback is for very narrow panes.
+  for (const [hint, gap, divider] of [[labeled, "  ", "  ·  "], [chip, " ", " · "]] as const) {
+    const left = visible.map(group => group.map(hint).join(gap)).join(th.fg("border", divider));
+    const spare = columns - visibleWidth(left) - visibleWidth(hint(tail));
+    if (spare >= 3) return left + " ".repeat(spare) + hint(tail);
+  }
+  return footerHints(th, [...visible.flat().filter(({ active }) => active).map(({ action }) => action), trailing], columns);
+}
+
 export function panelAction(key: string, label: string, hint: number, matches: PanelAction["matches"], run: PanelAction["run"], repeatable = false): PanelAction {
   return { key, label, hint, matches, run, repeatable };
 }

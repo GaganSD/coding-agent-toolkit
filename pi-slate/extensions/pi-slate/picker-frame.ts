@@ -34,9 +34,12 @@ export function viewport(th: Theme, title: string, position: number, total: numb
 
 type Pane = (columns: number, rows: number) => string[];
 
-export function pickerBody(th: Theme, width: number, inner: number, rows: number, first: Pane, second: Pane): string[] {
+export function pickerBody(th: Theme, width: number, inner: number, rows: number, first: Pane, second: Pane, ratio = 0.48): string[] {
   if (width >= 68) {
-    const left = Math.floor((inner - 3) * 0.48), right = inner - 3 - left;
+    const total = inner - 3;
+    // Room for the cursor and a 21-column template name; never let either pane collapse.
+    const left = Math.min(total - 1, Math.max(Math.min(24, total - 1), Math.floor(total * ratio)));
+    const right = total - left;
     const a = first(left, rows), b = second(right, rows);
     return a.map((line, i) => line + th.fg("border", " │ ") + b[i]!);
   }

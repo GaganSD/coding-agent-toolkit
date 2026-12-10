@@ -127,25 +127,46 @@ test("picker uses Slate's split frame and previews only the selected template", 
     second: `---\nname: Second template\ndescription: Explains the second template\n---\n${body}`,
   });
   f.interact(picker => {
-    const initial = textOf(picker, 88);
+    const initial = textOf(picker, 96);
     assert.match(initial, /^╭─+╮/u);
-    assert.equal(initial.split("\n")[1], `│${" ".repeat(39)}Prompts${" ".repeat(40)}│`);
-    assert.match(initial, /│ Search: +\x1b_pi:c\x07/u);
+    assert.match(initial.split("\n")[1]!, /^│ Prompts +│$/u);
+    assert.match(initial, /│ Search {2,}\x1b_pi:c\x07/u);
     assert.doesNotMatch(initial, /Search templates|Filter/u);
     assert.match(initial, /Templates 1\/2/u);
     assert.match(initial, /│ Opening template/u);
+    assert.match(initial, /│ \/first/u);
+    assert.match(initial, /── Preview/u);
     assert.match(initial, /› first.*│/u);
-    assert.match(initial, /↑↓.*Move.*Enter.*Insert.*Esc.*Close/u);
+    assert.match(initial, /↑↓ +Scroll +Enter +Insert +· +← +Back +→ +Preview +· +o +Open +c +Copy +Esc +Close/u);
     assert.doesNotMatch(initial, /Preview body|Explains the second template/u);
     picker.handleInput("\x1b[B");
-    const second = textOf(picker, 88);
+    const second = textOf(picker, 96);
     assert.match(second, /Templates 2\/2/u);
     assert.match(second, /› Second template.*│/u);
     assert.match(second, /Explains the second template/u);
     assert.match(second, /Preview body with plain text/u);
     assert.match(second, /│ …\s+│/u);
-    assert.doesNotMatch(picker.render(88).join("\n"), /\x1b\[31m/u);
+    assert.doesNotMatch(picker.render(96).join("\n"), /\x1b\[31m/u);
     assert.deepEqual(f.pasted, []);
+    picker.handleInput("\r");
+  });
+  await f.open();
+  assert.deepEqual(f.pasted, [body]);
+});
+
+test("previews render light markdown while insert and copy keep the raw template", async (t) => {
+  const body = "# Heading\nUse **bold** and ${1:-x} $ARGUMENTS $2 $@\nplain";
+  const f = await fixture(t, { md: `---\nname: Markdown\n---\n${body}` });
+  f.interact(picker => {
+    const list = textOf(picker, 96);
+    assert.match(list, /Heading/u);
+    assert.doesNotMatch(list, /# Heading|\*\*/u);
+    assert.match(list, /Use bold and \$\{1:-x\} \$ARGUMENTS \$2 \$@/u);
+    picker.handleInput("\x1b[C");
+    const preview = textOf(picker, 96);
+    assert.match(preview, /Heading/u);
+    assert.doesNotMatch(preview, /# Heading|\*\*/u);
+    assert.match(preview, /Use bold and \$\{1:-x\} \$ARGUMENTS \$2 \$@/u);
     picker.handleInput("\r");
   });
   await f.open();
@@ -157,30 +178,37 @@ test("Right keeps the prompt name visible, arrows scroll it, and Left returns to
   const f = await fixture(t, { a: `---\nname: Excerpt template\n---\n${body}`, b: "Other template" });
   f.interact(picker => {
     picker.handleInput("Excerpt");
-    assert.match(textOf(picker, 88), /→.*Preview/u);
-    assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
+    assert.match(textOf(picker, 96), /→.*Preview/u);
+    assert.doesNotMatch(textOf(picker, 96), /Final sentinel/u);
+    const footer = () => textOf(picker, 96).split("\n").find(line => /Esc +Close/u.test(line))!;
+    const columns = (line: string) => ["Scroll", "Enter", "←", "→", "Open", "Esc"].map(key => line.indexOf(key));
+    const listFooter = footer();
     picker.handleInput("\x1b[C");
-    const focused = picker.render(88).join("\n");
+    // Shared hints keep their columns when focus moves; only their labels change.
+    assert.deepEqual(columns(footer()), columns(listFooter));
+    assert.match(listFooter, /Close +│$/u);
+    const focused = picker.render(96).join("\n");
     assert.match(focused, /^\x1b\[34m╭/u);
     assert.doesNotMatch(focused, /\x1b\[33m|\x1b_pi:(?:c|fc)\x07/u);
-    assert.match(focused, /│ \x1b\[39m\x1b\[46mExcerpt template/u);
-    assert.doesNotMatch(focused, /\x1b\[46m[^\n]*› Excerpt template|PgUp|PgDn/u);
-    assert.match(textOf(picker, 88), /│ Excerpt template +1–13\/36 │/u);
+    assert.doesNotMatch(focused, /\x1b\[46mExcerpt template/u);
+    assert.match(focused, /│ \x1b\[39mExcerpt template/u);
+    assert.match(textOf(picker, 96), /│ Excerpt template +1–13 \/ 36 ↓/u);
+    assert.match(textOf(picker, 96), /↑↓ +Scroll +Enter +Insert +· +← +Back +→ +Preview +· +o +Open +c +Copy +Esc +Close +│$/mu);
     picker.handleInput("\x1b[6~");
-    assert.match(textOf(picker, 88), /Excerpt template +1–13\/36/u);
+    assert.match(textOf(picker, 96), /Excerpt template +1–13 \/ 36 ↓/u);
     picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 88), /Excerpt template +2–14\/36/u);
+    assert.match(textOf(picker, 96), /Excerpt template +2–14 \/ 36 ↓/u);
     for (let i = 0; i < 36; i++) picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 88), /Excerpt template +24–36\/36/u);
-    assert.match(textOf(picker, 88), /Final sentinel/u);
+    assert.match(textOf(picker, 96), /Excerpt template +24–36 \/ 36/u);
+    assert.match(textOf(picker, 96), /Final sentinel/u);
     picker.handleInput("\x1b[5~");
-    assert.match(textOf(picker, 88), /Final sentinel/u);
+    assert.match(textOf(picker, 96), /Final sentinel/u);
     picker.handleInput("\x1b[A");
-    assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
+    assert.doesNotMatch(textOf(picker, 96), /Final sentinel/u);
     picker.handleInput("\x1b[D");
-    assert.ok(picker.render(88).join("\n").includes(CURSOR_MARKER));
-    assert.match(textOf(picker, 88), /Search: Excerpt/u);
-    assert.match(textOf(picker, 88), /Templates 1\/1/u);
+    assert.ok(picker.render(96).join("\n").includes(CURSOR_MARKER));
+    assert.match(textOf(picker, 96), /Search {2,}Excerpt/u);
+    assert.match(textOf(picker, 96), /Templates 1\/1/u);
     assert.deepEqual(f.pasted, []);
     picker.handleInput("\x1b[C");
     f.terminal.rows = 7;
@@ -200,9 +228,9 @@ test("Open launches the selected file, Copy writes the body, and neither changes
   for (const key of ["c", "o", "o"]) {
     f.interact(picker => {
       picker.handleInput(name); // These letters remain ordinary text while search owns focus.
-      assert.match(textOf(picker, 88), /Templates 1\/1/u);
+      assert.match(textOf(picker, 96), /Templates 1\/1/u);
       picker.handleInput("\x1b[C");
-      assert.match(textOf(picker, 88), /│.*Enter +Insert +o +Open +c +Copy/u);
+      assert.match(textOf(picker, 96), /Enter +Insert +·.*· +o +Open +c +Copy/u);
       picker.handleInput(key);
     });
     await f.open();
@@ -315,8 +343,9 @@ test("picker rows fit narrow widths including no matches and multiline names", a
       }
     }
     picker.handleInput("not found");
-    assert.match(textOf(picker, 88), /No matching prompts/u);
-    assert.doesNotMatch(textOf(picker, 88), /Enter.*Insert/u);
+    assert.match(textOf(picker, 96), /No matching prompts/u);
+    // Insert stays in place but muted; Enter below must not insert anything.
+    assert.match(textOf(picker, 96), /Enter +Insert/u);
     for (const line of picker.render(12)) assert.ok(visibleWidth(line) <= 12);
     picker.handleInput("\r");
     picker.handleInput("\x1b");
