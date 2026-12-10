@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { assessOffTopic } from "../src/classifier/offtopic.ts";
@@ -13,6 +11,7 @@ import { providerError, type StreamResult } from "../src/providers/types.ts";
 import { parseLibraryQuery } from "../src/library-query.ts";
 import { readUrls } from "../src/read/index.ts";
 import { search, type SearchInput } from "../src/search.ts";
+import { withConfigFile as withSettings } from "./fixtures/config.ts";
 
 const ctx = {} as ExtensionContext;
 const localFailure = {
@@ -24,21 +23,6 @@ function textOf(result: AgentToolResult<WebSearchDetails>): string {
 	const item = result.content[0];
 	assert.equal(item.type, "text");
 	return item.text;
-}
-
-async function withSettings(settings: unknown, run: () => Promise<void>): Promise<void> {
-	const dir = await mkdtemp(join(tmpdir(), "unified-search-"));
-	const previous = process.env[CONFIG_PATH_ENV_VAR];
-	try {
-		const path = join(dir, "web-search.json");
-		await writeFile(path, typeof settings === "string" ? settings : JSON.stringify(settings));
-		process.env[CONFIG_PATH_ENV_VAR] = path;
-		await run();
-	} finally {
-		if (previous === undefined) delete process.env[CONFIG_PATH_ENV_VAR];
-		else process.env[CONFIG_PATH_ENV_VAR] = previous;
-		await rm(dir, { recursive: true, force: true });
-	}
 }
 
 function document(providerKind: StreamResult["providerKind"], url = "https://example.test/evidence"): StreamResult {

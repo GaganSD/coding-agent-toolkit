@@ -4,7 +4,7 @@ import type { SearchRequest } from "./index.ts";
 import { publicResultUrl } from "./result-url.ts";
 import { jinaFetch } from "./jina.ts";
 import { mergeStreamResults, sourcesFromResults } from "./results.ts";
-import { isProviderError, providerError, type SearchResultDetail, type StreamResult } from "./types.ts";
+import { asRecord, isProviderError, providerError, type SearchResultDetail, type StreamResult } from "./types.ts";
 
 export const BRAVE_CONTEXT_URL = "https://api.search.brave.com/res/v1/llm/context";
 export const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
@@ -42,13 +42,13 @@ export async function braveSearch(req: SearchRequest, options: { fetchImpl?: Fet
 		if (search.reason instanceof Error) search.reason.message = search.reason.message.replaceAll(key, "[redacted]");
 		throw search.reason;
 	}
-	const body = record(search.value);
-	const web = record(body?.web);
-	const items = context ? record(body?.grounding)?.generic
+	const body = asRecord(search.value);
+	const web = asRecord(body?.web);
+	const items = context ? asRecord(body?.grounding)?.generic
 		: web?.results ?? (body?.type === "search" && body.web === undefined ? [] : undefined);
 	if (!Array.isArray(items)) throw providerError("parse_error", "Brave returned an invalid result envelope.", { retryable: true });
 	const searchResults = items.flatMap((value): SearchResultDetail[] => {
-		const hit = record(value);
+		const hit = asRecord(value);
 		const url = publicResultUrl(hit?.url);
 		if (!hit || !url) return [];
 		const snippets = Array.isArray(hit.snippets) ? hit.snippets.filter((text): text is string => typeof text === "string") : [];
@@ -78,10 +78,6 @@ const braveHttpError: typeof normalizeHttpError = (response, text) => {
 	}
 	return base;
 };
-
-function record(value: unknown): Record<string, unknown> | undefined {
-	return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 
 function plainText(text: string): string {
 	const named: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };

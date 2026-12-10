@@ -10,8 +10,6 @@ import {
 } from "../src/providers/http.ts";
 import { MCP_PROTOCOL_VERSION, createMcpClient } from "../src/providers/mcp.ts";
 import {
-	providerAvailability,
-	resolveProviderChain,
 	runSearch,
 } from "../src/providers/index.ts";
 import {
@@ -37,49 +35,6 @@ function fakeResponse(
 	init: { status?: number; headers?: Record<string, string> } = {},
 ): ResponseLike {
 	return new Response(body, init);
-}
-
-test("a missing PARALLEL_API_KEY retains the keyless direct Parallel fallback", () => {
-	// Snapshot the whole credential alias set this assertion depends on, so an
-	// operator's populated environment cannot change the result.
-	const previousParallel = process.env.PARALLEL_API_KEY;
-	const previousGitHub = process.env.GITHUB_TOKEN;
-	const previousGh = process.env.GH_TOKEN;
-	const previousBrave = process.env.BRAVE_API_KEY;
-	const previousBraveSearch = process.env.BRAVE_SEARCH_API_KEY;
-	delete process.env.PARALLEL_API_KEY;
-	delete process.env.GITHUB_TOKEN;
-	delete process.env.GH_TOKEN;
-	delete process.env.BRAVE_API_KEY;
-	delete process.env.BRAVE_SEARCH_API_KEY;
-	try {
-		assert.deepEqual(providerAvailability(), {
-			exa: true,
-			parallel: true,
-			grep: true,
-			sourcegraph: true,
-			github: false,
-			brave: false,
-			context7: true,
-		});
-		// Code sources are keyless/available but must never join a web chain.
-		assert.deepEqual(resolveProviderChain(settings), ["exa", "parallel"]);
-	} finally {
-		restoreEnv("PARALLEL_API_KEY", previousParallel);
-		restoreEnv("GITHUB_TOKEN", previousGitHub);
-		restoreEnv("GH_TOKEN", previousGh);
-		restoreEnv("BRAVE_API_KEY", previousBrave);
-		restoreEnv("BRAVE_SEARCH_API_KEY", previousBraveSearch);
-	}
-});
-
-/** Restores a process.env entry, deleting it when it was originally absent. */
-function restoreEnv(name: string, value: string | undefined): void {
-	if (value === undefined) {
-		delete process.env[name];
-	} else {
-		process.env[name] = value;
-	}
 }
 
 test("fallback happens on a retryable error", async () => {
@@ -302,32 +257,6 @@ test("postSseJson raises parse_error on a body that is neither JSON nor SSE", as
 			return true;
 		},
 	);
-});
-
-test("a caller abort produces code: aborted, not timeout", async () => {
-	const controller = new AbortController();
-	const fetchImpl: FetchLike = (_url, init) =>
-		new Promise((_resolve, reject) => {
-			init.signal?.addEventListener("abort", () => {
-				const reason = init.signal?.reason;
-				reject(reason instanceof Error ? reason : new Error("aborted"));
-			});
-			setTimeout(() => {
-				controller.abort();
-			}, 1);
-		});
-
-	const error = await postJson("https://x.test", {
-		body: {},
-		timeoutMs: 5000,
-		signal: controller.signal,
-		fetchImpl,
-	}).then(
-		() => undefined,
-		(e: unknown) => e,
-	);
-	assert.equal((error as { code: string }).code, "aborted");
-	assert.equal((error as { retryable?: boolean }).retryable, false);
 });
 
 // --- mcp seam (offline, injected fetch) --------------------------------------

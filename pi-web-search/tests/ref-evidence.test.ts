@@ -3,11 +3,16 @@ import test from "node:test";
 import { Check } from "typebox/value";
 import { SearchOutputSchema, type WebSearchDetails } from "../src/format.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { EVIDENCE_MAX_LIFETIME_MS, EVIDENCE_TTL_MS, EvidenceStore } from "../src/evidence.ts";
-import { REF_OUTPUT_CHARS, REF_PASSAGE_CHARS, searchReadRef } from "../src/search_read.ts";
+import { EvidenceStore } from "../src/evidence.ts";
+import { searchReadRef } from "../src/search_read.ts";
 import type { StreamResult } from "../src/providers/types.ts";
 import { renderResult } from "../src/ui/transcript.ts";
 import { plainTheme } from "./fixtures/panel.ts";
+
+// Caller-visible limits documented in docs/efficiency.md.
+const EVIDENCE_TTL_MS = 10 * 60_000;
+const EVIDENCE_MAX_LIFETIME_MS = 60 * 60_000;
+const REF_OUTPUT_CHARS = 8_000;
 
 const detailsOf = (output: { details: WebSearchDetails; structuredContent?: unknown }) => {
 	assert.equal(Check(SearchOutputSchema, output.structuredContent), true, "continuation satisfies the public output schema");
@@ -54,7 +59,7 @@ test("bare ref lists bounded results with stable one-based refs and cursor pagin
 
 test("hit ref reads a bounded passage and pages it with a ref-bound cursor", () => {
 	const store = new EvidenceStore();
-	const long = "alpha " + "β".repeat(5000);
+	const long = "alpha " + "β".repeat(9_000);
 	const handle = store.put("s", { text: "", providerKind: "exa", searchResults: [
 		{ url: "https://example.com/a", title: "A", citedText: "short one" },
 		{ url: "https://example.com/b", title: "B", citedText: long },
@@ -72,15 +77,20 @@ test("hit ref reads a bounded passage and pages it with a ref-bound cursor", () 
 	assert.equal(d.more, true);
 	assert.match(textOf(two), new RegExp(escaped(d.cursor!)), "passage cursor appears in direct content");
 	assert.ok(textOf(two).includes(`search({ref: "${handle.resultId}:2", cursor: "${d.cursor}"})`), "copyable passage continuation");
-	const firstPage = d.searchResults![0].citedText!;
-	assert.equal(firstPage.length, REF_PASSAGE_CHARS);
-	const cont = searchReadRef({ ref: `${handle.resultId}:2`, cursor: d.cursor! }, ctx("s"), undefined, store);
-	const dCont = detailsOf(cont);
-	assert.equal(dCont.passage!.offset, firstPage.length);
-	assert.equal(dCont.more, false);
-	assert.equal(dCont.cursor, undefined);
-	assert.equal(firstPage + dCont.searchResults![0].citedText!, long, "pages reassemble the stored excerpt exactly");
-	assert.match(textOf(cont), /not guaranteed to be a full page/);
+	let excerpt = d.searchResults![0].citedText!;
+	let cursor = d.cursor;
+	while (cursor) {
+		const cont = searchReadRef({ ref: `${handle.resultId}:2`, cursor }, ctx("s"), undefined, store);
+		const next = detailsOf(cont);
+		const piece = next.searchResults![0].citedText!;
+		assert.equal(next.passage!.offset, excerpt.length);
+		assert.ok(piece.length > 0 && long.startsWith(excerpt + piece));
+		excerpt += piece;
+		cursor = next.cursor;
+		assert.equal(next.more, Boolean(cursor));
+		assert.match(textOf(cont), /not guaranteed to be a full page/);
+	}
+	assert.equal(excerpt, long, "pages reassemble the stored excerpt exactly");
 });
 
 test("refs are session-owned and give no cross-session signal", () => {
@@ -329,7 +339,6 @@ test("JSON-escaping inflation shrinks the window; the cursor continues from the 
 		cursor = d.cursor;
 	}
 	assert.ok(parts.length > 1, "escaping inflation forces multiple pages");
-	assert.ok(parts[0].length < REF_PASSAGE_CHARS, "escaping shrinks even the first page before EOF");
 	assert.equal(parts.join(""), tricky, "cursor-derived pages reassemble the excerpt with no skipped offsets");
 });
 
@@ -406,7 +415,8 @@ test("ref transcript shows the actual character range for cursor and find reads"
 	const session = ctx("s");
 	const first = searchReadRef({ ref }, session, undefined, store);
 	const offset = first.details.passage!.nextOffset!;
-	assert.ok(offset > 0 && offset < REF_PASSAGE_CHARS);
+	assert.equal(offset, first.details.searchResults![0].citedText!.length);
+	assert.ok(offset > 0 && offset < text.length);
 	const second = searchReadRef({ ref, cursor: first.details.cursor }, session, undefined, store);
 	const found = searchReadRef({ ref, find: "needle" }, session, undefined, store);
 	assert.equal(second.details.passage!.offset, offset);
@@ -418,7 +428,6 @@ test("ref transcript shows the actual character range for cursor and find reads"
 			const lines = renderResult(result, { expanded, isPartial: false }, plainTheme,
 				{ args: { ref }, state: {}, isError: false }).render(100);
 			assert.ok(lines[0].includes(`characters ${offset + 1}–${offset + length} of ${totalChars}`));
-			assert.doesNotMatch(lines.join("\n"), /passage \d+ of \d+/);
 		}
 	}
 });

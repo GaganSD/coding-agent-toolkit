@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { exaSearch, parseExaFetchText, parseExaSearchText } from "../src/providers/exa.ts";
 import type { FetchLike } from "../src/providers/http.ts";
@@ -10,24 +7,10 @@ import { applyConfig } from "../src/providers/config.ts";
 import { createMcpClient } from "../src/providers/mcp.ts";
 import { search } from "../src/search.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { withConfigFile as withSettings } from "./fixtures/config.ts";
 
 const ctx = {} as ExtensionContext;
 const document = { text: "", providerKind: "exa" as const, searchResults: [{ title: "Evidence", url: "https://example.com", citedText: "Retrieved evidence" }], sources: [{ title: "Evidence", url: "https://example.com" }] };
-
-async function withSettings(settings: unknown, run: () => Promise<void>) {
-	const dir = await mkdtemp(join(tmpdir(), "search-integration-"));
-	const previous = process.env.PI_WEB_SEARCH_CONFIG;
-	try {
-		const path = join(dir, "web-search.json");
-		await writeFile(path, JSON.stringify(settings));
-		process.env.PI_WEB_SEARCH_CONFIG = path;
-		await run();
-	} finally {
-		if (previous === undefined) delete process.env.PI_WEB_SEARCH_CONFIG;
-		else process.env.PI_WEB_SEARCH_CONFIG = previous;
-		await rm(dir, { recursive: true, force: true });
-	}
-}
 
 function mcpFetch(search: string, fetchText: string): FetchLike {
 	return async (_url, init) => {

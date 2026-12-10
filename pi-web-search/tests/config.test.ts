@@ -181,6 +181,15 @@ test("misspelled judgment settings and weights fail explicitly", async () => {
 	});
 });
 
+test("an invalid classifier threshold falls back with an actionable config notice", () => withConfig({
+	classifier: { safetyThreshold: "high" },
+}, async (path) => {
+	const settings = await resolveSettings(path);
+	assert.ok(!("error" in settings));
+	assert.equal(settings.classifier.safetyThreshold, 0.75);
+	assert.match(settings.notices.join("\n"), /Ignored classifier\.safetyThreshold: not a finite number/);
+}));
+
 test("config normalizes numeric limits without warnings or disabling deadlines", async () => {
 	for (const [config, expected] of [
 		[{ maxResults: 0, timeoutMs: 0 }, [1, 20_000]],

@@ -2,6 +2,7 @@ import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { WebSearchDetails } from "../format.ts";
 import { EXCERPT_MAX_CHARS } from "../format.ts";
+import { sliceText } from "../evidence.ts";
 import { CREDENTIAL_PROVIDER_IDS } from "../env.ts";
 import { parseCodeQuery } from "../code-query.ts";
 import { isCodeSource, type EvidenceProvider } from "../providers/types.ts";
@@ -287,7 +288,7 @@ function renderRow({ hit, unparsed, clippedExcerpt, label, ref }: Row, width: nu
 	const metadata = joined(!loc?.repo && domain(hit.url), showProvider && provenance(providers), ref && `ref ${ref}`);
 	const excerpt = hit.citedText ?? "";
 	const limit = isSavedRead ? REF_PASSAGE_CHARS : EXCERPT_MAX_CHARS;
-	const preview = excerpt.length > limit ? excerpt.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "") : excerpt;
+	const preview = sliceText(excerpt, limit);
 	const text = (excerpt.length > limit || clippedExcerpt) && !preview.endsWith("…") ? `${preview}…` : preview;
 	const gutter = code && width - indent.length > 2 ? `${theme.fg("dim", "│")} ` : "";
 	return [

@@ -68,7 +68,7 @@ test("postJson caller cancellation releases its deadline and abort listener", ()
 				caller.abort();
 				return new Promise(() => {});
 			},
-		}), (error) => error.code === "aborted");
+		}), { code: "aborted", retryable: false });
 		assert.equal(getEventListeners(caller.signal, "abort").length, 0);
 	`);
 });

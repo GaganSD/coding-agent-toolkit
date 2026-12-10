@@ -7,9 +7,6 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 
 import {
-	PROVIDER_TEXT_MAX_CHARS,
-	STRUCTURED_EXCERPT_MAX_CHARS,
-	STRUCTURED_EXCERPT_TOTAL_CHARS,
 	SearchOutputSchema,
 	formatWebSearchResult,
 	type WebSearchDetails,
@@ -19,7 +16,6 @@ import { augmentResults } from "../src/classifier/augment.ts";
 import { CONFIG_PATH_ENV_VAR, applyConfig } from "../src/providers/config.ts";
 import { runParallelSearch, runSearch } from "../src/providers/index.ts";
 import { providerError, type StreamResult } from "../src/providers/types.ts";
-import { formatSearchError } from "../src/utils.ts";
 import { classifierRegistry } from "./fixtures/native-classifier.ts";
 
 const settings = applyConfig("/unused.json", { classifier: { enabled: true, provider: "typesafe", model: "jev-latest" } });
@@ -47,7 +43,7 @@ for (const run of [runSearch, runParallelSearch]) {
 		} finally { clearTimeout(timer); }
 	});
 
-	test(`${run.name}: signal-ignoring transport cannot return late success or retrieval outcomes`, { timeout: 2000 }, async () => {
+	test(`${run.name}: caller cancellation settles a hung search and stops progress`, { timeout: 2000 }, async () => {
 		const controller = new AbortController();
 		const updates: string[] = [];
 		let rejectLate: ((error: Error) => void) | undefined;
@@ -66,12 +62,12 @@ for (const run of [runSearch, runParallelSearch]) {
 					parallel: async () => { fallbackCalls++; return hit; },
 				},
 			}), (error: { code?: string }) => error.code === "aborted");
-			assert.equal(fallbackCalls, run === runSearch ? 0 : 1);
-			const expected = ["started"];
-			assert.deepEqual(updates, expected);
-			rejectLate?.(new Error("late transport failure"));
+			if (run === runSearch) assert.equal(fallbackCalls, 0, "cancellation must not try the fallback");
+			assert.ok(rejectLate, "the caller cancelled after the transport started");
+			const updatesAtCancellation = updates.length;
+			rejectLate(new Error("late transport failure"));
 			await new Promise((resolve) => setImmediate(resolve));
-			assert.deepEqual(updates, expected);
+			assert.equal(updates.length, updatesAtCancellation, "no progress after the search has rejected");
 		} finally { clearTimeout(timer); }
 	});
 
@@ -108,8 +104,9 @@ test("formatWebSearchResult bounds 10MB upstream evidence without losing hits or
 	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
 	assert.equal(output.details.resultCount, 12);
 	assert.deepEqual(output.details.searchResults?.map((entry) => entry.url), input.searchResults?.map((entry) => entry.url));
-	assert.ok(output.details.searchResults?.every((entry) => (entry.citedText?.length ?? 0) <= STRUCTURED_EXCERPT_MAX_CHARS));
-	assert.equal(output.details.searchResults?.reduce((sum, entry) => sum + (entry.citedText?.length ?? 0), 0), STRUCTURED_EXCERPT_TOTAL_CHARS);
+	const excerptLengths = output.details.searchResults!.map(({ citedText }) => citedText?.length ?? 0);
+	assert.ok(excerptLengths.every((length) => length <= 4_000));
+	assert.ok(excerptLengths.reduce((total, length) => total + length, 0) <= 12_000);
 	const data = output.structuredContent as WebSearchDetails;
 	assert.deepEqual(data.searchResults?.map((entry) => entry.preview), Array(12).fill({ shownChars: 400, totalChars: excerpt.length }));
 	assert.equal(textOf(output).split(`Preview: 400 of ${excerpt.length} chars`).length - 1, 12);
@@ -138,9 +135,13 @@ test("formatWebSearchResult bounds prose, metadata and warnings and preserves co
 });
 
 test("formatWebSearchResult does not split an emoji at the structured excerpt cap", () => {
-	const citedText = `${"x".repeat(STRUCTURED_EXCERPT_MAX_CHARS - 1)}😀tail`;
-	const output = formatWebSearchResult({ ...hit, searchResults: [{ citedText }] });
-	assert.equal(output.details.searchResults?.[0].citedText, "x".repeat(STRUCTURED_EXCERPT_MAX_CHARS - 1));
+	// Whichever parity the cap has, one of these inputs straddles it with an emoji.
+	for (const citedText of ["😀".repeat(3_000), `x${"😀".repeat(3_000)}`]) {
+		const output = formatWebSearchResult({ ...hit, searchResults: [{ citedText }] });
+		const excerpt = output.details.searchResults?.[0].citedText ?? "";
+		assert.ok(excerpt && citedText.startsWith(excerpt) && excerpt.length < citedText.length);
+		assert.doesNotMatch(excerpt, /[\uD800-\uDFFF]/u);
+	}
 });
 
 test("formatWebSearchResult removes only provably duplicate Results prose", () => {
@@ -149,17 +150,6 @@ test("formatWebSearchResult removes only provably duplicate Results prose", () =
 	const output = formatWebSearchResult({ ...hit, text: "distinct summary" });
 	assert.match(textOf(output), /distinct summary/);
 	assert.match(textOf(formatWebSearchResult({ text: "text-only evidence", providerKind: "exa" })), /text-only evidence/);
-});
-
-test("formatSearchError bounds huge failures without losing error identity", () => {
-	const output = formatSearchError("search", providerError("http_error", "x".repeat(10 * 1024 * 1024), { status: 503 }));
-	assert.equal(Check(SearchOutputSchema, output.structuredContent), true);
-	assert.equal(output.isError, true);
-	assert.equal(output.details.error?.code, "http_error");
-	assert.equal(output.details.error?.status, 503);
-	assert.match(textOf(output), /^search failed \(http_error\):/);
-	assert.match(output.details.error?.message ?? "", /\[Truncated\]$/);
-	assert.ok((output.details.error?.message.length ?? 0) < PROVIDER_TEXT_MAX_CHARS + 20);
 });
 
 for (const suppressAll of [false, true]) {

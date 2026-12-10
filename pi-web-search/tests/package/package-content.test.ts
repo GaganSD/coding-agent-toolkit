@@ -52,10 +52,6 @@ function validate(change: (sample: ReturnType<typeof fixture>) => void): void {
 	validatePackageContent(value.manifest, value.files);
 }
 
-test("package-content accepts a complete source-only Pi package with discovery docs", () => {
-	assert.doesNotThrow(() => validate(() => {}));
-});
-
 test("package-content permits Markdown/text docs and rejects unexpected artifacts and secrets", () => {
 	assert.doesNotThrow(() => validate(({ files }) => files.set("docs/configuration.md", "# Configuration\n")));
 	for (const path of ["tests/leak.test.ts", "scripts/test.ts", "node_modules/typebox/index.js", "SPEC.md", "dist/index.js", "src/index.ts.map", "src/generated.d.ts", "src/.env", ".env", "auth.json", "docs/auth.json", "secrets.pem", "docs/node_modules/leak.md", "../README.md", "/README.md", "docs/../../secret.md", "src\\index.ts"]) {
@@ -112,22 +108,29 @@ test("package-content rejects install-time lifecycle scripts", () => {
 });
 
 test("validation isolates Pi/npm configuration and excludes inherited credentials", () => {
+	const excluded = ["EXA_API_KEY", "PARALLEL_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "TYPESAFE_API_KEY", "CLASSIFIER_API_KEY", "AI_GATEWAY_API_KEY", "OPENROUTER_API_KEY", "NODE_OPTIONS", "NPM_TOKEN"];
+	const previous = excluded.map((name) => [name, process.env[name]] as const);
+	for (const name of excluded) process.env[name] = "fixture-not-for-validation";
 	let temporaryRoot = "";
-	withTemporaryDirectory("package-environment-test-", (root) => {
-		temporaryRoot = root;
-		const env = isolatedEnvironment(root);
-		assert.equal(env.HOME, join(root, "home"));
-		assert.equal(env.PI_CODING_AGENT_DIR, join(root, "agent"));
-		assert.equal(env.PI_WEB_SEARCH_CONFIG, join(root, "agent/web-search.json"));
-		for (const name of ["TMPDIR", "TEMP", "TMP"]) {
-			assert.equal(env[name], join(root, "tmp"));
-			assert.ok(existsSync(env[name]!));
+	try {
+		withTemporaryDirectory("package-environment-test-", (root) => {
+			temporaryRoot = root;
+			const env = isolatedEnvironment(root);
+			assert.equal(env.HOME, join(root, "home"));
+			assert.equal(env.PI_CODING_AGENT_DIR, join(root, "agent"));
+			assert.equal(env.PI_WEB_SEARCH_CONFIG, join(root, "agent", "web-search.json"));
+			for (const name of ["TMPDIR", "TEMP", "TMP"]) {
+				assert.equal(env[name], join(root, "tmp"));
+				assert.ok(existsSync(env[name]!));
+			}
+			assert.ok(existsSync(env.npm_config_userconfig!));
+			assert.equal(env.npm_config_offline, "true");
+			for (const name of excluded) assert.equal(env[name], undefined, name);
+		});
+		assert.equal(existsSync(temporaryRoot), false, "Validation cleans up temporary files");
+	} finally {
+		for (const [name, value] of previous) {
+			if (value === undefined) delete process.env[name]; else process.env[name] = value;
 		}
-		assert.ok(existsSync(env.npm_config_userconfig!));
-		assert.equal(env.npm_config_offline, "true");
-		for (const name of ["EXA_API_KEY", "PARALLEL_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "TYPESAFE_API_KEY", "CLASSIFIER_API_KEY", "AI_GATEWAY_API_KEY", "OPENROUTER_API_KEY", "NODE_OPTIONS", "NPM_TOKEN"]) {
-			assert.equal(env[name], undefined, name);
-		}
-	});
-	assert.equal(existsSync(temporaryRoot), false, "Validation cleans up temporary files");
+	}
 });

@@ -210,3 +210,16 @@ export function isProviderError(value: unknown): value is ProviderError {
 }
 
 const PROVIDER_ERROR_CODES = new Set<string>(CODES);
+
+/** Preserve typed reasons (including operation timeouts), normalizing only bare aborts. */
+export function searchAbortError(reason: unknown, message = "search was aborted."): ProviderError {
+	return isProviderError(reason) ? reason : providerError("aborted", message);
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return isRecord(value) ? value : undefined;
+}

@@ -18,7 +18,7 @@ interface SearchReadRefInput { ref: string; find?: string; cursor?: string }
 const argError = (message: string) => providerError("parse_error", message);
 
 /** Each consumption path (direct content and structured JSON) stays under this; consumers are mutually exclusive. */
-export const REF_OUTPUT_CHARS = 8000;
+const REF_OUTPUT_CHARS = 8000;
 /** Cumulative budget for complete citation URLs in one listing page. */
 const REF_LIST_URL_CHARS = 5000;
 /** Per-citation cap on a passage read; longer URLs are omitted whole with an explicit notice. */

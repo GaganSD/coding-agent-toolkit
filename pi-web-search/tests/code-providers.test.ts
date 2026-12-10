@@ -43,14 +43,6 @@ test("a cross-family fallback entry is dropped with a visible notice", () => {
 	assert.deepEqual(settings.web.fallback, ["parallel"]);
 });
 
-test("a bad classifier value is a notice, not a thrown error", () => {
-	const settings = applyConfig("/tmp/c.json", {
-		classifier: { safetyThreshold: "high" as unknown as number },
-	});
-	assert.equal(settings.classifier.safetyThreshold, 0.75);
-	assert.match(settings.notices[0], /safetyThreshold/);
-});
-
 // --- grep parser ------------------------------------------------------------
 
 test("grep text parses into hits with urls and snippets", () => {

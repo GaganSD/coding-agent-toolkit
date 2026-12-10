@@ -9,10 +9,6 @@ export function searchDisabledError() {
 	return providerError("search_disabled", "Search is off. Open /web-search and set Search tool to On.");
 }
 
-export function trimQuery(query: string): string {
-	return query.trim();
-}
-
 /** Keep machine-readable failures intact instead of discarding data on throw. */
 export function formatSearchError(tool: SearchToolName, error: unknown, failedQueries?: string[]): AgentToolResult<WebSearchDetails> {
 	const provider = isProviderError(error) ? error : undefined;

@@ -2,7 +2,7 @@ import { parseCodeQuery } from "../code-query.ts";
 import { type FetchLike, getText } from "./http.ts";
 import type { SearchRequest } from "./index.ts";
 import { sourcesFromResults } from "./results.ts";
-import { type SearchResultDetail, providerError, type StreamResult } from "./types.ts";
+import { type SearchResultDetail, isRecord, providerError, type StreamResult } from "./types.ts";
 
 export const SOURCEGRAPH_STREAM_URL = "https://sourcegraph.com/.api/search/stream";
 
@@ -45,7 +45,7 @@ export async function sourcegraphSearch(
 	};
 }
 
-export function buildSourcegraphQuery(raw: string, maxResults: number): string {
+function buildSourcegraphQuery(raw: string, maxResults: number): string {
 	const parsed = parseCodeQuery(raw);
 	const parts = [parsed.literal];
 	if (parsed.repo !== undefined) {
@@ -59,11 +59,11 @@ export function buildSourcegraphQuery(raw: string, maxResults: number): string {
 	return parts.filter((part) => part.length > 0).join(" ");
 }
 
-export function quoteSourcegraphToken(value: string): string {
+function quoteSourcegraphToken(value: string): string {
 	return /^[A-Za-z0-9_./+-]+$/.test(value) ? value : `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-export function toSourcegraphRepo(repo: string): string {
+function toSourcegraphRepo(repo: string): string {
 	const trimmed = repo.replace(/^\/+/, "");
 	if (/^(github\.com|gitlab\.com|bitbucket\.org)\//.test(trimmed)) {
 		return trimmed;
@@ -71,7 +71,7 @@ export function toSourcegraphRepo(repo: string): string {
 	return /^[^/]+\/[^/]+$/.test(trimmed) ? `github.com/${trimmed}` : trimmed;
 }
 
-export function parseSourcegraphStream(
+function parseSourcegraphStream(
 	text: string,
 	maxResults: number,
 ): { results: SearchResultDetail[]; warnings: string[]; fatal?: string; fatalCode?: "tool_error" | "parse_error" } {
@@ -205,8 +205,4 @@ function parseJson(raw: string): unknown {
 function readString(record: Record<string, unknown>, key: string): string | undefined {
 	const value = record[key];
 	return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }

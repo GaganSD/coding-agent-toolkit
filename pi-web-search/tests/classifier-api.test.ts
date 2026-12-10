@@ -87,6 +87,7 @@ test("missing or malformed classifier answers never become a policy verdict", as
 	for (const answers of [
 		{},
 		{ answer: { type: "bool", probability: Number.NaN }, risk: { type: "choice", choice: "safe", probabilities: { safe: 1 }, confidence: 1 } },
+		{ answer: { type: "bool", probability: 5 }, risk: { type: "choice", choice: "safe", probabilities: { safe: 1 }, confidence: 1 } },
 		{ answer: { type: "bool", probability: 0.8 }, risk: { type: "choice", choice: "phishing", probabilities: { phishing: Infinity }, confidence: 1 } },
 	]) {
 		const modelRegistry = registry([typesafe], async () => ({ stopReason: "stop", answers }));

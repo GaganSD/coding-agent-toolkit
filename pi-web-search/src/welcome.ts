@@ -3,14 +3,14 @@ import { basename, dirname, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { defaultWebSearchConfigPath } from "./providers/config.ts";
 
-export function welcomeStatePath(configPath = defaultWebSearchConfigPath()): string {
+function welcomeStatePath(configPath = defaultWebSearchConfigPath()): string {
 	// An override can name the config itself after the usual sidecar.
 	return basename(configPath).toLowerCase() === "web-search-welcome.json"
 		? `${configPath}.welcome.json`
 		: join(dirname(configPath), "web-search-welcome.json");
 }
 
-export async function hasSeenWelcome(path = welcomeStatePath()): Promise<boolean> {
+async function hasSeenWelcome(path = welcomeStatePath()): Promise<boolean> {
 	try {
 		const parsed: unknown = JSON.parse(await readFile(path, "utf-8"));
 		return typeof parsed === "object" && parsed !== null && (parsed as { seen?: unknown }).seen === true;
@@ -19,7 +19,7 @@ export async function hasSeenWelcome(path = welcomeStatePath()): Promise<boolean
 	}
 }
 
-export async function markWelcomeSeen(path = welcomeStatePath()): Promise<void> {
+async function markWelcomeSeen(path = welcomeStatePath()): Promise<void> {
 	await mkdir(dirname(path), { recursive: true });
 	try {
 		// Advisory state must never truncate an existing file or follow a symlink.

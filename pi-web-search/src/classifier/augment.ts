@@ -1,6 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import type { SearchRequest } from "../providers/index.ts";
-import { isProviderError, providerError, type StreamResult } from "../providers/types.ts";
+import { isProviderError, searchAbortError, type StreamResult } from "../providers/types.ts";
 import { CLASSIFIER_TIMEOUT_MS, type ClassifierOptions, classifyEvidence } from "./api.ts";
 import {
 	type Candidate,
@@ -33,7 +33,7 @@ export async function augmentResults(
 		if (isProviderError(req.signal.reason) && req.signal.reason.code === "timeout") {
 			return withWarning(result, "classifier judging unavailable: operation timeout");
 		}
-		throw abortError(req.signal.reason);
+		throw searchAbortError(req.signal.reason, "classifier judging was aborted.");
 	}
 	const settings = req.settings.classifier;
 	const judgeOptions: ClassifierOptions = {
@@ -78,7 +78,7 @@ export async function augmentResults(
 			if (isProviderError(req.signal.reason) && req.signal.reason.code === "timeout") {
 				return withWarning(result, "classifier judging unavailable: operation timeout");
 			}
-			throw abortError(req.signal.reason);
+			throw searchAbortError(req.signal.reason, "classifier judging was aborted.");
 		}
 		const detail = describe(error);
 		return withWarning(result, detail.startsWith("classifier judging unavailable:") ? detail : `classifier judging unavailable: ${detail}`);
@@ -162,14 +162,6 @@ function withWarning(
 		classifierStatus,
 		warnings: [...(result.warnings ?? []), message],
 	};
-}
-
-/** Preserves a ProviderError reason; a bare abort becomes an `aborted` error. */
-function abortError(reason: unknown): unknown {
-	if (isProviderError(reason)) {
-		return reason;
-	}
-	return providerError("aborted", "classifier judging was aborted.");
 }
 
 function describe(error: unknown): string {

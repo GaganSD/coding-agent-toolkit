@@ -77,11 +77,11 @@ test("githubToken uses an injected gh reader only after env and auth miss", () =
 	);
 	assert.equal(
 		githubToken({
-			env: { GH_TOKEN: "env-token" },
+			env: {},
 			readCredential: () => ({ type: "api_key", key: "stored" }),
-			readGhToken: () => "cli-token",
+			readGhToken: () => assert.fail("should not run gh when a stored key is available"),
 		}),
-		"env-token",
+		"stored",
 	);
 	assert.equal(githubToken({ env: {}, readCredential: () => undefined }), undefined);
 });

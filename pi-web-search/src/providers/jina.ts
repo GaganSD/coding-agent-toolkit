@@ -2,7 +2,7 @@ import { sliceText } from "../evidence.ts";
 import { getJson, type FetchLike } from "./http.ts";
 import type { SearchRequest } from "./index.ts";
 import { sourcesFromResults } from "./results.ts";
-import { isProviderError, providerError, type SearchResultDetail, type StreamResult } from "./types.ts";
+import { asRecord, isProviderError, providerError, type SearchResultDetail, type StreamResult } from "./types.ts";
 
 export const JINA_READER_URL = "https://r.jina.ai/";
 const MAX_DOCUMENT_CHARS = 64_000;
@@ -29,7 +29,7 @@ export async function jinaFetch(req: SearchRequest, options: { fetchImpl?: Fetch
 					signal: req.signal, timeoutMs: req.settings.timeoutMs,
 					maxResponseBytes: MAX_RESPONSE_BYTES, fetchImpl: options.fetchImpl,
 				});
-				const data = record(record(body)?.data);
+				const data = asRecord(asRecord(body)?.data);
 				if (!data || typeof data.content !== "string" || !data.content.trim() || typeof data.url !== "string") throw providerError("parse_error", "Jina Reader returned no identified page content.", { retryable: true });
 				if (typeof data.httpStatus === "number" && data.httpStatus >= 400) throw providerError("http_error", `Jina target returned HTTP ${data.httpStatus}.`, { status: data.httpStatus });
 				let returned: URL;
@@ -52,8 +52,4 @@ export async function jinaFetch(req: SearchRequest, options: { fetchImpl?: Fetch
 	const warnings = errors.flatMap((error, index) => error ? [`Jina URL ${index + 1} failed (${isProviderError(error) ? error.code : "unknown"}).`] : []);
 	if (searchResults.some((hit) => hit.status === "provider_excerpt_clipped")) warnings.push("Jina evidence clipped to 64000 characters per page.");
 	return { text: "", providerKind: "jina", searchResults, sources: sourcesFromResults(searchResults), ...(warnings.length ? { warnings } : {}) };
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-	return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }

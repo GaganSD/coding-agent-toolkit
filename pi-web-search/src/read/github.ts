@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { githubToken } from "../env.ts";
 import { credentialRedactor } from "../providers/http.ts";
-import { isProviderError, providerError } from "../providers/types.ts";
+import { asRecord, isProviderError, providerError } from "../providers/types.ts";
 import { type DocumentText, cleanMarkdown, documentFromPage, textOf } from "./document.ts";
 import { type FetchPage, MAX_BODY_BYTES } from "./http.ts";
 
@@ -51,8 +51,6 @@ export function githubResource(url: URL): GitHubResource | undefined {
 
 const escaped = (segments: string[]) => segments.map(encodeURIComponent).join("/");
 const missing = (error: unknown) => isProviderError(error) && error.status === 404;
-const record = (value: unknown): Record<string, unknown> | undefined =>
-	value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 export async function readGitHub(
 	resource: GitHubResource,
@@ -89,7 +87,7 @@ export async function readGitHub(
 	};
 	const safe = (text: string) => redact?.(text) ?? text;
 
-	const metadata = record(json(textOf(await api("", ACCEPT_JSON))));
+	const metadata = asRecord(json(textOf(await api("", ACCEPT_JSON))));
 	if (metadata?.private !== false || (metadata.visibility !== undefined && metadata.visibility !== "public")
 		|| typeof metadata.full_name !== "string" || metadata.full_name.toLowerCase() !== identifier.toLowerCase()) {
 		throw providerError("parse_error", "GitHub URL reading requires a verified public repository.");
@@ -100,7 +98,7 @@ export async function readGitHub(
 		const expectedUrl = `${GITHUB}/${repoPath}/${endpoint}/${resource.number}`;
 		const cli = await (options.runGh ?? runGh)([kind, "view", expectedUrl, "--json", CLI_FIELDS], token, signal);
 		const page = cli === undefined ? await api(`/${kind === "pr" ? "pulls" : "issues"}/${resource.number}`, ACCEPT_JSON, undefined, false) : undefined;
-		const item = record(json(cli ?? textOf(page!)));
+		const item = asRecord(json(cli ?? textOf(page!)));
 		if (typeof item?.title !== "string") throw providerError("parse_error", "GitHub returned no issue or pull request title.");
 		const returned = cli === undefined ? item.html_url : item.url;
 		if (typeof returned !== "string" || returned.toLowerCase() !== expectedUrl.toLowerCase()) {
@@ -135,7 +133,7 @@ export async function readGitHub(
 	const items = json(textOf(listing));
 	if (!Array.isArray(items)) throw providerError("parse_error", "GitHub returned no directory listing.");
 	const names = items.flatMap((item) => {
-		const entry = record(item);
+		const entry = asRecord(item);
 		return typeof entry?.name === "string" ? [`- ${safe(entry.name).replace(/[\r\n]/gu, " ")}${entry.type === "dir" ? "/" : ""}`] : [];
 	});
 	let readme: Awaited<ReturnType<FetchPage>> | undefined;
