@@ -227,17 +227,24 @@ adding another runner. There is no separate Snyk workflow.
 
 For each affected package:
 
-- High or critical production advisories always fail the job.
-- PR and main CI compare the high and critical `--dev` findings against a scan
-  of the base revision. A new advisory, vulnerable version, dependency path,
-  or severity increase fails the job. An inherited development finding stays
-  visible in the step summary without blocking unrelated changes. Versions of
-  the parent packages do not affect identity if the vulnerable version and
-  path are unchanged.
-- Scheduled and manually dispatched scans have no baseline: all high or
-  critical findings fail. Scanner failures never count as a clean scan;
-  transient API errors are tried up to five times before failing. This job
-  does not apply Snyk ignore rules; the separate Snyk PR check is unchanged.
+One `snyk test --severity-threshold=high --dev` scan covers production and
+development dependencies (`scripts/dependency-audit.mjs`). A finding fails the
+job only when this repository can act on it:
+
+- Findings whose dependency path runs through the Pi host (`@earendil-works/*`)
+  never fail. Pi pins those versions and ships them to users itself; they are
+  reported as warnings until a Pi release fixes them.
+- PR and main CI compare the remaining findings against a scan of the base
+  revision. A new advisory, vulnerable version, dependency path, or severity
+  increase fails the job. Inherited findings are reported as warnings, so an
+  advisory disclosed against an existing dependency does not block unrelated
+  changes. Parent package versions along an unchanged path do not count.
+- Scheduled and manually dispatched scans have no baseline: a finding fails
+  only when Snyk lists a fixed version. Findings with no published fix are
+  warnings.
+- Scanner failures never count as a clean scan; transient API errors are tried
+  up to five times before failing. This job does not apply Snyk ignore rules;
+  the separate Snyk PR check is unchanged.
 - `snyk monitor` refreshes the package's snapshot in the Snyk web UI. It runs
   only on `main` pushes (`github.event_name == 'push'`) and is best-effort, so
   a Snyk outage cannot freeze a release.
