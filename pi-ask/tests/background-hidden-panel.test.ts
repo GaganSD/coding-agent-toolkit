@@ -10,15 +10,17 @@ beforeEach(quietConfig);
 const NOTES = { title: "Notes", questions: [{ id: "dir", label: "DIR", prompt: "Which directory?", type: "text" }] };
 
 test("a turn boundary with a cancellation and an answer continues the turn", async () => {
-	const { host } = await withBackgroundForm(ONE("a"));
-	await host.askInBackground(ONE("b"));
+	const { host, requestId: first } = await withBackgroundForm(ONE("a"));
+	const second = await host.askInBackground(ONE("b"));
 	host.setIdle(false);
 	host.type(KEY.ctrlC);
 	host.type(...SUBMIT_ONE);
 	await tick();
 
 	const boundary = host.turnEnd();
-	assert.equal(boundary.entries.length, 2);
+	assert.deepEqual(host.answers().map((entry) => [
+		entry.details.requestId, entry.details.result.status,
+	]), [[first, "cancelled"], [second.details.requestId, "submitted"]]);
 	assert.equal(boundary.continue, true, "the answer must be seen by the agent");
 	host.emit("session_shutdown");
 });
@@ -43,7 +45,7 @@ test("a tree move while the panel is hidden shows the branch's draft and answers
 	host.type(KEY.focus, KEY.down, KEY.enter, KEY.escape);
 	assert.equal(host.panelText(), "");
 
-	const drafts = () => kinds(host).filter((kind) => kind === "draft").length;
+	const drafts = () => host.journal().filter(({ kind }) => kind === "draft");
 	session.branch(branchA);
 	host.emit("session_tree");
 	await tick();
@@ -52,13 +54,14 @@ test("a tree move while the panel is hidden shows the branch's draft and answers
 
 	await host.command("ask-panel");
 	assert.match(host.panelText(), /Which cache\?/, "branch A's draft is shown");
-	assert.equal(drafts(), before, "no stale draft was written");
+	assert.deepEqual(drafts(), before, "no stale draft was written");
 
 	host.type(KEY.enter, KEY.enter);
 	await tick();
 	assert.equal(host.sent.length, 1);
-	assert.deepEqual(host.sent[0].message.details.result.answers.db.values, ["postgres"]);
-	assert.equal(kinds(host).filter((kind) => kind === "outcome").length, 1);
+	host.recordWake();
+	assert.equal(host.answers().length, 1);
+	assert.deepEqual(host.answers()[0].details.result.answers.db.values, ["postgres"]);
 	host.emit("session_shutdown");
 });
 

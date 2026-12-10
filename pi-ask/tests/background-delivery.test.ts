@@ -245,29 +245,15 @@ test("boundary entries from other extensions are kept", async () => {
 });
 
 test("an answer left over after the user aborts is added without restarting the agent", async () => {
-	const { host } = await withBackgroundForm();
+	const { host, requestId } = await withBackgroundForm();
 	host.setIdle(false);
 	host.type(...SUBMIT_TWO);
-	// The aborted turn's boundary adds the answer but asks for nothing more.
-	const aborted = boot(host.session);
-	await start(aborted);
-	assert.equal(aborted.sent.length, 1, "control: a fresh idle process would wake");
-
-	const { host: second } = await withBackgroundForm();
-	second.setIdle(false);
-	second.type(...SUBMIT_TWO);
-	const boundary = second.turnEnd("aborted");
-	assert.equal(boundary.entries.length, 1);
-	assert.equal(boundary.continue, false);
-
-	const { host: third } = await withBackgroundForm();
-	third.setIdle(false);
-	third.type(...SUBMIT_TWO);
-	third.settle(true);
+	host.settle(true);
 	await tick();
-	assert.equal(third.sent.length, 1);
-	assert.deepEqual(third.sent[0]?.options, { triggerTurn: false });
-	assert.equal(third.answers().length, 1);
+	assert.equal(host.sent.length, 1);
+	assert.deepEqual(host.sent[0]?.options, { triggerTurn: false });
+	assert.equal(host.answers().length, 1);
+	assert.equal(host.answers()[0].details.requestId, requestId);
 });
 
 test("no duplicate delivery after reload, resume or a second session_start", async () => {

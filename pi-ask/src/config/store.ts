@@ -7,7 +7,6 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
 	DEFAULT_ASK_CONFIG,
 	normalizeAskConfig,
-	toAskConfigFile,
 } from "./defaults.ts";
 import { type AskConfig, validateAskConfigFile } from "./schema.ts";
 
@@ -89,9 +88,7 @@ export class AskConfigStore {
 
 	async save(config: AskConfig | Partial<AskConfig>): Promise<AskConfig> {
 		const normalized = normalizeAskConfig(config);
-		const content = JSON.stringify(toAskConfigFile(normalized), null, 2).concat(
-			"\n"
-		);
+		const content = `${JSON.stringify({ schemaVersion: 1, ...normalized }, null, 2)}\n`;
 		try {
 			await mkdir(dirname(this.configPath), { recursive: true });
 			await writeConfigAtomically(this.configPath, content, this.deps);

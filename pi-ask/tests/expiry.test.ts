@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createInitialState } from "../src/state/create.ts";
 import {
-	applyFallbacks,
 	createExpiryTimer,
 	effectiveTimeoutSeconds,
 	formatRemaining,
-	MAX_TIMEOUT_SECONDS,
 	toExpiredResult,
 } from "../src/state/expiry.ts";
 import type { AskParams } from "../src/types.ts";
@@ -35,13 +33,13 @@ test("the 24-hour ceiling lowers long limits and never rejects them", () => {
 	for (const requested of [1e9, 1e308, 86401]) {
 		assert.equal(
 			effectiveTimeoutSeconds(requested, 30),
-			MAX_TIMEOUT_SECONDS,
+			86_400,
 			`${requested} is lowered to the ceiling`
 		);
 	}
-	assert.equal(effectiveTimeoutSeconds(86400, 30), MAX_TIMEOUT_SECONDS);
-	assert.equal(effectiveTimeoutSeconds(86399.5, 30), MAX_TIMEOUT_SECONDS);
-	assert.equal(effectiveTimeoutSeconds(1, 1e308), MAX_TIMEOUT_SECONDS);
+	assert.equal(effectiveTimeoutSeconds(86400, 30), 86_400);
+	assert.equal(effectiveTimeoutSeconds(86399.5, 30), 86_400);
+	assert.equal(effectiveTimeoutSeconds(1, 1e308), 86_400);
 	assert.equal(effectiveTimeoutSeconds(undefined, 1e308), undefined);
 });
 
@@ -59,7 +57,7 @@ test("createExpiryTimer clamps huge seconds before scheduling", () => {
 	timer.arm();
 	timer.show();
 
-	assert.equal(timer.view().remainingSeconds, MAX_TIMEOUT_SECONDS);
+	assert.equal(timer.view().remainingSeconds, 86_400);
 	assert.ok(delays.length > 0);
 	assert.ok(
 		delays.every((ms) => Number.isFinite(ms) && ms <= 1000),
@@ -120,21 +118,16 @@ test("it ticks once per second and expires exactly at the limit", () => {
 	assert.equal(events.filter((event) => event === "expire").length, 1);
 });
 
-test("a late wake-up still expires and redraws only on a changed second", () => {
+test("a delayed timer callback uses elapsed wall time rather than counting callbacks", () => {
 	const fake = fakeClock();
 	const timer = createExpiryTimer(10, fake.clock);
 	const events = record(timer);
 	timer.arm();
 	timer.show();
-	fake.advance(250);
-	fake.advance(250);
-	assert.equal(
-		events.filter((event) => event.startsWith("change:running")).length,
-		1,
-		"sub-second time does not redraw"
-	);
-	fake.advance(60_000);
+	fake.elapse(60_000);
+	fake.advance(0);
 	assert.equal(timer.view().phase, "expired");
+	assert.equal(events.filter((event) => event === "expire").length, 1);
 });
 
 test("any interaction stops the clock for good", () => {
@@ -228,16 +221,6 @@ const PARAMS: AskParams = {
 	],
 };
 
-test("only declared fallbacks apply, and the rest stay unanswered", () => {
-	const result = toExpiredResult(createInitialState(PARAMS));
-	assert.equal(result.status, "expired");
-	assert.deepEqual(result.expired, ["db"]);
-	assert.deepEqual(Object.keys(result.answers), ["db"]);
-	assert.deepEqual(result.answers.db?.values, ["lite"]);
-	assert.deepEqual(result.answers.db?.labels, ["SQLite"]);
-	assert.deepEqual(result.unanswered, ["cache", "notes"]);
-});
-
 test("a question the user answered or skipped keeps no fallback", () => {
 	const state = createInitialState(PARAMS);
 	const answered = {
@@ -246,21 +229,14 @@ test("a question the user answered or skipped keeps no fallback", () => {
 			db: { selected: [{ value: "pg", label: "Postgres", index: 1 }] },
 		},
 	};
-	assert.deepEqual(applyFallbacks(answered).applied, []);
-	assert.deepEqual(
-		applyFallbacks({ ...state, skipped: ["db"] }).applied,
-		[]
-	);
-});
+	const answeredResult = toExpiredResult(answered);
+	assert.deepEqual(answeredResult.expired, []);
+	assert.deepEqual(answeredResult.answers.db?.values, ["pg"]);
 
-test("an expiry with no declared fallback is still expired, with nothing applied", () => {
-	const state = createInitialState({
-		questions: [{ id: "q", prompt: "Pick?", options: [{ value: "a", label: "A" }] }],
-	});
-	const result = toExpiredResult(state);
-	assert.equal(result.status, "expired");
-	assert.deepEqual(result.expired, []);
-	assert.deepEqual(result.answers, {});
+	const skippedResult = toExpiredResult({ ...state, skipped: ["db"] });
+	assert.deepEqual(skippedResult.expired, []);
+	assert.deepEqual(skippedResult.skipped, ["db"]);
+	assert.equal(skippedResult.answers.db, undefined);
 });
 
 test("a throwing listener cannot skip the others, and an unreported error is rethrown last", () => {

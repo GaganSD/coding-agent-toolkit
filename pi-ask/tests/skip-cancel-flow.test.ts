@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { registerAskTool } from "../src/ask-tool.ts";
-import { registerAskBackground } from "../src/background.ts";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { getAskConfigStore } from "../src/config/store.ts";
-import { createAskRuntime } from "../src/runtime.ts";
-import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
+import { boot as bootBackground } from "./support/background.ts";
+import { KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
 const choice = (id: string) => ({
 	id,
@@ -20,17 +18,8 @@ const PARAMS = { title: "Plan", questions: [choice("a"), choice("b")] };
 const TAB = "\t";
 
 function boot() {
-	const host = fakePi();
-	const runtime = createAskRuntime(host.pi);
-	registerAskBackground(host.pi, runtime);
-	registerAskTool(host.pi, {
-		runtime,
-		features: { background: true, expiry: true },
-	});
-	let calls = 0;
-	const ask = (params: object = PARAMS) =>
-		host.tools[0].execute(`call-${++calls}`, params, undefined, () => {}, host.ctx);
-	return { ...host, host, ask };
+	const host = bootBackground(undefined, { expiry: true });
+	return { ...host, ask: (params: object = PARAMS) => host.ask(params) };
 }
 
 const typeText = (press: (...keys: string[]) => void, text: string) =>
@@ -56,6 +45,7 @@ test("s skips the current question and the result lists it apart from unanswered
 	assert.equal(response.details.status, "submitted");
 	assert.deepEqual(response.details.skipped, ["a"]);
 	assert.deepEqual(response.details.unanswered, ["b"]);
+	assert.equal(response.details.answers.a, undefined);
 	const text = response.content[0].text;
 	assert.match(text, /A: \(skipped by the user\)/);
 	assert.match(text, /B: \(no answer\)/);
@@ -112,7 +102,7 @@ test("c on the review tab opens a comment; sending it cancels with the reason", 
 	const typing = form?.render() ?? "";
 	assert.match(typing, /Why are you cancelling/);
 	assert.match(typing, /Enter cancel with comment/);
-	typeText(form?.press ?? (() => {}), "wrong repo");
+	typeText(form?.press ?? (() => {}), "  wrong repo  ");
 	form?.press(KEY.enter);
 
 	const response = await pending;
@@ -129,7 +119,7 @@ test("an empty comment, or Esc, goes back to the review without cancelling", asy
 	const pending = host.ask();
 	await tick();
 	const form = host.forms[0];
-	form?.press(TAB, TAB, "c", KEY.enter);
+	form?.press(TAB, TAB, "c", " ", KEY.enter);
 	assert.match(form?.render() ?? "", /Review answers/);
 	assert.doesNotMatch(form?.render() ?? "", /Why are you cancelling/);
 	form?.press("c");

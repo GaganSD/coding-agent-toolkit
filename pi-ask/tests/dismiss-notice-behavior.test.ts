@@ -1,78 +1,64 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
-import { createInitialState } from "../src/state/create.ts";
-import { moveOption, moveTab } from "../src/state/navigation.ts";
-import { renderAskScreen } from "../src/ui/render.ts";
+import { getAskConfigStore } from "../src/config/store.ts";
+import { runAskFlow } from "../src/ui/controller.ts";
+import { PARAMS } from "./support/background.ts";
+import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
-function mockEditor() {
-	return {
-		getText() {
-			return "";
-		},
-		render() {
-			return [];
-		},
-	} as never;
-}
+const DISCARD = /Press Esc again to discard and close/;
 
-function plainTheme() {
-	return {
-		fg(_color: string, text: string) {
-			return text;
-		},
-		bg(_color: string, text: string) {
-			return text;
-		},
-		bold(text: string) {
-			return text;
-		},
-	} as never;
-}
+test("dismissing a dirty form warns, preserves answers, and resets confirmation on navigation", async () => {
+	quietConfig();
+	const host = fakePi();
+	const pending = runAskFlow(host.ctx, PARAMS);
+	await tick();
+	const form = host.forms[0]!;
+	form.press(KEY.enter, KEY.escape);
+	assert.match(form.render(), DISCARD);
 
-const notice = "Answers kept. Press Esc again to discard and close.";
+	form.press("\t");
+	assert.doesNotMatch(form.render(), DISCARD);
+	assert.match(form.render(), /Postgres/);
+	form.press(KEY.escape);
+	assert.match(form.render(), DISCARD, "navigation invalidates the first dismissal");
+	assert.ok(host.focusIs("form"));
+	form.press(KEY.escape);
+	assert.equal((await pending).status, "cancelled");
+});
 
-test("dismiss notice stays visible on same tab and clears after tab change", () => {
-	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "One",
-				prompt: "One",
-				options: [{ value: "a", label: "A" }],
-			},
-			{
-				id: "q2",
-				label: "Two",
-				prompt: "Two",
-				options: [{ value: "b", label: "B" }],
-			},
-		],
+test("Ctrl+C protects unsubmitted editor text before discarding", async () => {
+	quietConfig();
+	const host = fakePi();
+	const pending = runAskFlow(host.ctx, {
+		questions: [{ id: "why", prompt: "Anything else?", type: "text" }],
 	});
-	const config = {
-		...DEFAULT_ASK_CONFIG,
-		behaviour: {
-			...DEFAULT_ASK_CONFIG.behaviour,
-			confirmDismissWhenDirty: true,
-		},
-	};
+	await tick();
+	const form = host.forms[0]!;
+	form.press(..."draft", KEY.ctrlC);
+	assert.match(form.render(), DISCARD);
+	assert.match(form.render(), /draft/);
+	form.press(KEY.ctrlC);
+	assert.equal((await pending).status, "cancelled");
+});
 
-	const sameTabLines = renderAskScreen({
-		config,
-		footerNotice: notice,
-		state: moveOption(state, 1),
-		theme: plainTheme(),
-		width: 80,
-		editor: mockEditor(),
-	});
-	assert.equal(sameTabLines.join("\n").includes(notice), true);
-
-	const nextTabLines = renderAskScreen({
-		config,
-		state: moveTab(state, 1),
-		theme: plainTheme(),
-		width: 80,
-		editor: mockEditor(),
-	});
-	assert.equal(nextTabLines.join("\n").includes(notice), false);
+test("untouched forms and opted-out forms dismiss immediately", async () => {
+	for (const dirty of [false, true]) {
+		quietConfig();
+		if (dirty) {
+			const config = await getAskConfigStore().getConfig();
+			getAskConfigStore().setConfig({
+				...config,
+				behaviour: { ...DEFAULT_ASK_CONFIG.behaviour, confirmDismissWhenDirty: false },
+			});
+		}
+		const host = fakePi();
+		const pending = runAskFlow(host.ctx, PARAMS);
+		await tick();
+		const form = host.forms[0]!;
+		if (dirty) form.press(KEY.enter);
+		form.press(KEY.escape);
+		assert.ok(host.focusIs("editor"));
+		assert.equal((await pending).status, "cancelled");
+	}
 });

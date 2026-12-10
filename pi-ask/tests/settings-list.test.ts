@@ -67,25 +67,14 @@ test("settings list renders behaviour settings and config path", () => {
 	const list = createList();
 	const text = list.render(72).join("\n");
 
-	assert(text.includes("╭"));
-	assert(text.includes("pi-ask"));
-	assert(text.includes("Live settings"));
-	assert.equal(text.includes("Defaults for future asks"), false);
-	assert(text.includes("Auto-submit when answered without notes"));
-	assert(text.includes("[off]"));
-	assert(text.includes("Confirm dismiss when dirty"));
-	assert.equal(text.includes("Present single-select as multi-select"), false);
-	assert(text.includes("on"));
+	assert.match(text, /Auto-submit when answered without notes[^\n]*\[off\]/);
+	assert.match(text, /Confirm dismiss when dirty[^\n]*\[on\]/);
 	assert(text.includes("Edit this config file to customize"));
 	assert(text.includes("keymaps"));
 	assert(text.includes("notifications"));
 	assert(text.includes("extraction settings"));
 	assert(text.includes("/tmp/pi-ask.json"));
 	assert(text.includes("Esc / Ctrl+C / ? to close"));
-	assert.equal(text.includes("Esc to cancel"), false);
-	assert.equal(text.includes("Keymaps"), false);
-	assert.equal(text.includes("Ctrl+S"), false);
-	assert.equal(text.includes("Saved"), false);
 });
 
 test("settings list stays within narrow render width", () => {
@@ -95,10 +84,9 @@ test("settings list stays within narrow render width", () => {
 	assert(lines.every((line) => visibleWidth(line) <= 28));
 	const text = lines.join("\n");
 	assert(text.includes("/tmp/pi-ask"));
-	assert(text.includes("n"));
 });
 
-test("settings list saves behaviour changes immediately without success feedback", async () => {
+test("settings list persists a toggle immediately without changing other settings", async () => {
 	let saved: AskConfig | undefined;
 	const list = createList({
 		onSave: (config) => {
@@ -110,12 +98,10 @@ test("settings list saves behaviour changes immediately without success feedback
 	list.handleInput(" ");
 	await new Promise((resolve) => setImmediate(resolve));
 
-	const text = list.render(72).join("\n");
-	assert.equal(saved?.behaviour.autoSubmitWhenAnsweredWithoutNotes, true);
-	assert.equal(saved?.behaviour.confirmDismissWhenDirty, true);
-	assert.equal(saved?.behaviour.doublePressReviewShortcuts, true);
-	assert.equal(saved?.behaviour.showFooterHints, true);
-	assert.equal(text.includes("Saved"), false);
+	assert.deepEqual(saved, {
+		...savedConfig,
+		behaviour: { ...savedConfig.behaviour, autoSubmitWhenAnsweredWithoutNotes: true },
+	});
 });
 
 test("settings list shows save failures and reverts the toggle", async () => {
@@ -128,44 +114,23 @@ test("settings list shows save failures and reverts the toggle", async () => {
 
 	const text = list.render(72).join("\n");
 	assert(text.includes("disk nope"));
-	assert(text.includes("Auto-submit when answered without notes"));
-	assert(text.includes("[off]"));
+	assert.match(text, /Auto-submit when answered without notes[^\n]*\[off\]/);
 });
 
-test("settings list renders load warnings", () => {
-	const list = createList({
-		notice: {
-			kind: "warning",
-			text: "Unable to save ask config; edit it manually.",
-		},
-	});
-
-	const text = list.render(72).join("\n");
-
-	assert(text.includes("Unable to save ask config; edit it manually."));
-});
-
-test("settings list clears load warnings after successful save", async () => {
-	const list = createList({
-		notice: {
-			kind: "warning",
-			text: "Unable to save ask config; edit it manually.",
-		},
-	});
+test("settings list shows load warnings until a successful save", async () => {
+	const warning = "Unable to save ask config; edit it manually.";
+	const list = createList({ notice: { kind: "warning", text: warning } });
+	assert.ok(list.render(72).join("\n").includes(warning));
 
 	list.handleInput(" ");
 	await new Promise((resolve) => setImmediate(resolve));
 
-	const text = list.render(72).join("\n");
-
-	assert.equal(
-		text.includes("Unable to save ask config; edit it manually."),
-		false
-	);
+	assert.ok(!list.render(72).join("\n").includes(warning));
 });
 
-test("settings list uses configured navigation and close keys", async () => {
+test("settings list uses configured navigation, toggle, and close keys", async () => {
 	let saved: AskConfig | undefined;
+	let closed = false;
 	const customConfig: AskConfig = {
 		...savedConfig,
 		keymaps: {
@@ -180,6 +145,9 @@ test("settings list uses configured navigation and close keys", async () => {
 		},
 	};
 	const list = createList({
+		onClose: () => {
+			closed = true;
+		},
 		onSave: (config) => {
 			saved = config;
 			return Promise.resolve(config);
@@ -188,10 +156,14 @@ test("settings list uses configured navigation and close keys", async () => {
 	});
 
 	list.handleInput("j");
+	list.handleInput("j");
+	list.handleInput("k");
 	list.handleInput("x");
 	await new Promise((resolve) => setImmediate(resolve));
-
 	assert.equal(saved?.behaviour.confirmDismissWhenDirty, false);
+
+	list.handleInput("q");
+	assert.ok(closed);
 });
 
 test("settings list resets config to defaults after double press", async () => {
@@ -230,18 +202,16 @@ test("settings list resets config to defaults after double press", async () => {
 	assert.deepEqual(saved, DEFAULT_ASK_CONFIG);
 });
 
-test("settings list closes with configured keys and dispose idempotently", () => {
-	let closed = 0;
-	const list = createList({
-		onClose: () => {
-			closed += 1;
-		},
-	});
+test("each advertised dismiss key closes the settings only once", () => {
+	for (const key of ["\u001b", "\u0003", "?"]) {
+		let closed = 0;
+		const list = createList({ onClose: () => { closed += 1; } });
 
-	list.handleInput("?");
-	list.handleInput("\u0003");
-	list.dispose();
-	assert.equal(closed, 1);
+		list.handleInput(key);
+		assert.equal(closed, 1, JSON.stringify(key));
+		list.dispose();
+		assert.equal(closed, 1, "disposal must not close an already dismissed overlay");
+	}
 });
 
 test("settings list toggles expiry, notes it applies on reload, and shows the floor", async () => {

@@ -139,66 +139,20 @@ function getVisibleTabRange(
 	let preferRight = activeIndex <= widths.length - activeIndex - 1;
 
 	while (true) {
-		const expansion = getExpandableTab(
-			widths,
-			range,
-			availableWidth,
-			usedWidth,
-			preferRight
+		const left = range.start - 1;
+		const right = range.end + 1;
+		const next = (preferRight ? [right, left] : [left, right]).find(
+			(index) => widths[index] !== undefined &&
+				usedWidth + TAB_SEPARATOR_WIDTH + widths[index] <= availableWidth
 		);
-		if (!expansion) {
+		if (next === undefined) {
 			return range;
 		}
-		usedWidth += TAB_SEPARATOR_WIDTH + expansion.width;
-		applyTabGrowth(range, expansion.nextIndex, expansion.direction);
+		usedWidth += TAB_SEPARATOR_WIDTH + widths[next];
+		if (next === left) range.start = next;
+		else range.end = next;
 		preferRight = !preferRight;
 	}
-}
-
-function getExpandableTab(
-	widths: number[],
-	range: { start: number; end: number },
-	availableWidth: number,
-	usedWidth: number,
-	preferRight: boolean
-):
-	| { direction: "left" | "right"; nextIndex: number; width: number }
-	| undefined {
-	for (const direction of getGrowthDirections(preferRight)) {
-		const nextIndex = getNextTabIndex(range, direction);
-		const nextWidth = widths[nextIndex];
-		if (
-			nextWidth === undefined ||
-			usedWidth + TAB_SEPARATOR_WIDTH + nextWidth > availableWidth
-		) {
-			continue;
-		}
-		return { direction, nextIndex, width: nextWidth };
-	}
-	return;
-}
-
-function getGrowthDirections(preferRight: boolean): Array<"left" | "right"> {
-	return preferRight ? ["right", "left"] : ["left", "right"];
-}
-
-function getNextTabIndex(
-	range: { start: number; end: number },
-	direction: "left" | "right"
-): number {
-	return direction === "left" ? range.start - 1 : range.end + 1;
-}
-
-function applyTabGrowth(
-	range: { start: number; end: number },
-	nextIndex: number,
-	direction: "left" | "right"
-) {
-	if (direction === "left") {
-		range.start = nextIndex;
-		return;
-	}
-	range.end = nextIndex;
 }
 
 function renderFooter(

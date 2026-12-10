@@ -24,16 +24,6 @@ export function cloneAnswer(answer: AskStateAnswer): AskStateAnswer {
 	};
 }
 
-export function cloneResultAnswer(answer: AskResultAnswer): AskResultAnswer {
-	return {
-		values: [...answer.values],
-		labels: [...answer.labels],
-		customText: answer.customText,
-		note: answer.note,
-		optionNotes: answer.optionNotes ? { ...answer.optionNotes } : undefined,
-	};
-}
-
 export function toggleSelection(
 	answer: AskStateAnswer,
 	option: AskDisplayOption,

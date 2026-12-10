@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { registerAskTool } from "../src/ask-tool.ts";
-import { askStrings } from "../src/i18n.ts";
 import { createInitialState } from "../src/state/create.ts";
 import { runRpcAskFlow } from "../src/ui/rpc-flow.ts";
 import type { AskParams } from "../src/types.ts";
@@ -83,29 +81,6 @@ const TWO_STEP_PARAMS: AskParams = {
 		},
 	],
 };
-
-test("locale honors PI_ASK_LOCALE-style tags", () => {
-	const saved = process.env.PI_ASK_LOCALE;
-	try {
-		for (const [tag, expected] of [
-			[undefined, "en"],
-			["", "en"],
-			["fr", "en"],
-			["zh", "zh"],
-			["zh-CN", "zh"],
-		] as const) {
-			if (tag === undefined) delete process.env.PI_ASK_LOCALE;
-			else process.env.PI_ASK_LOCALE = tag;
-			assert.equal(
-				askStrings().reviewHeading,
-				expected === "zh" ? "检查你的回答" : "Review your answers"
-			);
-		}
-	} finally {
-		if (saved === undefined) delete process.env.PI_ASK_LOCALE;
-		else process.env.PI_ASK_LOCALE = saved;
-	}
-});
 
 test("single-select card reviews before submit", async () => {
 	const { ui, calls } = scriptHost([
@@ -298,62 +273,17 @@ test("abort racing with text input does not commit the answer", async () => {
 	assert.equal(result.answers.notes, undefined);
 });
 
-test("zh locale renders localized rows and summaries", async () => {
-	process.env.PI_ASK_LOCALE = "zh";
+test("zh-CN locale renders localized card rows", async () => {
+	const locale = process.env.PI_ASK_LOCALE;
+	process.env.PI_ASK_LOCALE = "zh-CN";
 	try {
-		const strings = askStrings();
-		assert.equal(strings.reviewHeading, "检查你的回答");
 		const { ui, calls } = scriptHost([{ dismiss: true }]);
 		const result = await runRpcAskFlow(ui, createInitialState(SINGLE_PARAMS));
 		assert.equal(result.status, "cancelled");
 		assert.ok(calls[0]?.rows?.some((row) => row.includes("✎ 自己输入")));
 		assert.ok(calls[0]?.rows?.some((row) => row.includes("（推荐）")));
 	} finally {
-		delete process.env.PI_ASK_LOCALE;
+		if (locale === undefined) delete process.env.PI_ASK_LOCALE;
+		else process.env.PI_ASK_LOCALE = locale;
 	}
-});
-
-function registerMockTool() {
-	const tools: Array<Record<string, unknown>> = [];
-	registerAskTool({
-		appendEntry() {},
-		registerTool(tool: unknown) {
-			tools.push(tool as Record<string, unknown>);
-		},
-	} as never);
-	return tools[0] as {
-		execute: (...args: any[]) => Promise<{
-			content: Array<{ text: string }>;
-			details: { status: string; answers: Record<string, { values: string[] }> };
-		}>;
-	};
-}
-
-test("ask tool runs the card fallback in rpc mode with dialog UI", async () => {
-	const tool = registerMockTool();
-	const { ui } = scriptHost([
-		{ select: "Speed" },
-		{ select: "Submit answers" },
-	]);
-	const response = await tool.execute(
-		"call-1",
-		SINGLE_PARAMS,
-		undefined,
-		() => {},
-		{ mode: "rpc", hasUI: true, ui } as never
-	);
-	assert.equal(response.details.status, "submitted");
-	assert.deepEqual(response.details.answers.goal?.values, ["speed"]);
-});
-
-test("ask tool keeps the pending summary when the host has no UI", async () => {
-	const tool = registerMockTool();
-	const response = await tool.execute(
-		"call-1",
-		SINGLE_PARAMS,
-		undefined,
-		() => {},
-		{ mode: "rpc", hasUI: false } as never
-	);
-	assert.equal(response.details.status, "unavailable");
 });

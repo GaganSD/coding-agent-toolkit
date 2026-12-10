@@ -6,8 +6,6 @@ import { getAskConfigStore } from "../config/store.ts";
 import { askStrings } from "../i18n.ts";
 import {
 	createQuestionWaitingNotification,
-	type NotificationAttempt,
-	notificationSucceeded,
 	notifyQuestionWaiting,
 } from "../notifications.ts";
 import type { AskDraftSnapshot } from "../journal/entries.ts";
@@ -257,9 +255,9 @@ export function createAskFlowController(
 	const unsubscribeExpiry = bindExpiry(controller, params.expiry?.owned === true);
 	if (params.rebuilt !== true) {
 		notifyCurrentQuestion(controller)
-			.then((attempts) => {
+			.then((succeeded) => {
 				// The clock starts only after the user has been told a question waits.
-				if (notificationSucceeded(attempts)) {
+				if (succeeded) {
 					controller.expiry?.arm();
 				}
 			})
@@ -861,10 +859,10 @@ function refresh(
 
 async function notifyCurrentQuestion(
 	controller: AskFlowController
-): Promise<NotificationAttempt[]> {
+): Promise<boolean> {
 	const question = getCurrentQuestion(controller.state);
 	if (!question) {
-		return [];
+		return true;
 	}
 	return notifyQuestionWaiting(
 		controller.config,

@@ -91,36 +91,6 @@ export function normalizeAskConfig(
 	};
 }
 
-export function toAskConfigFile(config: AskConfig): AskConfigFile {
-	const normalized = normalizeAskConfig(config);
-	return {
-		schemaVersion: 1,
-		answer: {
-			extractionModels: normalized.answer.extractionModels,
-			extractionRetries: normalized.answer.extractionRetries,
-			extractionTimeoutMs: normalized.answer.extractionTimeoutMs,
-		},
-		behaviour: {
-			autoSubmitWhenAnsweredWithoutNotes:
-				normalized.behaviour.autoSubmitWhenAnsweredWithoutNotes,
-			background: normalized.behaviour.background,
-			confirmDismissWhenDirty: normalized.behaviour.confirmDismissWhenDirty,
-			doublePressReviewShortcuts:
-				normalized.behaviour.doublePressReviewShortcuts,
-			showFooterHints: normalized.behaviour.showFooterHints,
-		},
-		expiry: {
-			enabled: normalized.expiry.enabled,
-			minSeconds: normalized.expiry.minSeconds,
-		},
-		keymaps: structuredClone(normalized.keymaps),
-		notifications: {
-			channels: normalized.notifications.channels,
-			enabled: normalized.notifications.enabled,
-		},
-	};
-}
-
 function mergeKeymaps(keymaps: unknown): AskConfigKeymaps {
 	const normalized = normalizeConfiguredKeymaps(keymaps);
 	return normalized.ok

@@ -107,54 +107,10 @@ export type AskAnswerModelPreference = Static<
 >;
 export type AskNotificationChannel = Static<typeof AskNotificationChannelSchema>;
 
-export interface AskConfigKeymaps {
-	editor: {
-		close: string[];
-		nextOptionWhenEmpty: string[];
-		nextTabWhenEmpty: string[];
-		previousOptionWhenEmpty: string[];
-		previousTabWhenEmpty: string[];
-		submit: string[];
-	};
-	global: {
-		dismiss: string[];
-		/** "Answer later": defer a blocking form, or hide the panel. */
-		later: string[];
-		/** Switch keyboard focus between the panel and the normal input. */
-		panelFocus: string[];
-		settings: string[];
-	};
-	main: {
-		cancel: string[];
-		/** Review tab: cancel the form and say why. */
-		cancelComment: string[];
-		changeQuestionType: string[];
-		confirm: string[];
-		nextOption: string[];
-		nextTab: string[];
-		optionNote: string[];
-		previousOption: string[];
-		previousTab: string[];
-		questionNote: string[];
-		/** Skip just the current question. Never fires inside a text editor. */
-		skip: string[];
-		toggle: string[];
-	};
-	noteEditor: {
-		close: string[];
-		nextOptionWhenEmpty: string[];
-		nextTabWhenEmpty: string[];
-		previousOptionWhenEmpty: string[];
-		previousTabWhenEmpty: string[];
-		save: string[];
-	};
-	settingsModal: {
-		close: string[];
-		nextOption: string[];
-		previousOption: string[];
-		toggle: string[];
-	};
-}
+type KeymapFile = Static<typeof AskConfigKeymapsSchema>;
+export type AskConfigKeymaps = {
+	[C in keyof KeymapFile]: { [K in keyof KeymapFile[C]]-?: string[] };
+};
 
 export interface AskConfig {
 	answer: {

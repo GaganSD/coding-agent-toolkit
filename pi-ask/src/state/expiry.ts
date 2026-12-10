@@ -241,7 +241,7 @@ export function createExpiryTimer(
  * that declared one, that still have no answer, and that were not skipped.
  * Returns the answers to merge and the ids that received one.
  */
-export function applyFallbacks(state: AskState): {
+function applyFallbacks(state: AskState): {
 	answers: AskState["answers"];
 	applied: string[];
 } {

@@ -51,59 +51,37 @@ export function getInputCommand(
 	}
 
 	if (state.view.kind === "input") {
-		return getAnswerEditorInputCommand(config, data, editingText);
+		const bindings = getAskContextBindings(config, "editor");
+		return getEditorInputCommand(bindings, bindings.submit, data, editingText);
 	}
 	if (state.view.kind === "note" || state.view.kind === "comment") {
-		return getNoteEditorInputCommand(config, data, editingText);
+		const bindings = getAskContextBindings(config, "noteEditor");
+		return getEditorInputCommand(bindings, bindings.save, data, editingText);
 	}
 
 	return getNavigationInputCommand(state, config, data);
 }
 
-function getAnswerEditorInputCommand(
-	config: AskConfig,
-	data: string,
-	editingText: string
-): AskInputCommand {
-	const bindings = getAskContextBindings(config, "editor");
-	if (matchesBinding(data, bindings.submit)) {
-		return isNativeEditorSubmit(data)
-			? { kind: "delegateToEditor" }
-			: { kind: "editSubmit" };
-	}
-	if (matchesBinding(data, bindings.close)) {
-		return { kind: "editClose" };
-	}
-	return getEmptyEditorNavigationCommand(bindings, data, editingText);
-}
-
-function getNoteEditorInputCommand(
-	config: AskConfig,
-	data: string,
-	editingText: string
-): AskInputCommand {
-	const bindings = getAskContextBindings(config, "noteEditor");
-	if (matchesBinding(data, bindings.save)) {
-		return isNativeEditorSubmit(data)
-			? { kind: "delegateToEditor" }
-			: { kind: "editSubmit" };
-	}
-	if (matchesBinding(data, bindings.close)) {
-		return { kind: "editClose" };
-	}
-	return getEmptyEditorNavigationCommand(bindings, data, editingText);
-}
-
-function getEmptyEditorNavigationCommand(
+function getEditorInputCommand(
 	bindings: {
+		close: AskKeyBinding;
 		nextTabWhenEmpty: AskKeyBinding;
 		previousTabWhenEmpty: AskKeyBinding;
 		previousOptionWhenEmpty: AskKeyBinding;
 		nextOptionWhenEmpty: AskKeyBinding;
 	},
+	submit: AskKeyBinding,
 	data: string,
 	editingText: string
 ): AskInputCommand {
+	if (matchesBinding(data, submit)) {
+		return matchesKey(data, "enter")
+			? { kind: "delegateToEditor" }
+			: { kind: "editSubmit" };
+	}
+	if (matchesBinding(data, bindings.close)) {
+		return { kind: "editClose" };
+	}
 	if (editingText.length === 0) {
 		if (matchesBinding(data, bindings.nextTabWhenEmpty)) {
 			return { kind: "editMoveTab", delta: 1 };
@@ -121,10 +99,6 @@ function getEmptyEditorNavigationCommand(
 	return getKeybindings().matches(data, "app.clipboard.pasteImage")
 		? { kind: "editPaste" }
 		: { kind: "delegateToEditor" };
-}
-
-function isNativeEditorSubmit(data: string): boolean {
-	return matchesKey(data, "enter");
 }
 
 function getNavigationInputCommand(

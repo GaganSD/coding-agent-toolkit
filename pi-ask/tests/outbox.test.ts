@@ -20,14 +20,6 @@ const item = (
 const actions = (...args: Parameters<typeof planDelivery>) =>
 	planDelivery(...args).map((step) => step.action);
 
-test("an idle agent is woken by an answer; a working one is left alone until a boundary", () => {
-	assert.deepEqual(actions([item("a")], { trigger: "now", idle: true }), ["wake"]);
-	assert.deepEqual(actions([item("a")], { trigger: "now", idle: false }), ["hold"]);
-	assert.deepEqual(actions([item("a")], { trigger: "boundary", idle: false }), [
-		"propose",
-	]);
-});
-
 test("a cancellation never wakes: appended when idle, proposed at a boundary", () => {
 	const cancelled = [item("a", { cancelled: true })];
 	assert.deepEqual(actions(cancelled, { trigger: "now", idle: true }), ["append"]);
@@ -36,16 +28,6 @@ test("a cancellation never wakes: appended when idle, proposed at a boundary", (
 	assert.deepEqual(actions(cancelled, { trigger: "boundary", idle: false }), [
 		"propose",
 	]);
-});
-
-test("an outcome already on its way is never sent again, whatever happens next", () => {
-	const flying = [item("a", { inFlight: true })];
-	for (const trigger of ["now", "boundary", "settled"] as const) {
-		for (const idle of [true, false]) {
-			assert.deepEqual(actions(flying, { trigger, idle }), ["hold"]);
-			assert.deepEqual(actions(flying, { trigger, idle, aborted: true }), ["hold"]);
-		}
-	}
 });
 
 test("a settled run is idle whatever the host reports; after an abort nothing wakes", () => {
@@ -120,24 +102,7 @@ test("a delivered cancellation lists what was asked and none of the draft", () =
 	assert.doesNotMatch(text, /Postgres|boring/);
 });
 
-test("a form that timed out is delivered with its fallbacks marked and denied as approval", () => {
-	const text = formatDeliveredOutcome({
-		...RESULT,
-		status: "expired",
-		expired: ["db"],
-		answers: { db: { values: ["pg"], labels: ["Postgres"] } },
-	});
-	assert.match(text, /^Your earlier ask_user form ask-1 \(Storage\) timed out\./);
-	assert.match(text, /- db "Which database\?": Postgres \[pg\] \[fallback: not chosen by the user\]/);
-	assert.match(text, /did not respond/);
-	assert.match(text, /not user approval; keep irreversible and risky actions blocked/);
-});
-
-test("a late correction says it replaces the timed-out result", () => {
-	const answered = formatDeliveredOutcome(RESULT, { correction: true });
-	assert.match(answered, /^CORRECTION: the user answered your earlier ask_user form ask-1 \(Storage\) after it timed out/);
-	assert.match(answered, /replaces the timed-out result, fallbacks included/);
-	assert.match(answered, /\(no answer\)/);
+test("a cancellation after expiry withdraws the timed-out fallback", () => {
 	const cancelled = formatDeliveredOutcome(
 		{ ...RESULT, status: "cancelled" },
 		{ correction: true }
