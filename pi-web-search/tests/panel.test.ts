@@ -136,7 +136,7 @@ test("two-pane navigation saves choices only on selection, including backup orde
 	await panel.handleInput(right);
 	await assert.rejects(readFile(config), { code: "ENOENT" });
 	assert.match(screen(panel), /│\s+› Exa/);
-	assert.match(screen(panel), /│ › Web search\s+│/);
+	assert.match(screen(panel), /│ › Main Search Provider\s+│/);
 	assert.match(screen(panel), /↑↓\s+Choose\s+Enter\s+Save\s+·\s+←\s+Back/);
 	await press(panel, down, enter);
 	assert.deepEqual((await saved()).web, { provider: "parallel", fallback: ["exa"] });
@@ -602,7 +602,7 @@ test("grouped provider options leave keyless rows quiet and align keyed status g
 	assert.match(left(), /Exa[ \t]*\n/);
 	assert.doesNotMatch(left(), /●|○|Connected|No key|Parallel\s+Parallel/);
 	assert.match(screen(panel), /↑↓\s+Move.*Enter\s+Open.*←\s+Back.*→\s+Edit.*Esc\s+Close/);
-	assert.match(screen(panel), /› Web search/);
+	assert.match(screen(panel), /› Main Search Provider/);
 
 	await panel.handleInput(right);
 	const pane = () => rows().map((line) => line.split("│")[2] ?? "").join("\n");
@@ -616,7 +616,7 @@ test("grouped provider options leave keyless rows quiet and align keyed status g
 		assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	}
 	await panel.handleInput(esc);
-	assert.match(screen(panel), /› Web search/);
+	assert.match(screen(panel), /› Main Search Provider/);
 }));
 
 test("Check key checks the saved literal without changing it, and Escape ignores late results", () => isolated(async ({ auth, make }) => {
@@ -715,9 +715,9 @@ test("focus changes do not move content in any right pane, including classifier 
 	assert.match(screen(tiny, 50), /Read-only/);
 	assert.doesNotMatch(screen(tiny, 50), /Choose/);
 	const single = await make("web", { rows: 3 });
-	assert.match(screen(single, 50), /› Web search/);
+	assert.match(screen(single, 50), /› Main Search Provider/);
 	await single.handleInput(down);
-	assert.match(screen(single, 50), /› Backup/);
+	assert.match(screen(single, 50), /› Backup Search Provider\(s\)/);
 }));
 
 test("the current GitHub option keeps its status and marker in narrow and wide layouts", () => isolated(async ({ auth, config, make }) => {
