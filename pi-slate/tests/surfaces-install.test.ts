@@ -1562,3 +1562,12 @@ test("a changed optional command-catalog shape cannot abort unrelated surface se
   await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /command-catalog: fallback/);
 });
+
+test("a saved custom width can still move to a preset", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], sidebarPercent: 33 }));
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "width", shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  assert.notEqual(JSON.parse(await readFile(f.path, "utf8")).sidebarPercent, 33);
+});

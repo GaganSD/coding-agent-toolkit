@@ -114,6 +114,8 @@ export class SettingsPanel implements Component {
   }
 
   private actions() {
+    // Space belongs to the search box, so it never confirms or opens here.
+    const typed = (data: string) => matchesKey(data, "space");
     const row = this.matches[this.selected];
     const edit = this.edit;
     const move = { ...moveAction(this.controls, 0, step => {
@@ -124,17 +126,17 @@ export class SettingsPanel implements Component {
       if (row?.open) row.open();
       else this.edit = row?.setting?.edit();
     };
-    const confirm = panelAction("Enter", edit ? "Save" : row?.open ? "Open" : "Change", 1,
-      data => matchesKey(data, "enter"), () => {
+    const confirm = panelAction(this.controls.confirm, edit ? "Save" : row?.open ? "Open" : "Change", 1,
+      data => this.controls.confirms(data) && !typed(data), () => {
         if (!edit) activate();
         else if (edit.save()) this.edit = undefined;
       });
     const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back,
       () => { edit?.restore(); this.edit = undefined; });
-    const open = panelAction("→", row?.open ? "Open" : "Edit", 3, data => matchesKey(data, "right"), activate);
+    const open = panelAction(this.controls.openLabel, row?.open ? "Open" : "Edit", 3, data => this.controls.open(data) && !typed(data), activate);
     const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel,
       () => { if (edit) back.run(""); else this.dispose(); });
-    return { move: hint(move, edit ? !edit.input : this.matches.length > 1), confirm: hint(confirm, !!row),
+    return { move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row),
       back: hint(back, !!edit), open: hint(open, !edit && !!(row?.page || row?.setting)), close };
   }
 

@@ -171,7 +171,8 @@ const openTemplateOverlay =
         const open = panelAction("o", "Open", 3, data => matchesKey(data, "o"), () => choose("open"));
         const copy = panelAction("c", "Copy", 4, data => matchesKey(data, "c"), () => choose("copy"));
         const previewFooter = [insert, open, copy, scrollLines, backToSearch, close];
-        const actions = () => previewFocused ? previewFooter
+        // Close and movement win over Insert so a remapped cancel key never inserts.
+        const actions = () => previewFocused ? [close, scrollLines, insert, open, copy, backToSearch]
           : [close, move, ...(matches[selected] ? [openPreview, insert] : [])];
         const preview = (template: Template, columns: number, rows: number) => {
           if (!wrapped || wrapped.template !== template || wrapped.columns !== columns || wrapped.theme !== theme) {
