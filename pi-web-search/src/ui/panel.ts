@@ -63,6 +63,8 @@ export type PanelActions = {
 export class WebSearchPanel implements Component, Focusable {
 	selected: PanelRow;
 	right = false;
+	/** First visible Status line while the Status pane is open. */
+	statusScroll = 0;
 	editor?: Editor;
 	readonly search = new Input({ prompt: "" });
 	matches: PanelRow[];
@@ -345,6 +347,7 @@ export class WebSearchPanel implements Component, Focusable {
 	private leaveRight() {
 		this.closeEditor();
 		this.right = false;
+		this.statusScroll = 0;
 		// An unsaved Custom draft must not look saved once the pane closes.
 		this.customResults = undefined;
 	}
@@ -428,6 +431,10 @@ export class WebSearchPanel implements Component, Focusable {
 
 		const move = moveAction(c, 0, (step) => {
 			if (editorKey || editorCheck || error) return;
+			if (this.right && row === "status") {
+				this.statusScroll = Math.max(0, this.statusScroll + step);
+				return;
+			}
 			if (this.right) {
 				if (!options.length) return;
 				this.removal = undefined;
@@ -439,7 +446,7 @@ export class WebSearchPanel implements Component, Focusable {
 				const index = row ? visible.indexOf(row) : 0;
 				this.selectRow(visible[cycle(index, step, visible.length)]!);
 			}
-		}, this.right ? "Choose" : "Move");
+		}, this.right ? row === "status" ? "Scroll" : "Choose" : "Move");
 
 		const activate = () => {
 			this.right = true;
@@ -496,12 +503,12 @@ export class WebSearchPanel implements Component, Focusable {
 				(data) => letter(data, "a"), () => this.jumpTo(provider)), this.right));
 		}
 
-		const moveActive = !editor && !error && (this.right ? options.length > 1 : visible.length > 1);
+		const moveActive = !editor && !error && (this.right ? options.length > 1 || row === "status" : visible.length > 1);
 		const confirmActive = error ? !!error.issue?.fix : editorKey ? !editor.pending : editorCheck ? false
 			: this.right ? !!active : !!row && row !== "status";
 		const backActive = !error && (!!editor || this.right);
-		// Status is read-only: there is nothing to open or change.
-		const openActive = !error && !this.right && !editor && !!row && row !== "status";
+		// Status opens only to scroll; it has nothing to save.
+		const openActive = !error && !this.right && !editor && !!row;
 		const moveHint = hint(move, moveActive), confirmHint = hint(confirm, confirmActive), backHint = hint(back, backActive), openHint = hint(open, openActive);
 		return {
 			move: moveHint, confirm: confirmHint, back: backHint,

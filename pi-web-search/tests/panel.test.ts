@@ -790,8 +790,16 @@ test("Status sits below the Search tool switch and is read-only", () => isolated
 	assert.match(view, /── Tool[\s\S]*Search tool[\s\S]*› Status/);
 	assert.match(view, /Main Search Provider\s+Exa/);
 	assert.match(view, /Enter\s+Open\s+·\s+←\s+Back\s+→\s+Edit/);
-	await press(panel, enter, right);
+	await press(panel, enter);
 	assert.equal(panel.right, false);
+	await assert.rejects(readFile(config, "utf8"));
+	// On a short terminal → opens Status and ↑↓ reach every hidden line.
+	const short = await make("status", { rows: 18 });
+	assert.match(screen(short), /↓ \d+ more/);
+	await press(short, right);
+	for (let i = 0; i < 12; i++) await short.handleInput(down);
+	assert.match(screen(short), /Brave mode/);
+	assert.match(screen(short), /↑ \d+ more/);
 	await assert.rejects(readFile(config, "utf8"));
 	// Every summary line stays whole at the real overlay width, and search finds the row.
 	assert.match(screen(panel, 88), /Code Provider\(s\)[\s\S]*GitHub/);

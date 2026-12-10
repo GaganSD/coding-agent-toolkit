@@ -143,7 +143,13 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 			const intro = info.length + 1 + rows.length <= slots ? [...info, ""] : [];
 			const room = slots - intro.length;
 			if (rows.length <= room) return [...intro, ...rows];
-			return [...intro, ...rows.slice(0, Math.max(0, room - 1)), th.fg("dim", `↓ ${rows.length - room + 1} more`)];
+			// Too tall: → opens the pane and ↑↓ scroll, with markers for hidden lines.
+			const visible = Math.max(1, room - 2);
+			const top = Math.min(panel.statusScroll, rows.length - visible);
+			panel.statusScroll = top;
+			const above = top ? th.fg("dim", `↑ ${top} more`) : "";
+			const below = rows.length - top - visible;
+			return [...intro, above, ...rows.slice(top, top + visible), below ? th.fg("dim", `↓ ${below} more`) : ""];
 		}
 		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;
 		const link = row && isAccount(row) ? providerHelp[row].keyUrl : undefined;
