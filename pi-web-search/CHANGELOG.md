@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.1
+
 - Support Pi 1.9 (#239).
 - Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)
 - Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).

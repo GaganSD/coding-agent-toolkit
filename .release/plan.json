@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "sourceSha": "dab1413ac4a64ab5b044ca9a3984a3b071f56338",
-  "notes": "- Support Pi 1.8 (#212).\n- Remove: `Esc` `Esc` no longer clears the prompt; use select all + Backspace as usual (#201).\n- Composer key shortcuts are now configurable in `/shortcuts` (#201).\n- Fix the Pi logo bleeding into the gutter in Rex (#204).\n- Tighten the gap above the sidebar's MCP section.\n- Fix visual bug where select all didn't highlight the whole prompt.\n\nThanks @Villoh and @matheusml for raising issues. Use `/slate bug` to report bugs or suggest features.",
+  "sourceSha": "9abc0fd617f2389a72d9ff9522da1bbd92b8af1d",
+  "notes": "- Support Pi 1.9 (#239).\n- Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)\n- Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).\n- Bug Fix: Exa citations breaking on responses with Windows line endings (#239).\n- Security dependency bump: `undici` (#239).",
   "packages": [
     {
-      "path": "pi-slate",
-      "name": "pi-slate",
-      "from": "0.4.2",
-      "to": "0.4.3",
+      "path": "pi-web-search",
+      "name": "@gagansd/pi-web-search",
+      "from": "0.5.0",
+      "to": "0.5.1",
       "bump": "patch"
     }
   ]
