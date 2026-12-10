@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "sourceSha": "9abc0fd617f2389a72d9ff9522da1bbd92b8af1d",
-  "notes": "- Support Pi 1.9 (#239).\n- Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)\n- Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).\n- Bug Fix: Exa citations breaking on responses with Windows line endings (#239).\n- Security dependency bump: `undici` (#239).",
+  "sourceSha": "b0424af891811c5484636da2ed473d26d7b902f1",
+  "notes": "- Include release notes in the package so Pi can show them after updates.",
   "packages": [
     {
       "path": "pi-web-search",
       "name": "@gagansd/pi-web-search",
-      "from": "0.5.0",
-      "to": "0.5.1",
+      "from": "0.5.1",
+      "to": "0.5.2",
       "bump": "patch"
     }
   ]
