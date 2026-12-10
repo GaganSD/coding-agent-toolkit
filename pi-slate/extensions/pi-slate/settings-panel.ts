@@ -7,11 +7,11 @@ import { piLogoLines, piMinimalLogoLines } from "./header.ts";
 import { progressFrame } from "./working-wave.ts";
 import { slateTheme } from "./themes.ts";
 import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT, SLATE_ISSUES_URL, SLATE_REPO_URL } from "./layout.ts";
-import type { SidebarStyle, Surface } from "./surfaces.ts";
+import type { SessionLabel, SidebarStyle, Surface } from "./surfaces.ts";
 
 /** `part` is what the row changes; the other fields are the saved layout the sketch starts from. */
-type Preview = { part: Surface | "spacing" | "details" | "pid" | "perf"; on: boolean; sidebarPercent?: number;
-  sidebar?: boolean; sidebarStyle?: SidebarStyle; comfortable?: boolean; details?: boolean; pid?: boolean };
+type Preview = { part: Surface | "spacing" | "details" | "pid" | "perf" | "identity"; on: boolean; sidebarPercent?: number;
+  sidebar?: boolean; sidebarStyle?: SidebarStyle; sessionLabel?: SessionLabel; comfortable?: boolean; details?: boolean; pid?: boolean };
 
 export type SettingsRow = {
   section?: string; label: string; detail: string; aliases?: string;
@@ -34,22 +34,25 @@ export const SURFACES_SECTION = "Surfaces · requires /reload";
  */
 function windowPreview(th: Theme, columns: number, { part, on, sidebarPercent, ...saved }: Preview): string[] {
   const inner = columns - 2;
-  const side = (part === "sidebar" || part === "perf" ? !on : saved.sidebar === false) ? 0
-    : Math.max(5, Math.min(inner - 16, Math.round(inner * (sidebarPercent ?? SIDEBAR_PERCENT_DEFAULT) / 100)));
+  const showSidebar = part === "sidebar" || part === "perf" ? on : part === "identity" || saved.sidebar !== false;
+  const side = showSidebar
+    ? Math.max(5, Math.min(inner - 16, Math.round(inner * (sidebarPercent ?? SIDEBAR_PERCENT_DEFAULT) / 100))) : 0;
   const main = inner - (side ? side + 1 : 0);
   const border = (text: string) => th.fg("border", text);
   const lit = (area: Preview["part"]) => part === area && (on || area === "spacing");
   const tone = (area: Preview["part"], text: string) => th.fg(lit(area) ? "accent" : part === area ? "dim" : "muted", text);
   const bar = (size: number) => "━".repeat(Math.max(0, size));
   const cell = (text: string, size: number) => fit(text, size); // fit pads to the full width
-  const sidebar = (text: string) => side ? tone("sidebar", "│") + tone(part === "perf" ? "perf" : "sidebar", cell(text, side)) : "";
+  const sidebar = (text: string, area: Preview["part"] = part === "perf" ? "perf" : "sidebar") =>
+    side ? tone("sidebar", "│") + tone(area, cell(text, side)) : "";
   const compact = saved.sidebarStyle === "compact";
   // Leave room for the margins and the gap; even the five-column rail fits two one-column bars.
   const perfBar = bar(Math.min(3, Math.floor((side - 3) / 2)));
   const [topRail, bottomRail]: [string, string] = part === "perf" ? [compact ? ` ${perfBar} ${perfBar}` : ` ${perfBar}`, compact ? "" : ` ${perfBar}`]
     : [` ${bar(Math.max(1, side - 3))}`, ` ${bar(Math.max(1, side - 4))}`];
-  const row = (area: Preview["part"], text: string, rail: string) =>
-    border("│") + tone(part === "spacing" ? "spacing" : area, cell(text, main)) + sidebar(rail) + border("│");
+  const identityRail = !on ? "" : saved.sessionLabel === "name" ? topRail : ` ${perfBar} ${perfBar}`;
+  const row = (area: Preview["part"], text: string, rail: string, railArea?: Preview["part"]) =>
+    border("│") + tone(part === "spacing" ? "spacing" : area, cell(text, main)) + sidebar(rail, railArea) + border("│");
   const comfortable = part === "spacing" ? on : saved.comfortable === true;
   const details = part === "details" ? on : saved.details !== false;
   const pid = part === "pid" ? on : saved.pid === true;
@@ -64,7 +67,7 @@ function windowPreview(th: Theme, columns: number, { part, on, sidebarPercent, .
   const footer = border("╰─") + tone("footer", ` ${bar(3)} · ${bar(5)} `) + border("─".repeat(Math.max(0, main - 14)) + (side ? "┴" + "─".repeat(side) : "") + "╯");
   return [
     header,
-    row("transcript", ` ┃ ${bar(Math.min(14, main - 5))}`, topRail),
+    row("transcript", ` ┃ ${bar(Math.min(14, main - 5))}`, part === "identity" ? identityRail : topRail, part === "identity" ? part : undefined),
     row("tool-cards", comfortable ? "" : ` ● ${bar(Math.min(9, main - 5))}`, bottomRail),
     border("│") + composer + sidebar("") + border("│"),
     footer,

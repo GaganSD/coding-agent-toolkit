@@ -29,7 +29,7 @@ import { installRead } from "./read.ts";
 import { installToolStyle } from "./tool-style.ts";
 import { ToolGroups } from "./tool-groups.ts";
 import { GitBranchPoller } from "./git-branch.ts";
-import { has, parseSurfaceConfig, SURFACES, type SidebarStyle, type SurfaceConfig } from "./surfaces.ts";
+import { has, parseSurfaceConfig, SURFACES, type SessionLabel, type SidebarStyle, type SurfaceConfig } from "./surfaces.ts";
 import { Sidebar } from "./sidebar.ts";
 import { commandResources, parseSidebarFolds, sidebarMessageCounts, sidebarText, sidebarUsage, SidebarMcpFiles, SidebarSkills, type SidebarFolds, type SidebarResources } from "./sidebar-data.ts";
 import { inspectSidebarText } from "./sidebar-inspector.ts";
@@ -96,6 +96,7 @@ type SlateConfig = SurfaceConfig & {
   density: "comfortable" | "compact";
   sidebarPercent?: number;
   sidebarStyle?: SidebarStyle;
+  sessionLabel?: SessionLabel;
   focused?: boolean;
   messageLength?: number | "all";
   modelDisplay?: ModelDisplay;
@@ -162,6 +163,7 @@ function parseConfig(text: string | undefined): { config: SlateConfig; raw: Reco
       density: value.density === "compact" ? "compact" : "comfortable",
       ...(sidebarPercent === undefined ? {} : { sidebarPercent }),
       ...(value.sidebarStyle === "compact" || value.sidebarStyle === "default" ? { sidebarStyle: value.sidebarStyle } : {}),
+      ...(value.sessionLabel === "id" || value.sessionLabel === "name" || value.sessionLabel === "off" ? { sessionLabel: value.sessionLabel } : {}),
       focused: value.focused !== false,
       ...(messageLength === undefined ? {} : { messageLength }),
       ...(modelDisplay === undefined ? {} : { modelDisplay }),
@@ -536,6 +538,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       sidebar.setFolds(config.sidebarSections);
       sidebar.setResources(resources);
       sidebar.setStyle(config.sidebarStyle);
+      sidebar.setSessionLabel(config.sessionLabel);
       sidebar.setPreferredWidth(config.sidebarPercent);
       sidebar.setHidden(config.focused === true);
       sidebar.setActions({
@@ -885,6 +888,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       setProgressStyle(config.progress ?? "waves");
       if (owns("sidebar")) {
         sidebar.setStyle(config.sidebarStyle);
+        sidebar.setSessionLabel(config.sessionLabel);
         sidebar.setPreferredWidth(config.sidebarPercent);
         sidebar.setHidden(config.focused === true);
         sidebar.setFolds(config.sidebarSections);
@@ -1035,6 +1039,10 @@ export default function piSlate(pi: ExtensionAPI): void {
         (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
       layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
         pidShown, (on, preview) => applyPid(ctx, on, preview)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
+      layout(valueSetting("Session Name", "Names come from /name.",
+        [["id", "Session ID"], ["name", "Session name"], ["off", "Off"]] as const, () => config.sessionLabel ?? "id",
+        (sessionLabel, preview) => apply({ sessionLabel }, `Session label set to ${sessionLabel}`, ctx, preview)),
+        "title", () => ({ ...saved(), part: "identity", on: config.sessionLabel !== "off", sessionLabel: config.sessionLabel })),
       layout(valueSetting("Sidebar", "Shows or hides the sidebar.", [[true, "Shown"], [false, "Hidden"]] as const,
         sidebarShown, (shown, preview) => applyFocused(ctx, !shown, preview)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
       layout(valueSetting("Sidebar styling", "Default stacks speed and cache.",

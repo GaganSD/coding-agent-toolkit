@@ -224,23 +224,44 @@ test("quiet session rail merges usage into context and hides empty shelves", () 
   assert.match(sidebar.sessionDetails(), /Cache read: 48k/);
 });
 
-test("session identity keeps the ID while a separate title copies the full name", () => {
+test("identity mode controls what is shown and copied, but not session details", () => {
   const { sidebar } = fixture();
-  const copied: string[] = [];
+  const copied: string[] = [], inspected: string[] = [];
   const id = "01234567-89ab-cdef-0123-456789abcdef";
   const name = "Slate 的会话标题";
+  sidebar.setThemeProvider(toneTheme);
   sidebar.setSession({ ...session, id, name });
-  sidebar.setActions({ copy: (value) => copied.push(value), openFile() {} });
-  const lines = plain(sidebar.render(40));
-  assert(lines[2]!.startsWith(name) && lines[2]!.endsWith("01234567"), "title left, short ID right, on one row");
+  sidebar.setActions({ copy: value => copied.push(value), openFile() {}, inspect: title => inspected.push(title) });
+  const rows = () => plain(sidebar.render(40));
+
+  assert.match(rows()[2]!, /^Session\s+01234567$/);
+  assert.equal(sidebar.handleMouse(mouse(2)), undefined);
   sidebar.handleMouse(mouse(2, { x: 37 }));
+
+  sidebar.setSessionLabel("name");
+  const named = rows();
+  assert.equal(named[2], name);
   sidebar.handleMouse(mouse(2));
+  assert.deepEqual(copied, [id, name]);
+
+  sidebar.setSession({ ...session, id, name: "" });
+  assert.match(rows()[2]!, /^Session\s+\/name$/);
+  assert.match(sidebar.render(40)[2]!, /\x1b\[2m\/name/);
+  assert.equal(sidebar.handleMouse(mouse(2, { x: 37 })), undefined);
+
+  sidebar.setSession({ ...session, id, name });
+  sidebar.setSessionLabel("off");
+  const off = rows();
+  assert.deepEqual(off.slice(2, 6), named.slice(3, 7), "the model and context move up one row");
+  assert(off.every(line => !line.includes(name) && !line.includes("01234567") && !line.startsWith("Session")));
+  assert.equal(sidebar.handleMouse(mouse(2)), undefined);
+  const context = off.findIndex(line => line.startsWith("CONTEXT"));
+  assert(context >= 0);
+  sidebar.handleMouse(mouse(context));
+  assert.deepEqual(inspected, ["Branch usage"]);
   assert.deepEqual(copied, [id, name]);
   assert.ok(sidebar.sessionDetails().startsWith(`Session ${id} · PID 8421\n`));
   assert.match(sidebar.sessionDetails(), /Title: Slate 的会话标题/);
-  sidebar.setSession({ ...session, id: "" });
-  assert.match(plain(sidebar.render(40))[2]!, /^Session\s+—$/, "unnamed sessions fall back to a Session heading");
-  assert.match(sidebar.sessionDetails(), /Title: —/);
 });
 
 test("long titles stay bounded, copy without ellipsis, and refresh on same-session renames", () => {
@@ -248,6 +269,7 @@ test("long titles stay bounded, copy without ellipsis, and refresh on same-sessi
   const copied: string[] = [];
   const name = "中文会话 👩‍💻 café —— ".repeat(100).trim();
   assert(name.length > 512, "full title survives the default sidebar text limit");
+  sidebar.setSessionLabel("name");
   sidebar.setActions({ copy: value => copied.push(value), openFile() {} });
   sidebar.setSession({ ...session, name: `\x1b[31m${name}\x1b[0m\n` });
   const before = sidebar.render(28);
@@ -282,6 +304,7 @@ test("top title uses bold theme accent and follows theme changes independently o
   }) as Theme;
   let current = titleTheme(36);
   sidebar.setThemeProvider(() => current);
+  sidebar.setSessionLabel("name");
   sidebar.setSession({ ...session, name });
   sidebar.setActions({ copy: value => copied.push(value), openFile() {} });
   for (const width of [8, 28, 40, 80]) {
@@ -335,6 +358,7 @@ test("speed and cache replace the usage lane; full accounting stays in details",
 test("the two-column header height stays fixed across terminal tiers", () => {
   const { sidebar, terminal } = fixture();
   sidebar.setStyle("compact");
+  sidebar.setSessionLabel("name");
   sidebar.setSession({ ...session, name: "Slate session title" });
   for (const rows of [60, 44, 43, 30]) {
     terminal.rows = rows;
@@ -343,7 +367,7 @@ test("the two-column header height stays fixed across terminal tiers", () => {
   terminal.rows = 60;
   const lines = plain(sidebar.render(40));
   assert.match(lines[1]!, /2 turns/);
-  assert(lines[2]!.startsWith("Slate session title") && lines[2]!.endsWith("session-"));
+  assert.equal(lines[2], "Slate session title");
   assert(lines[5]!.startsWith("CONTEXT") && lines[5]!.includes("16%") && lines[5]!.includes("31.6k/200k"));
   assert(/^[█-▏░]+$/.test(lines[6]!), "one-row context bar");
   assert.equal(lines[7], "", "blank row separates context from performance");
@@ -755,6 +779,7 @@ test("reset discards old titles, images and hit targets without changing fold pr
   const { sidebar } = fixture();
   const copied: string[] = [];
   sidebar.setActions({ copy: value => copied.push(value), openFile() {} });
+  sidebar.setSessionLabel("name");
   sidebar.setSession({ ...session, name: "Old title" });
   sidebar.setFolds({ mcp: true, skills: false, prompts: true }); sidebar.setView(image());
   const titleRow = row(sidebar, "Old title");

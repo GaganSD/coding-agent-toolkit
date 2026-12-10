@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Settings:** Open `/slate` (alias `/slate settings`) for Layout, Surfaces, Theme, Shortcuts, and Help. Under Layout, use Message Spacing to choose Comfortable or Compact, toggle Sidebar, or set Sidebar styling to Compact for side-by-side speed and cache when space allows. Surface changes require a reload. Outside the TUI, `/slate` prints diagnostics.
+- **Settings:** Open `/slate` (alias `/slate settings`) for Layout, Surfaces, Theme, Shortcuts, and Help. Under Layout, use Message Spacing to choose Comfortable or Compact, toggle Sidebar, or set Sidebar styling to Compact for side-by-side speed and cache when space allows. Session Name shows the short ID (default), the `/name` title, or neither. Surface changes require a reload. Outside the TUI, `/slate` prints diagnostics.
 - **Session sidebar:** Show context use, token speed, cache hits, and session resources such as MCP servers, skills, and prompts.
 - **Themes:** Open Theme in settings or run `/theme` to preview and select palettes, choose a logo, or change the effort border. Options include System default, Catppuccin Latte, Frappé, Macchiato, and Mocha, Tokyo Night, and Black Metal.
 - **Rich media:** Move the cursor onto an `[image-N]` token to preview the image. Open or copy it from the image shelf.
