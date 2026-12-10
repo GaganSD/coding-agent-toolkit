@@ -1,6 +1,6 @@
 ---
 name: build-ui-panels
-description: Build, restyle or review TUI panels for any Pi extension in this repo in the house style of pi-slate's `/slate` settings panel and `/prompts` picker. Use it for any `ctx.ui.custom` overlay — settings panel, picker, list-and-preview browser, model or key chooser — also when the request only says "add a /x command with options", "make a settings screen" or "match Slate". Gives tested templates plus layout, footer, key and wording rules.
+description: Build, restyle, and review interactive TUI panels for Pi extensions using pi-slate's design system. Use when creating or modifying settings screens, pickers, selectors, list-and-preview browsers, or slash commands requiring interactive UI. Provides tested templates and conventions for layout, theming, keyboard navigation, footer hints, and interaction behaviour.
 ---
 
 # Build UI panels
