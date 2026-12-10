@@ -1,14 +1,11 @@
 # Changelog
 
 ## Unreleased
-
 - Support Pi 1.9 (#239).
-- Redesigned `/web-search` settings, matching the other panels (#245).
-- Add a Search tool on/off switch in `/web-search` (#239).
-- Remove: `/web-search` subcommands such as `classifier`, `web` and `code`; change these in the `/web-search` panel. `/web-search status` stays (#239).
-- Fix code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).
-- Fix Exa citations breaking on responses with Windows line endings (#239).
-- Patch a security issue in the `undici` dependency (#239).
+- Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)
+- Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).
+- Bug Fix: Exa citations breaking on responses with Windows line endings (#239).
+- security patch: `undici` (#239).
 
 ## 0.5.0
 
