@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { ExtensionRunner, SessionManager, VERSION, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionEvent, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
+import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, visibleWidth, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import piSlate from "../extensions/pi-slate/index.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
 import { Sidebar, type SidebarActions } from "../extensions/pi-slate/sidebar.ts";
@@ -975,7 +975,7 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
 });
 
 test("Sidebar styling follows width, previews live, and round-trips through config", async t => {
-  const original = { surfaces: ["sidebar"], focused: false, customPreference: "keep" };
+  const original = { surfaces: ["sidebar"], focused: false, sidebarPercent: 15, customPreference: "keep" };
   const f = await fixture(t, JSON.stringify(original));
   const headings = (fixture: typeof f) => unstyled(railOf(fixture).render(44).join("\n"));
   assert.match(headings(f), /SPEED[^\n]*\n[\s\S]*CACHE/);
@@ -984,7 +984,23 @@ test("Sidebar styling follows width, previews live, and round-trips through conf
     assert.match(render(), /Sidebar width[^\n]*\n[^\n]*Sidebar styling/);
     sendShortcut(panel, "sidebar styling");
     assert.match(render(), /● Default/);
+    assert.match(render(), /Default stacks speed and cache\./);
+    const sketchRail = (width: number) => {
+      const lines = panel.render(width);
+      assert(lines.every(line => visibleWidth(line) <= width));
+      const sketch = lines.findIndex(line => unstyled(line).includes("╭─ Pi "));
+      assert(sketch >= 0);
+      return lines.slice(sketch + 1, sketch + 3).map(line => {
+        const rail = /│([^│]*)│ │$/.exec(unstyled(line));
+        assert(rail);
+        return rail[1]!.trim();
+      });
+    };
+    const stacked = [68, 88].map(sketchRail);
+    assert.deepEqual(stacked, [["━", "━"], ["━━", "━━"]]);
     sendShortcut(panel, shortcutEnter, "\x1b[B");
+    const compact = [68, 88].map(sketchRail);
+    assert.deepEqual(compact, [["━ ━", ""], ["━━ ━━", ""]]);
     assert.match(headings(f), /SPEED +CACHE/);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
     sendShortcut(panel, shortcutEsc);
