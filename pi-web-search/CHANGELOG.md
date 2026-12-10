@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- `/web-search` settings now match the other panels: a search box, a clean list, details on the right, and key hints that stay in place.
-- Clearer names: Main Search Provider, Backup Search Provider(s) and Code Provider(s). The Search tool on/off switch moved to the bottom.
-- Results: choose 10, 15 or 20, or type your own number (default 8).
-- Account status is one word in one colour: Connected or No key.
-- Remapped selection keys work everywhere in the panel.
+- Support Pi 1.9 (#239).
+- Redesigned `/web-search` settings, matching the other panels (#245).
+- Add a Search tool on/off switch in `/web-search` (#239).
+- Remove: `/web-search` subcommands such as `classifier`, `web` and `code`; change these in the `/web-search` panel. `/web-search status` stays (#239).
+- Fix code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).
+- Fix Exa citations breaking on responses with Windows line endings (#239).
+- Patch a security issue in the `undici` dependency (#239).
 
 ## 0.5.0
 
