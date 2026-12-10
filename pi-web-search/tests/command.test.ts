@@ -88,14 +88,14 @@ test("the default command opens the panel on the first setting every time", asyn
 			theme: plainTheme, notify: () => assert.fail("unexpected notification"),
 			custom: async (factory) => {
 				const panel = factory(terminal, plainTheme, bindings(), () => {});
-				const marked = /^│\s+› (Search tool)\b/m.exec(panel.render(88).join("\n"));
+				const marked = /^│\s+› (Web search)\b/m.exec(panel.render(88).join("\n"));
 				assert.ok(marked, "the focused setting is visible");
 				focused.push(marked[1]);
 				await panel.handleInput("\x1b");
 			},
 		} };
 		for (const args of ["", " "]) await handler(args, ctx);
-		assert.deepEqual(focused, ["Search tool", "Search tool"]);
+		assert.deepEqual(focused, ["Web search", "Web search"]);
 	});
 });
 

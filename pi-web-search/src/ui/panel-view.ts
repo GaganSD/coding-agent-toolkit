@@ -2,12 +2,12 @@ import { basename } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { accountState, accountValue, PROVIDER_AUTH, providerHelp, providerReady } from "./accounts.ts";
-import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, sectionRow, viewport } from "./control-panel/frame.ts";
+import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./control-panel/frame.ts";
 import { focusRow, groupedHints, type FooterHint } from "./control-panel/panel.ts";
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
 import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
-import { descriptions, labels, sections } from "./rows.ts";
+import { descriptions, labels, ruledSections, sections } from "./rows.ts";
 import { plainLine } from "./transcript.ts";
 
 export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted"; text: string };
@@ -164,15 +164,20 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		return compactPicker([searchLine(width), priority || identity, "Web search settings"], width, height);
 	}
 
-	const listEntries: (string | number)[] = [];
+	const RULE = Symbol("rule");
+	const listEntries: (string | number | typeof RULE)[] = [];
 	panel.matches.forEach((id, index) => {
 		const section = sections[id];
-		if (section && section !== sections[panel.matches[index - 1] as PanelRow]) listEntries.push(section);
+		if (section && section !== sections[panel.matches[index - 1] as PanelRow]) {
+			if (ruledSections.has(section) && index) listEntries.push(RULE);
+			listEntries.push(section);
+		}
 		listEntries.push(index);
 	});
 	const list = (columns: number, slots: number) => viewport(th, "", panel.matches.indexOf(selectedRow), panel.matches.length,
 		panel.matches.length ? listEntries.indexOf(panel.matches.indexOf(selectedRow)) : 0, listEntries.length || 1, columns, slots, (index) => {
 			const entry = listEntries[index];
+			if (entry === RULE) return pickerRule(th, columns);
 			if (typeof entry === "string") return sectionRow(th, entry);
 			if (typeof entry !== "number") return th.fg("muted", "No matching settings");
 			const id = panel.matches[entry]!;

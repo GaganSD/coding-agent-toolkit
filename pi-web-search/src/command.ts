@@ -23,7 +23,7 @@ export async function handleWebSearchCommand(
 	try {
 		if (!action && interactive) {
 			const { openWebSearchPanel } = await import("./ui/panel.ts");
-			await openWebSearchPanel(ctx, "enabled");
+			await openWebSearchPanel(ctx, "web");
 			return;
 		}
 		report = !action || action === "status" ? await buildSettingsReport() : WEB_SEARCH_USAGE;

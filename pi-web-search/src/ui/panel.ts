@@ -23,8 +23,9 @@ import { renderPanel, type Message } from "./panel-view.ts";
 
 const RESULT_PRESETS = [DEFAULT_MAX_RESULTS, 10, 15, 20];
 
-export const SEARCH_ROWS = ["enabled", "web", "fallback", "code", "thorough", "results"] as const;
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier"] as const;
+export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
+// The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
+export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
 const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
