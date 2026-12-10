@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { CREDENTIAL_ENV_ALIASES, disableStoredCredentials, enableStoredCredentials, removeApiKey, storeApiKey } from "../src/env.ts";
 import { resolveSettings, saveSearchSetting, type SearchSettingEdit } from "../src/providers/config.ts";
 import { checkApiKey, type KeyCheck } from "../src/ui/accounts.ts";
@@ -33,7 +33,7 @@ async function isolated(run: (env: { auth: string; config: string; make: typeof 
 
 async function make(row: PanelRow, opts: {
 	check?: ConstructorParameters<typeof WebSearchPanel>[7]; registry?: PanelContext["modelRegistry"];
-	keys?: ReturnType<typeof bindings>; rows?: number; done?: () => void;
+	keys?: ConstructorParameters<typeof WebSearchPanel>[4]; rows?: number; done?: () => void;
 	tui?: typeof terminal;
 } = {}) {
 	const base = opts.tui ?? terminal;
@@ -748,4 +748,38 @@ test("Results offers presets and a Custom field that validates in place", () => 
 	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 12);
 	await press(panel, down, enter);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 10);
+}));
+
+test("following a link clears the search so the destination is shown", () => isolated(async ({ make }) => {
+	const panel = await make("web");
+	await press(panel, "b", "a", "c", "k");
+	assert.match(screen(panel), /› Backup Search Provider/);
+	await press(panel, right);
+	for (let i = 0; i < 8 && !/› (\S\s+)?Brave/.test(screen(panel)); i++) await panel.handleInput(down);
+	assert.match(screen(panel), /› (\S\s+)?Brave/);
+	await panel.handleInput("a");
+	assert.equal(panel.search.getValue(), "");
+	assert.match(screen(panel), /│ › Brave\s/);
+	assert.doesNotMatch(screen(panel), /Try another search/);
+}));
+
+test("every configured confirm key opens and saves", () => isolated(async ({ config, make }) => {
+	await writeFile(config, JSON.stringify({ research: { enabled: false } }));
+	const keys = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": ["f6", "f7"] });
+	const panel = await make("thorough", { keys });
+	await press(panel, "\x1b[18~", down, "\x1b[18~");
+	assert.equal(JSON.parse(await readFile(config, "utf8")).research.enabled, true);
+}));
+
+test("an unsaved Custom results draft is dropped on Back", () => isolated(async ({ make }) => {
+	const panel = await make("results");
+	await press(panel, right, up, "\x7f", "1", "2", left);
+	assert.match(screen(panel), /Custom\s+\[ 8\s*\]/);
+}));
+
+test("a short terminal keeps the selected account action visible", () => isolated(async ({ auth, make }) => {
+	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" } }));
+	const panel = await make("exa", { rows: 7 });
+	await press(panel, right);
+	assert.match(screen(panel, 60), /› Replace key/);
 }));

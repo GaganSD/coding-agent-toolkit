@@ -330,9 +330,7 @@ export class WebSearchPanel implements Component, Focusable {
 			})];
 		if (!settings.researchEnabled && settings.classifier.enabled && this.pin) options.push({
 			id: "multi-source", label: "▲ Turn on Multi-source to use it", action: true, run: () => {
-				this.leaveRight();
-				this.selectRow("thorough");
-				this.right = true;
+				this.jumpTo("thorough");
 				this.choice = "true";
 			},
 		});
@@ -346,6 +344,16 @@ export class WebSearchPanel implements Component, Focusable {
 	private leaveRight() {
 		this.closeEditor();
 		this.right = false;
+		// An unsaved Custom draft must not look saved once the pane closes.
+		this.customResults = undefined;
+	}
+
+	/** Follow a link to another setting; clear the search so the destination is always listed. */
+	private jumpTo(row: PanelRow) {
+		this.leaveRight();
+		if (this.search.getValue()) { this.search.setValue(""); this.filterRows(); }
+		this.selectRow(row);
+		this.right = true;
 	}
 
 	private selectRow(row: PanelRow) {
@@ -484,11 +492,7 @@ export class WebSearchPanel implements Component, Focusable {
 			}
 			const provider = active?.provider;
 			if (provider && isAccount(provider) && !providerReady(provider)) items.push(hint(panelAction("a", "Accounts", 6,
-				(data) => letter(data, "a"), () => {
-					this.leaveRight();
-					this.selectRow(provider);
-					this.right = true;
-				}), this.right));
+				(data) => letter(data, "a"), () => this.jumpTo(provider)), this.right));
 		}
 
 		const moveActive = !editor && !error && (this.right ? options.length > 1 : visible.length > 1);

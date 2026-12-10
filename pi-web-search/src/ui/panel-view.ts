@@ -132,7 +132,9 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		const statusLines = notes(columns);
 		if (row && isAccount(row)) {
 			const intro = !editor && description.length + 1 + statusLines.length + Math.min(3, options.length) <= slots ? [...description, ""] : [];
-			const fixed = [...intro, ...statusLines];
+			// Keep room for the Actions header and the selected action; status lines give way first.
+			const reserve = options.length ? 2 : 0;
+			const fixed = [...intro, ...statusLines.slice(0, Math.max(0, slots - intro.length - reserve))];
 			return [...fixed, ...optionLines(columns, Math.max(0, slots - fixed.length))];
 		}
 		const minOptions = options.length ? Math.min(3, options.length) : 0;
