@@ -2,27 +2,16 @@ import { basename } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { accountState, accountValue, PROVIDER_AUTH, providerHelp, providerReady } from "./accounts.ts";
-import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, sectionRow, viewport } from "./frame.ts";
+import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, sectionRow, viewport } from "./control-panel/frame.ts";
+import { focusRow, groupedHints, type FooterHint } from "./control-panel/panel.ts";
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
-import { isAccount, PANEL_ROWS, type PanelRow, type WebSearchPanel } from "./panel.ts";
+import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
+import { descriptions, labels, sections } from "./rows.ts";
 import { plainLine } from "./transcript.ts";
 
 export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted"; text: string };
 
-const labels: Record<PanelRow, string> = {
-	enabled: "Search tool", web: "Web search", fallback: "Backup", code: "Code search", thorough: "Multi-source", results: "Results",
-	...providerName, classifier: "Classifier",
-};
-const descriptions: Partial<Record<PanelRow, string>> = {
-	enabled: "Turns the search tool on or off without changing your other settings.",
-	web: "First choice for web search.", fallback: "Tried in numbered order when web search errors or is rate limited.",
-	code: "Searches public repositories. Use Edit backups to change the code backup order.",
-	thorough: "Lets the model ask up to two sources at once for harder questions. Slower, more complete.",
-	results: "Maximum number of results returned per search.",
-	classifier: "Ranks multi-source results and hides unsafe ones. Billed to that provider’s account.",
-};
-const sections: Partial<Record<PanelRow, string>> = { enabled: "Search", exa: "Accounts", classifier: "Ranking" };
 const CURSOR_MARKER = "\x1b_pi:c\x07";
 const gutter = "  ";
 const ready = "● Ready";
@@ -33,14 +22,21 @@ function optionPage(lines: string[], active: number, slots: number) {
 	return lines.slice(start, start + slots);
 }
 
+function errorText(error: NonNullable<WebSearchPanel["error"]>) {
+	const issue = error.issue, fix = issue?.fix;
+	return `✕ ${basename(error.configPath)}${issue?.line ? ` line ${issue.line}` : ""}: ${issue?.field && issue.summary.startsWith("unknown setting")
+		? `unknown setting ${JSON.stringify(issue.field)}${fix ? ` — did you mean ${JSON.stringify(fix.to)}?` : ""}`
+		: issue?.summary.replace(/ \(line \d+\)$/u, "") ?? "couldn't read settings"}`;
+}
+
 export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, rows: number) {
 	const { height, tiny, inner, bodyHeight } = pickerGeometry(width, rows);
-	const { selected: row, settings, editor, error, right } = panel;
+	const { selected: selectedRow, settings, editor, error, right } = panel;
+	const row = panel.row;
 	const chip = (text: string) => th.style(` ${text} `, { fg: "accent", bg: "userMessageBg" });
 	const field = (name: string, value: string) => `${th.fg("text", name)}  ${chip(`[ ${value} ]`)}`;
 	const status = (tone: Message["tone"], text: string) => th.fg(tone, text);
 	const accountValues = new Map<CredentialProviderId, string>(CREDENTIAL_PROVIDER_IDS.map((id) => [id, accountValue(id)]));
-	const accountWidth = Math.max(...Array.from(accountValues.values(), visibleWidth));
 	const value = (id: PanelRow): string => {
 		if (isAccount(id)) return accountValues.get(id)!;
 		if (id === "enabled") return settings.enabled ? "On" : "Off";
@@ -50,74 +46,73 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		if (id === "results") return String(settings.maxResults);
 		return panel.pin ?? "None";
 	};
-	const hints = (columns: number) => {
-		const actions = panel.actions();
-		const compact = actions.map(({ key, label }) => `${th.fg("accent", key)} ${th.fg("muted", label)}`).join(" · ");
-		return visibleWidth(compact) <= columns ? compact : actions.map(({ key }) => th.fg("accent", key)).join(" ");
+	const searchLine = (columns: number) => {
+		const label = columns >= 9 ? "Search  " : "";
+		const size = columns - label.length;
+		const text = right || editor ? panel.search.getValue() : panel.search.render(size)[0] ?? "";
+		return th.fg(right || editor ? "muted" : "accent", label) + th.style(fit(text, size), { bg: "userMessageBg" });
 	};
-	const pending = panel.removing && isAccount(row) ? status("warning", `Press Enter or Space again to remove the ${providerName[row]} key`) : "";
-	const message = panel.message ? status(panel.message.tone, plainLine(panel.message.text)) : "";
-	const title = panel.backupFamily === "code" ? "Code backup" : labels[row];
-	const name = th.style(title, { fg: "accent", bold: true });
-	const issue = error?.issue, fix = issue?.fix;
-	const banner = error ? status("error", plainLine(`✕ ${basename(error.configPath)}${issue?.line ? ` line ${issue.line}` : ""}: ${issue?.field && issue.summary.startsWith("unknown setting")
-		? `unknown setting ${JSON.stringify(issue.field)}${fix ? ` — did you mean ${JSON.stringify(fix.to)}?` : ""}`
-		: issue?.summary.replace(/ \(line \d+\)$/u, "") ?? "couldn't read settings"}`)) : "";
-	const rowLine = (label: string, selected: boolean, focused: boolean, columns: number) => {
-		const cursor = selected && focused ? th.fg("accent", "›") : " ";
-		const line = fit(`${cursor} ${label}`, columns);
-		return selected ? th.style(line, { fg: focused ? "text" : "dim", bg: "selectedBg", bold: focused }) : line;
-	};
-	const options = error ? [] : panel.options();
+	const options = error || editor ? [] : panel.options();
 	const active = panel.selectedOption(options);
-	const providerWidth = Math.max(0, ...options.filter((opt) => opt.provider).map((opt) => visibleWidth(opt.label)));
-	const optionWidth = providerWidth || Math.max(0, ...options.filter((opt) => opt.id !== "multi-source").map((opt) => visibleWidth(opt.label)));
+	const pending = panel.removing && isAccount(selectedRow) ? status("warning", `Press Enter or Space again to remove the ${providerName[selectedRow]} key`) : "";
+	const message = panel.message ? status(panel.message.tone, plainLine(panel.message.text)) : "";
+	const priority = pending || message || (error ? status("error", plainLine(errorText(error))) : "");
+
 	const entries = options.map((opt) => {
 		const auth = opt.provider && PROVIDER_AUTH[opt.provider];
 		const connection = auth === "required" && opt.provider && isAccount(opt.provider) ? accountValues.get(opt.provider) : undefined;
 		const hint = connection ? status(connection.startsWith("●") ? "success" : "muted", connection)
 			: opt.hint ? status(opt.hint.tone, opt.hint.text) : "";
-		const current = opt.current ? th.fg("accent", "current") : "";
-		return { opt, auth, hint, current };
+		return { opt, auth, hint };
 	});
 	const hintGap = "  ";
-	const hintWidth = Math.max(0, ...entries.map(({ hint, current }) => visibleWidth([hint, current].filter(Boolean).join(hintGap))));
+	const optionWidth = Math.max(0, ...options.filter((opt) => opt.id !== "multi-source").map((opt) => visibleWidth(plainLine(opt.label))));
+	const hintWidth = Math.max(0, ...entries.map(({ hint }) => visibleWidth(hint)));
 	const optionLines = (columns: number, slots: number) => {
 		let group: string | undefined;
+		let actions = false;
 		let activeIndex = 0;
 		const lines: string[] = [];
-		const nameWidth = Math.min(optionWidth, Math.max(1, columns - gutter.length - hintGap.length - hintWidth));
-		const tailWidth = columns - gutter.length - nameWidth - hintGap.length;
-		for (const { opt, auth, hint, current } of entries) {
-			if (auth && auth !== group) lines.push(sectionRow(th, auth === "keyless" ? "Keyless" : "Needs a key"));
-			else if (!auth && group) lines.push(sectionRow(th, "Actions"));
-			group = auth;
+		const nameWidth = Math.min(optionWidth, Math.max(1, columns - 4 - hintGap.length - hintWidth));
+		const tailWidth = Math.max(0, columns - 4 - nameWidth - hintGap.length);
+		for (const { opt, auth, hint } of entries) {
+			if (auth && auth !== group) {
+				lines.push(sectionRow(th, auth === "keyless" ? "Keyless" : "Needs a key"));
+				group = auth;
+			} else if (!auth && !actions && (opt.action || group)) {
+				lines.push(sectionRow(th, "Actions"));
+				actions = true;
+				group = undefined;
+			}
 			if (opt === active) activeIndex = lines.length;
 			const label = plainLine(opt.label);
-			let tail = hint || current;
-			if (hint && current && tailWidth >= visibleWidth(current) + hintGap.length + 1) {
-				tail = fit(hint, tailWidth - visibleWidth(current) - hintGap.length).trimEnd() + hintGap + current;
+			let tail = hint;
+			if (right && opt.current && opt !== active && tailWidth >= 5) tail = [hint, th.fg("dim", "saved")].filter(Boolean).join(hintGap);
+			const text = tail ? fit(label, nameWidth) + hintGap + fit(tail, tailWidth) : label;
+			if (right) lines.push(focusRow(th, text, opt === active, true, columns));
+			else {
+				const on = opt.current || opt.checked;
+				const mark = opt.action ? " " : on ? "●" : "○";
+				const tone = opt.action ? "text" : on ? "accent" : "dim";
+				lines.push(fit(`${gutter}${th.fg(tone, mark)} ${text}`, columns));
 			}
-			const text = tail ? fit(label, nameWidth) + hintGap + tail : label;
-			lines.push(rowLine(text, opt === active, right, columns));
 		}
 		return optionPage(lines, activeIndex, slots);
 	};
 	const accountLines = (columns: number) => {
-		if (!isAccount(row)) return [];
+		if (!row || !isAccount(row)) return [];
 		const acct = accountState(row);
 		if (panel.checkingKey) return [status("dim", "◌ Checking…")];
 		if (editor?.kind === "key") {
 			const bullets = "•".repeat(Math.min(editor.value.length, Math.max(0, columns - 9)));
 			return [`Key  ${chip(bullets + (panel.focused ? CURSOR_MARKER : "") + th.fg("accent", "▏"))}`, status("dim", "Paste a key. Enter checks it and saves.")];
 		}
-		const readOnly = (text: string, tone: Message["tone"] = "dim") => rowLine(status(tone, text), true, right, columns);
-		if (acct.source === "env") return [readOnly("Read-only · set in your shell."), field("Key", acct.variable ?? "Environment"),
-			...(acct.stored === "managed" ? [status("dim", "Stored credential: Managed by Pi")] : [])];
-		if (acct.source === "auth") return [field("Key", "saved · auth.json")];
-		if (acct.stored === "managed") return [readOnly("Read-only · Managed by Pi")];
-		if (acct.stored === "broken") return [readOnly("Broken credential — edit it in Pi’s auth settings.", "warning")];
-		return [field("Key", acct.source === "gh" ? "gh auth" : "No key")];
+		const managed = acct.stored === "managed" ? [status("dim", "Stored credential: Managed by Pi")] : [];
+		if (acct.source === "env") return [status("muted", "Read-only · set in your shell."), field("Key", acct.variable ?? "Environment"), ...managed];
+		if (acct.source === "auth") return [status("success", "● Connected"), field("Key", "saved · auth.json"), ...managed];
+		if (acct.stored === "managed") return [status("muted", "Read-only · Managed by Pi"), ...managed];
+		if (acct.stored === "broken") return [status("warning", "Broken credential — edit it in Pi’s auth settings."), ...managed];
+		return [status("dim", acct.source === "gh" ? "● gh auth" : "○ No key"), field("Key", acct.source === "gh" ? "gh auth" : "No key"), ...managed];
 	};
 	const ranking = () => [
 		...(settings.offTopicFallback ? [status("dim", "Fast off-topic fallback requires vercel-ai-gateway/typesafe-ai/jev.")] : []),
@@ -127,16 +122,22 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 				: settings.researchEnabled || settings.offTopicFallback ? [gutter + status("success", ready)] : [] : []),
 	];
 	const notes = (columns: number) => {
+		if (!row) return [];
 		if (isAccount(row)) return accountLines(columns);
-		if (row === "classifier") return panel.classifierLoading ? [rowLine(status("dim", "◌ Checking…"), true, right, columns)] : ranking();
+		if (row === "classifier") return panel.classifierLoading ? [status("dim", "◌ Checking…")] : ranking();
 		const provider = active?.provider;
 		return provider ? [gutter + (providerReady(provider) ? status("success", ready) : status("warning", skipped))] : [];
 	};
 	const detailContent = (columns: number, slots: number) => {
-		const statusLines = notes(columns);
-		const info = descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined);
-		const link = isAccount(row) ? providerHelp[row].keyUrl : undefined;
+		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;
+		const link = row && isAccount(row) ? providerHelp[row].keyUrl : undefined;
 		const description = [...(info && columns > 0 ? wrapTextWithAnsi(th.fg("text", info), columns) : []), ...(link ? [th.fg("dim", link)] : [])];
+		const statusLines = notes(columns);
+		if (row && isAccount(row)) {
+			const intro = !editor && description.length + 1 + statusLines.length + Math.min(3, options.length) <= slots ? [...description, ""] : [];
+			const fixed = [...intro, ...statusLines];
+			return [...fixed, ...optionLines(columns, Math.max(0, slots - fixed.length))];
+		}
 		const minOptions = options.length ? Math.min(3, options.length) : 0;
 		const intro = !editor && description.length + 1 + minOptions + statusLines.length <= slots ? [...description, ""] : [];
 		const available = slots - intro.length;
@@ -144,32 +145,63 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		return [...intro, ...optionLines(columns, available - keepNotes.length), ...keepNotes];
 	};
 	const details = (columns: number, slots: number) => {
-		if (error) return compactPicker([name, ...(fix ? [field("File has", `${JSON.stringify(fix.from)}: ${fix.preview}`), field("Fix", `${JSON.stringify(fix.to)}: ${fix.preview}`)] : []),
-			...wrapTextWithAnsi(th.fg("dim", plainLine(error.configPath)), columns)], columns, slots);
-		return compactPicker(slots > 1 ? [name, ...detailContent(columns, slots - 1)] : detailContent(columns, slots), columns, slots);
+		if (error) {
+			const issue = error.issue, fix = issue?.fix;
+			const title = th.style(row ? labels[row] : "Settings", { fg: "accent", bold: true });
+			return compactPicker([title, ...(fix ? [field("File has", `${JSON.stringify(fix.from)}: ${fix.preview}`), field("Fix", `${JSON.stringify(fix.to)}: ${fix.preview}`)] : []),
+				...wrapTextWithAnsi(th.fg("dim", plainLine(error.configPath)), columns)], columns, slots);
+		}
+		if (!row) return compactPicker(["Try another search."], columns, slots);
+		const title = th.style(labels[row], { fg: "accent", bold: true });
+		if (slots <= 1) return compactPicker([title], columns, slots);
+		return compactPicker([title, ...detailContent(columns, slots - 1)], columns, slots);
 	};
+
 	if (tiny) {
-		const priority = banner || pending || message;
-		const identity = `${!right && !error ? th.fg("accent", "›") + " " : gutter}${name} · ${chip(`[ ${plainLine(value(row))} ]`)}`;
-		if (!error && right && height === 1) return compactPicker(detailContent(width, 1), width, height);
+		const identity = `${!right && !error ? th.fg("accent", "›") + " " : gutter}${th.style(row ? labels[row] : "No matches", { bold: true })}${row ? ` · ${chip(`[ ${plainLine(value(row))} ]`)}` : ""}`;
+		if (!error && (right || editor)) return compactPicker([...detailContent(width, Math.max(0, height - Number(!!priority))), ...(priority ? [priority] : [])], width, height);
 		if (height === 1) return compactPicker([priority || identity], width, height);
-		if (!error && !editor && height === 2 && !priority) return compactPicker([identity, ...detailContent(width, 1)], width, height);
-		const header = editor ? [] : [identity];
-		const slots = Math.max(0, height - header.length - 1 - Number(!!priority));
-		return compactPicker([...header, ...(!error ? detailContent(width, slots) : []), ...(priority ? [priority] : []), hints(width)], width, height);
+		return compactPicker([searchLine(width), priority || identity, "Web search settings"], width, height);
 	}
-	const items = PANEL_ROWS.flatMap<{ section: string } | { id: PanelRow }>((id) => sections[id] ? [{ section: sections[id]! }, { id }] : [{ id }]);
-	const list = (columns: number, slots: number) => viewport(th, "Settings", PANEL_ROWS.indexOf(row), PANEL_ROWS.length,
-		items.findIndex((item) => "id" in item && item.id === row), items.length, columns, slots, (index) => {
-			const item = items[index];
-			if ("section" in item) return sectionRow(th, item.section);
-			const selected = row === item.id;
-			const text = selected && error ? "✕" : plainLine(value(item.id));
-			const valueWidth = Math.min(isAccount(item.id) ? accountWidth : visibleWidth(text), Math.max(2, Math.floor(columns * 0.46)));
-			const label = fit(labels[item.id], columns - 3 - valueWidth);
-			const val = fit(text, valueWidth);
-			return rowLine(`${label} ${selected ? val : th.fg("muted", val)}`, selected, !right || !!error, columns);
-		});
-	const body = pickerBody(th, width, inner, bodyHeight - Number(!!banner), list, details);
-	return framedPicker(th, width, "Web search", [...(banner ? [banner] : []), ...body], ["", hints(inner), pending || message], right ? "borderAccent" : "border");
+
+	const listEntries: (string | number)[] = [];
+	panel.matches.forEach((id, index) => {
+		const section = sections[id];
+		if (section && section !== sections[panel.matches[index - 1] as PanelRow]) listEntries.push(section);
+		listEntries.push(index);
+	});
+	const list = (columns: number, slots: number) => viewport(th, "", panel.matches.indexOf(selectedRow), panel.matches.length,
+		panel.matches.length ? listEntries.indexOf(panel.matches.indexOf(selectedRow)) : 0, listEntries.length || 1, columns, slots, (index) => {
+			const entry = listEntries[index];
+			if (typeof entry === "string") return sectionRow(th, entry);
+			if (typeof entry !== "number") return th.fg("muted", "No matching settings");
+			const id = panel.matches[entry]!;
+			return focusRow(th, labels[id], id === selectedRow, !right && !editor, columns);
+		}, true);
+	const hints = (columns: number) => {
+		const actions = panel.actions();
+		// The first two groups keep the settings slots on every row; row-specific actions follow in a third group.
+		const label = (hint: FooterHint): FooterHint => {
+			const short = { a: hint.action.label === "Accounts" ? "Accounts" : "Add", r: "Remove", k: "Check" }[hint.action.key];
+			return short && hint.action.label !== "Confirm removal" ? { ...hint, action: { ...hint.action, label: short } } : hint;
+		};
+		// Pad the labels themselves: groupedHints drops labelWidth padding on wide rows, which would shift the slots.
+		const pad = (hint: FooterHint, width: number): FooterHint => ({ ...hint, action: { ...hint.action, label: hint.action.label.padEnd(width) } });
+		const groups = [
+			[pad(actions.move, 6), pad(actions.confirm, 6)],
+			[pad(actions.back, 4), pad(actions.open, 4)],
+			actions.items.map(label),
+		].filter((group) => group.length);
+		// One gap size in every state, so the shared slots never move. groupedHints would pick a
+		// wider gap when a row has no item actions.
+		const chip = ({ action, active }: FooterHint) => th.style(` ${action.key} `, { fg: active ? "accent" : "dim", bg: "userMessageBg" });
+		const labeled = (hint: FooterHint) => `${chip(hint)} ${th.fg(hint.active ? "muted" : "dim", hint.action.label)}`;
+		const left = groups.map((group) => group.map(labeled).join(" ")).join(th.fg("border", " · "));
+		const tail = labeled({ action: actions.close, active: true });
+		const spare = columns - visibleWidth(left) - visibleWidth(tail);
+		return spare >= 3 ? left + " ".repeat(spare) + tail : groupedHints(th, groups, actions.close, columns);
+	};
+	const body = pickerBody(th, width, inner, bodyHeight - 1, list, (columns, slots) => details(columns, slots), 0.4);
+	const footer = ["", hints(inner), priority];
+	return framedPicker(th, width, "Web search settings", [searchLine(inner), ...body], footer, right ? "borderAccent" : "border");
 }

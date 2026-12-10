@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `/web-search` uses the shared control-panel layout: a search row, names-only list, fixed footer slots and host-remappable keys. Results offers 8, 10, 15, 20 and a Custom value.
+
 ## 0.5.0
 
 - Read HTML, text, and public GitHub pages directly, with an optional Jina Reader fallback. PDFs are unsupported.
