@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderResultText } from "../src/result.ts";
 import { formatResultLines } from "../src/result-format.ts";
-import { serializeAnswer } from "../src/state/answers.ts";
 import { createInitialState } from "../src/state/create.ts";
 import { cycleCurrentQuestionType } from "../src/state/question-type.ts";
 import { toAskResult } from "../src/state/result.ts";
@@ -38,6 +37,8 @@ test("submitted results include unanswered questions and omit merged custom text
 	const result = toAskResult(state);
 	assert.equal(result.status, "submitted");
 	assert.deepEqual(result.answers.stack.values, ["vue"]);
+	assert.deepEqual(result.answers.stack.labels, ["Vue"]);
+	assert.equal(result.answers.dir, undefined);
 	assert.equal(result.answers.stack.customText, "SolidStart");
 	assert.deepEqual(result.unanswered, ["dir"]);
 	assert.match(formatResultLines(result, { mode: "summary" }).join("\n"), /SolidStart/);
@@ -91,23 +92,6 @@ test("cancelled and invalid render distinctly", () => {
 			error: { kind: "invalid_input", issues: [] },
 		}),
 		"Invalid tool payload"
-	);
-});
-
-test("serializeAnswer never copies custom text into values", () => {
-	assert.deepEqual(
-		serializeAnswer({
-			selected: [],
-			customSelected: true,
-			customText: "typed",
-		}),
-		{
-			values: [],
-			labels: [],
-			customText: "typed",
-			note: undefined,
-			optionNotes: undefined,
-		}
 	);
 });
 

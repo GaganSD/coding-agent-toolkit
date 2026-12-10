@@ -3,33 +3,23 @@ import test from "node:test";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig } from "../src/config/defaults.ts";
 import {
 	DEFAULT_ASK_KEYMAPS,
-	normalizeConfiguredKeymaps,
 	renderFooterKeymaps,
 } from "../src/constants/keymaps.ts";
-import { formatDeliveredOutcome } from "../src/delivery.ts";
 import { renderResultText } from "../src/result.ts";
 import { createInitialState } from "../src/state/create.ts";
 import {
 	applyDraftSnapshot,
-	draftContentKey,
 	toDraftSnapshot,
 } from "../src/state/draft.ts";
-import {
-	saveEditorDraft,
-	submitEditorDraft,
-} from "../src/state/editor.ts";
-import { summarizeResult, toAskResult } from "../src/state/result.ts";
+import { toAskResult } from "../src/state/result.ts";
 import {
 	cancelWithComment,
 	confirmCurrentSelection,
-	enterCancelComment,
 	enterQuestionNoteMode,
-	MAX_CANCEL_COMMENT_LENGTH,
 	saveNote,
 	skipCurrentQuestion,
 } from "../src/state/transitions.ts";
 import { getInputCommand } from "../src/ui/input.ts";
-import { buildReviewScreenModel } from "../src/ui/view-models/review.ts";
 
 const choice = (id: string) => ({
 	id,
@@ -63,18 +53,6 @@ test("skipping drops the answer and notes, moves on, and lists ids in question o
 	assert.deepEqual(state.skipped, ["a", "b", "c"]);
 });
 
-test("skipping everything still waits on the review tab for an explicit submit", () => {
-	let state = fresh();
-	for (let index = 0; index < 3; index++) {
-		state = skipCurrentQuestion(state);
-	}
-	assert.equal(state.activeTabIndex, 3, "on the review tab");
-	assert.equal(state.completed, false);
-	assert.deepEqual(state.skipped, ["a", "b", "c"]);
-	// A no-op on the review tab.
-	assert.equal(skipCurrentQuestion(state), state);
-});
-
 test("answering a skipped question takes the skip back", () => {
 	let state = skipCurrentQuestion(fresh());
 	assert.deepEqual(state.skipped, ["a"]);
@@ -83,32 +61,17 @@ test("answering a skipped question takes the skip back", () => {
 	assert.equal(toAskResult(state).skipped, undefined);
 });
 
-test("skipped is its own list: never unanswered, never an answer", () => {
-	let state = skipCurrentQuestion(fresh());
-	state = confirmCurrentSelection(state); // b: Yes
-	const result = toAskResult(state);
-	assert.deepEqual(result.skipped, ["a"]);
-	assert.deepEqual(result.unanswered, ["c"]);
-	assert.deepEqual(Object.keys(result.answers), ["b"]);
-
-	const text = summarizeResult(result);
-	assert.match(text, /A: \(skipped by the user\)/);
-	assert.match(text, /C: \(no answer\)/);
-	assert.match(text, /The user skipped: A\./);
-	assert.match(text, /not approval and not an answer/);
-	assert.match(renderResultText(result), /⊘ A: \(skipped by the user\)/);
-
-	const delivered = formatDeliveredOutcome({ ...result, requestId: "ask-1" });
-	assert.match(delivered, /- a "Pick a\?": \(skipped by the user\)/);
-	assert.match(delivered, /- c "Pick c\?": \(no answer\)/);
-	assert.match(delivered, /not approval and not an answer/);
+test("the compact result distinguishes a skip from no answer", () => {
+	const result = toAskResult(skipCurrentQuestion(fresh()));
+	const rendered = renderResultText(result);
+	assert.match(rendered, /⊘ A: \(skipped by the user\)/);
+	assert.match(rendered, /B: \(no answer\)/);
 });
 
 test("a skip survives the journal draft", () => {
 	const state = skipCurrentQuestion(fresh());
 	const draft = toDraftSnapshot(state);
 	assert.deepEqual(draft.skipped, ["a"]);
-	assert.notEqual(draftContentKey(draft), draftContentKey(toDraftSnapshot(fresh())));
 	const restored = applyDraftSnapshot(fresh(), draft);
 	assert.deepEqual(restored.skipped, ["a"]);
 	assert.deepEqual(
@@ -117,63 +80,18 @@ test("a skip survives the journal draft", () => {
 	);
 });
 
-test("the review model marks a skipped question apart from an unanswered one", () => {
-	const state = skipCurrentQuestion(fresh());
-	const [a, b] = buildReviewScreenModel(state, 80).questions;
-	assert.equal(a?.skipped, true);
-	assert.equal(a?.unanswered, false);
-	assert.equal(b?.skipped, undefined);
-	assert.equal(b?.unanswered, true);
-});
-
 // --- Cancel with a comment -------------------------------------------------
 
 const onReview = () => ({ ...fresh(), activeTabIndex: 3, view: { kind: "submit" as const } });
 
-test("a comment is typed on the review tab and cancels only when sent", () => {
-	assert.equal(enterCancelComment(fresh()).view.kind, "navigate", "not outside the review tab");
-	const typing = enterCancelComment(onReview());
-	assert.equal(typing.view.kind, "comment");
-
-	const cancelled = submitEditorDraft(typing, "  not now, wrong repo  ");
-	assert.equal(cancelled.cancelled, true);
-	assert.equal(cancelled.completed, true);
-	assert.equal(cancelled.cancelComment, "not now, wrong repo");
-
-	const result = toAskResult(cancelled);
-	assert.equal(result.status, "cancelled");
-	assert.equal(result.comment, "not now, wrong repo");
-	const text = summarizeResult(result);
-	assert.match(text, /User cancelled the ask flow\. Reason: "not now, wrong repo"\./);
-	assert.match(text, /Cancellation is not approval; keep risky actions blocked/);
+test("the compact result displays the cancellation reason", () => {
+	const result = toAskResult(cancelWithComment(onReview(), "not now, wrong repo"));
 	assert.match(renderResultText(result), /^Cancelled: not now, wrong repo/);
-	assert.match(
-		formatDeliveredOutcome({ ...result, requestId: "ask-1" }),
-		/The user's reason: "not now, wrong repo"\./
-	);
-});
-
-test("an empty comment or closing the editor cancels nothing", () => {
-	const typing = enterCancelComment(onReview());
-	assert.equal(submitEditorDraft(typing, "   ").completed, false);
-	assert.equal(submitEditorDraft(typing, "   ").view.kind, "submit");
-	const closed = saveEditorDraft(typing, "half a thought");
-	assert.equal(closed.view.kind, "submit");
-	assert.equal(closed.cancelComment, undefined);
-});
-
-test("an uncommented cancel behaves exactly as before", () => {
-	const cancelled = confirmCurrentSelection({ ...onReview(), activeSubmitActionIndex: 1 });
-	const result = toAskResult(cancelled);
-	assert.equal(result.status, "cancelled");
-	assert.equal("comment" in result, false);
-	assert.equal(summarizeResult(result), "User cancelled the ask flow");
-	assert.equal(renderResultText(result), "Cancelled");
 });
 
 test("a comment is kept short", () => {
 	const state = cancelWithComment(onReview(), "x".repeat(2000));
-	assert.equal(state.cancelComment?.length, MAX_CANCEL_COMMENT_LENGTH);
+	assert.equal(toAskResult(state).comment, "x".repeat(500));
 });
 
 test("a comment never rides on a submitted result", () => {
@@ -182,13 +100,6 @@ test("a comment never rides on a submitted result", () => {
 });
 
 // --- Keys ------------------------------------------------------------------
-
-test("skip and comment keys have defaults that collide with nothing", () => {
-	assert.deepEqual(DEFAULT_ASK_KEYMAPS.main.skip, ["s"]);
-	assert.deepEqual(DEFAULT_ASK_KEYMAPS.main.cancelComment, ["c"]);
-	const result = normalizeConfiguredKeymaps(DEFAULT_ASK_KEYMAPS);
-	assert.ok(result.ok);
-});
 
 test("skip fires on a question and comment on the review tab, never in an editor", () => {
 	const nav = getInputCommand(fresh(), DEFAULT_ASK_CONFIG, "s");

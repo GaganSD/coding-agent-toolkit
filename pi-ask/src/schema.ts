@@ -10,7 +10,7 @@ function StringEnum<T extends readonly string[]>(
 const QUESTIONS_DESCRIPTION =
 	"Questions to ask in the interactive clarification flow";
 
-export const AskOptionSchema = Type.Object({
+const AskOptionSchema = Type.Object({
 	value: Type.String({
 		description:
 			"Required machine-readable value returned for this option in the result",
@@ -31,7 +31,7 @@ export const AskOptionSchema = Type.Object({
 	),
 });
 
-export const AskQuestionSchema = Type.Object({
+const AskQuestionSchema = Type.Object({
 	id: Type.String({
 		description:
 			"Required stable question identifier used as the key in returned answers",
@@ -59,7 +59,7 @@ export const AskQuestionSchema = Type.Object({
 	),
 });
 
-export const AskParamsSchema = Type.Object({
+const AskParamsSchema = Type.Object({
 	title: Type.Optional(
 		Type.String({
 			description:
@@ -90,7 +90,7 @@ const AskQuestionWithFallbackSchema = Type.Object({
 });
 
 /** Every optional field present; `buildAskParamsSchema` narrows it. */
-export const AskParamsFullSchema = Type.Object({
+const AskParamsFullSchema = Type.Object({
 	title: AskParamsSchema.properties.title,
 	questions: Type.Array(AskQuestionWithFallbackSchema, {
 		description: QUESTIONS_DESCRIPTION,
@@ -151,7 +151,7 @@ export const AnswerExtractionParamsSchema = Type.Object({
 /**
  * Model-facing copy of a schema with per-field `description` prose removed.
  * Field rules already live in the tool description and prompt guidelines, so
- * the duplicates only cost recurring context. The exported schemas keep their
+ * the duplicates only cost recurring context. The source schemas keep their
  * descriptions for validation, docs, and tests.
  */
 export function stripSchemaDescriptions<T>(schema: T): T {

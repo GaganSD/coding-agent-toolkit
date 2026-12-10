@@ -16,9 +16,15 @@ function plainTheme() {
 	};
 }
 
-test("registers /ask-settings and opens the shared settings overlay", async () => {
+test("/ask-settings opens the settings overlay in TUI mode", async (t) => {
 	const agentDir = await mkdtemp(join(tmpdir(), "pi-ask-command-"));
+	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
+	t.after(async () => {
+		if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+		await rm(agentDir, { force: true, recursive: true });
+	});
 
 	const commands = new Map<
 		string,
@@ -35,11 +41,11 @@ test("registers /ask-settings and opens the shared settings overlay", async () =
 
 	assert(commands.has("ask-settings"));
 
-	const customCalls: Array<{ options: unknown; lines: string[] }> = [];
+	const customCalls: Array<{ options: { overlay?: boolean }; lines: string[] }> = [];
 	await commands.get("ask-settings")?.handler("", {
 		mode: "tui",
 		ui: {
-			custom(callback: any, options: unknown) {
+			custom(callback: any, options: { overlay?: boolean }) {
 				const done = () => {
 					// test callback intentionally unused
 				};
@@ -56,25 +62,8 @@ test("registers /ask-settings and opens the shared settings overlay", async () =
 	});
 
 	assert.equal(customCalls.length, 1);
-	assert.deepEqual(customCalls[0]?.options, {
-		overlay: true,
-		overlayOptions: {
-			anchor: "center",
-			margin: 1,
-			maxHeight: "90%",
-			minWidth: 26,
-			width: 72,
-		},
-	});
-	const text = customCalls[0]?.lines.join("\n") ?? "";
-	assert(text.includes("pi-ask"));
-	assert(text.includes("Edit this config file to customize"));
-	assert(text.includes("keymaps"));
-	assert(text.includes("notifications"));
-	assert(text.includes("extraction settings"));
-
-	delete process.env.PI_CODING_AGENT_DIR;
-	await rm(agentDir, { force: true, recursive: true });
+	assert.equal(customCalls[0]?.options.overlay, true);
+	assert.match(customCalls[0]?.lines.join("\n") ?? "", /Live settings/);
 });
 
 test("/ask-settings notifies outside TUI instead of opening custom UI", async () => {

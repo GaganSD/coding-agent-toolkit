@@ -6,7 +6,6 @@ import test from "node:test";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import {
 	AskConfigStore,
-	getAskConfigPath,
 	getAskConfigStore,
 	resetAskConfigStore,
 } from "../src/config/store.ts";
@@ -28,39 +27,27 @@ async function makeTempPath(name: string): Promise<string> {
 	return join(root, "pi-ask.json");
 }
 
-test("config path is first-party only", () => {
-	assert.match(getAskConfigPath(), /extensions\/pi-ask\.json$/);
-});
-
-test("resetAskConfigStore reloads the global store from disk", async () => {
+test("reloading reads edits from the documented config path", async (t) => {
 	const { mkdtemp } = await import("node:fs/promises");
 	const root = await mkdtemp(join(tmpdir(), "pi-ask-config-reset-"));
 	const path = join(root, "extensions", "pi-ask.json");
-	await mkdir(dirname(path), { recursive: true });
-	await writeFile(
-		path,
-		JSON.stringify({
-			...expectedConfigFile(),
-			behaviour: {
-				...DEFAULT_ASK_CONFIG.behaviour,
-				autoSubmitWhenAnsweredWithoutNotes: true,
-			},
-		})
-	);
+	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = root;
 	resetAskConfigStore();
-	getAskConfigStore().setConfig(DEFAULT_ASK_CONFIG);
+	t.after(async () => {
+		if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+		resetAskConfigStore();
+		await rm(root, { force: true, recursive: true });
+	});
 
-	resetAskConfigStore();
-	const result = await getAskConfigStore().ensureLoaded();
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(path, JSON.stringify({ behaviour: { showFooterHints: false } }));
+	assert.equal((await getAskConfigStore().getConfig()).behaviour.showFooterHints, false);
 
-	assert.equal(
-		result.config.behaviour.autoSubmitWhenAnsweredWithoutNotes,
-		true
-	);
-	delete process.env.PI_CODING_AGENT_DIR;
+	await writeFile(path, JSON.stringify({ behaviour: { showFooterHints: true } }));
 	resetAskConfigStore();
-	await rm(root, { force: true, recursive: true });
+	assert.equal((await getAskConfigStore().getConfig()).behaviour.showFooterHints, true);
 });
 
 test("config store writes defaults when file is missing", async () => {
@@ -76,21 +63,20 @@ test("config store writes defaults when file is missing", async () => {
 	);
 });
 
-test("config store writes full normalized config on save", async () => {
+test("saving an edit persists it in the versioned config file", async () => {
 	const path = await makeTempPath("pi-ask-config-save-");
 	const store = new AskConfigStore(path);
-	await store.ensureLoaded();
+	const config = await store.getConfig();
+
 	await store.save({
-		...DEFAULT_ASK_CONFIG,
-		behaviour: {
-			...DEFAULT_ASK_CONFIG.behaviour,
-			showFooterHints: false,
-		},
+		...config,
+		behaviour: { ...config.behaviour, showFooterHints: false },
 	});
 	const written = JSON.parse(await readFile(path, "utf-8"));
-	assert.equal(written.schemaVersion, 1);
-	assert.equal(written.behaviour.showFooterHints, false);
-	assert.equal(written.behaviour.presentSingleAsMulti, undefined);
+	assert.deepEqual(written, {
+		...expectedConfigFile(),
+		behaviour: { ...config.behaviour, showFooterHints: false },
+	});
 });
 
 test("config store removes its temp file after a successful save", async () => {
@@ -183,11 +169,6 @@ test("config store leaves invalid files unchanged", async () => {
 	assert.equal(await readFile(path, "utf-8"), "{not json");
 });
 
-test("expiry and background default on with a 30 second floor", () => {
-	assert.deepEqual(DEFAULT_ASK_CONFIG.expiry, { enabled: true, minSeconds: 30 });
-	assert.equal(DEFAULT_ASK_CONFIG.behaviour.background, true);
-});
-
 test("configs written before expiry existed keep loading with defaults", async () => {
 	const path = await makeTempPath("pi-ask-config-legacy-");
 	const { expiry: _expiry, behaviour, ...legacy } = expectedConfigFile();
@@ -204,7 +185,7 @@ test("configs written before expiry existed keep loading with defaults", async (
 	assert.equal(result.notice, undefined);
 	assert.equal(result.config.behaviour.showFooterHints, false);
 	assert.equal(result.config.behaviour.background, true);
-	assert.deepEqual(result.config.expiry, DEFAULT_ASK_CONFIG.expiry);
+	assert.deepEqual(result.config.expiry, { enabled: true, minSeconds: 30 });
 });
 
 test("expiry and background settings are normalised", async () => {

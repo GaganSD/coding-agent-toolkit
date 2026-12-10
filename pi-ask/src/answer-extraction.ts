@@ -183,7 +183,7 @@ type ParsedExtraction =
 	| { ok: true; params: AskParams; issues: string[] }
 	| { ok: false; error: string };
 
-export function extractionCandidateFromContent(
+function extractionCandidateFromContent(
 	content: AssistantMessage["content"]
 ): string {
 	const toolCalls = content.filter((part) => part.type === "toolCall");
@@ -204,7 +204,7 @@ export function extractionCandidateFromContent(
 		.join("\n");
 }
 
-export function parseExtractionCandidate(
+function parseExtractionCandidate(
 	responseText: string
 ): ParsedExtraction {
 	const trimmed = responseText.trim();
@@ -249,7 +249,7 @@ function stripCodeFences(text: string): string {
 	return match ? match[1].trim() : text;
 }
 
-export function collectExtractionBusinessIssues(params: AskParams): string[] {
+function collectExtractionBusinessIssues(params: AskParams): string[] {
 	const issues: string[] = [];
 	params.questions.forEach((question, questionIndex) => {
 		if (isGenericConversationalPrompt(question.prompt)) {
@@ -311,7 +311,7 @@ function normalizeText(value: string): string {
 		.trim();
 }
 
-export function createExtractionContext(
+function createExtractionContext(
 	options: ExtractionPromptOptions
 ): Context {
 	const userMessage: UserMessage = {

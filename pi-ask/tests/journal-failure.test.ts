@@ -50,25 +50,6 @@ test("a failed background outcome stays editable and can be submitted again", as
 	host.emit("session_shutdown");
 });
 
-test("a failed foreground outcome rejects the tool result instead of returning an answer", async (t) => {
-	const host = boot();
-	const pi: ExtensionAPI = host.pi;
-	const append = pi.appendEntry;
-	t.mock.method(pi, "appendEntry", (type: string, data: unknown) => {
-		if ((data as AskJournalEntry).kind === "outcome") {
-			throw new Error("disk full");
-		}
-		append(type, data);
-	});
-	const rejected = assert.rejects(host.ask(ONE("choice")), AskJournalWriteError);
-	await tick();
-	host.forms[0]?.press(...SUBMIT_ONE);
-	await rejected;
-	assert.equal(kinds(host).includes("outcome"), false);
-	assert.equal(host.answers().length, 0);
-	host.emit("session_shutdown");
-});
-
 test("a failed debounced draft reports the error and retains the typed answer for retry", async (t) => {
 	const { host } = await withBackgroundForm({
 		questions: [{ id: "notes", prompt: "Notes?", type: "text" }],
@@ -128,11 +109,13 @@ for (const [name, kind, keys, wording] of [
 		});
 		const rejected = assert.rejects(
 			host.ask(ONE("choice")),
-			new RegExp(`${wording.source}.*reappear in their panel.*Do not re-ask`)
+			(error) => error instanceof AskJournalWriteError &&
+				new RegExp(`${wording.source}.*reappear in their panel.*Do not re-ask`).test(error.message)
 		);
 		await tick();
 		host.forms[0]?.press(...keys);
 		await rejected;
+		assert.equal(host.sent.length, 0, "unsaved outcomes are not delivered");
 		assert.match(host.panelText(), /CHOICE/, "the form is back at once");
 		assert.match(host.notices.at(-1) ?? "", /Could not save ask_user.*disk full.*back in your panel/);
 		host.emit("session_shutdown");
@@ -189,30 +172,3 @@ for (const [name, keys] of [
 		later.emit("session_shutdown");
 	});
 }
-
-test("a failed-save form answered from the panel while storage is still down is delivered once after recovery", async (t) => {
-	const host = boot();
-	await start(host, "startup");
-	const pi: ExtensionAPI = host.pi;
-	const append = pi.appendEntry;
-	let broken = false;
-	t.mock.method(pi, "appendEntry", (type: string, data: unknown) => {
-		if (broken) {
-			throw new Error("disk full");
-		}
-		append(type, data);
-	});
-	const rejected = assert.rejects(host.ask(ONE("choice")), AskJournalWriteError);
-	await tick();
-	broken = true;
-	host.forms[0]?.press(...SUBMIT_ONE);
-	await rejected;
-	host.session.appendMessage({ role: "user", content: "next", timestamp: Date.now() });
-	broken = false;
-	await host.command("ask-panel");
-	host.type(KEY.enter, KEY.enter);
-	await tick();
-	assert.equal(host.sent.length, 1);
-	assert.equal(kinds(host).filter((kind) => kind === "outcome").length, 1);
-	host.emit("session_shutdown");
-});

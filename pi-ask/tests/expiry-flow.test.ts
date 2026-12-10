@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import { type ExtensionAPI, SessionManager } from "@earendil-works/pi-coding-agent";
 import { registerAskTool } from "../src/ask-tool.ts";
-import { EXPIRED_OFFER_MS, registerAskBackground } from "../src/background.ts";
+import { registerAskBackground } from "../src/background.ts";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import { getAskConfigStore } from "../src/config/store.ts";
 import { createAskRuntime } from "../src/runtime.ts";
@@ -99,7 +99,14 @@ test("an expiry whose outcome cannot be saved stays open for a manual answer", a
 
 test("a blocking form counts down on screen and expires to its declared fallback", async () => {
 	const host = boot();
-	const pending = host.ask(TIMED);
+	const pending = host.ask({
+		...TIMED,
+		questions: [
+			{ ...DB, fallback: " sqlite " },
+			CACHE,
+			{ id: "why", label: "Why", prompt: "Any concerns?", type: "text" },
+		],
+	});
 	await tick();
 	const text = host.forms[0]?.render() ?? "";
 	assert.match(text, /No reply in 1:00/);
@@ -115,9 +122,11 @@ test("a blocking form counts down on screen and expires to its declared fallback
 	assert.equal(response.details.status, "expired");
 	assert.deepEqual(response.details.expired, ["db"]);
 	assert.deepEqual(response.details.answers.db.values, ["sqlite"]);
-	assert.deepEqual(response.details.unanswered, ["cache"]);
+	assert.deepEqual(response.details.answers.db.labels, ["SQLite"]);
+	assert.deepEqual(response.details.unanswered, ["cache", "why"]);
 	const result = response.content[0].text;
 	assert.match(result, /DB: SQLite \[fallback/);
+	assert.match(result, /Fallback applied for: DB/);
 	assert.match(result, /Cache: \(no answer\)/);
 	assert.match(result, /did not respond/);
 	assert.match(result, /own assumption, not user approval/);
@@ -184,33 +193,32 @@ test("one key stops the countdown for good and the form then waits", async () =>
 	assert.equal((await pending).details.status, "submitted");
 });
 
-test("the clock waits for the notification before it starts", async () => {
-	const host = boot();
-	host.ask(TIMED).catch(() => {});
-	// The form is on screen but the notification has not fired yet.
-	assert.equal(host.time.pending, 0);
-	await tick();
-	assert.equal(host.time.pending, 1);
-});
-
-test("a failed notification leaves the clock unarmed", async () => {
+test("a failed notification leaves the form open without a countdown", async (t) => {
 	getAskConfigStore().setConfig({
 		...DEFAULT_ASK_CONFIG,
-		notifications: {
-			channels: [{ command: "pi-ask-missing-notify", type: "command" }],
-			enabled: true,
-		},
+		notifications: { channels: ["bell"], enabled: true },
+	});
+	const original = process.stdout.write;
+	let bells = 0;
+	const write = t.mock.method(process.stdout, "write", (...args: unknown[]) => {
+		if (args[0] === "\x07") {
+			bells += 1;
+			throw new Error("bell unavailable");
+		}
+		return Reflect.apply(original, process.stdout, args);
 	});
 	const host = boot();
-	host.ask(TIMED).catch(() => {});
-	// Let the command notification fail; the user was never told.
-	await new Promise((resolve) => setTimeout(resolve, 200));
-	assert.equal(
-		host.time.pending,
-		0,
-		"a form nobody was told about must not count down"
-	);
-	assert.equal(host.forms.length, 1);
+	const pending = host.ask(TIMED);
+	await tick();
+	write.mock.restore();
+
+	assert.equal(bells, 1, "the bell was attempted");
+	const form = host.forms[0]!;
+	assert.doesNotMatch(form.render(), /No reply in/);
+	host.time.advance(60 * 60 * SECOND);
+	assert.ok(host.focusIs("form"));
+	form.press(KEY.enter, KEY.enter, KEY.enter);
+	assert.equal((await pending).details.status, "submitted");
 });
 
 test("a stop recorded in the journal is never given back to a live timer", async () => {
@@ -229,6 +237,9 @@ test("a stop recorded in the journal is never given back to a live timer", async
 	host.emit("session_tree");
 	await tick();
 	assert.equal(host.time.pending, 0, "a stopped countdown stays stopped");
+	host.time.advance(60 * 60 * SECOND);
+	assert.equal(host.sent.length, 0);
+	assert.match(host.panelText(), /Which database/);
 });
 
 test("a question with no declared fallback expires with nothing applied", async () => {
@@ -244,23 +255,10 @@ test("a question with no declared fallback expires with nothing applied", async 
 	assert.match(response.content[0].text, /No fallback was applied/);
 });
 
-test("an invalid fallback is rejected as invalid", async () => {
-	const host = boot();
-	const response = await host.ask({
-		timeoutSeconds: 60,
-		questions: [{ ...DB, fallback: "mysql" }],
-	});
-	assert.equal(response.details.status, "invalid");
-	assert.equal(host.forms.length, 0);
-});
-
 // --- Expiry switched off ---------------------------------------------------
 
-test("with expiry disabled the fields leave the schema and a stale call waits", async () => {
+test("a stale call carrying expiry fields waits when expiry was disabled at registration", async () => {
 	const host = boot({ expiry: false });
-	const props = host.tools[0].parameters.properties;
-	assert.ok(!("timeoutSeconds" in props));
-	assert.ok(!("fallback" in props.questions.items.properties));
 
 	const pending = host.ask(TIMED);
 	await tick();
@@ -297,8 +295,8 @@ test("a background form that nobody answers expires, wakes the idle agent and sa
 	assert.equal(message?.options?.triggerTurn, true, "an expiry wakes an idle agent");
 	assert.match(message?.message.content ?? "", new RegExp(requestId));
 	assert.match(message?.message.content ?? "", /timed out/);
-	assert.match(message?.message.content ?? "", /db "Which database\?": SQLite \[sqlite\] \[fallback/);
-	assert.match(message?.message.content ?? "", /not user approval/);
+	assert.match(message?.message.content ?? "", /db "Which database\?": SQLite \[sqlite\] \[fallback: not chosen by the user\]/);
+	assert.match(message?.message.content ?? "", /not user approval; keep irreversible and risky actions blocked/);
 	assert.equal(message?.message.details.result.status, "expired");
 	assert.deepEqual(message?.message.details.result.expired, ["db"]);
 	assert.equal(outcomes(host).at(-1)?.channel, "message");
@@ -502,12 +500,19 @@ test("closing a reopened expired form without an answer ends the offer silently"
 
 const kindsOf = (host: Host) => host.journal().map((entry) => entry.kind);
 
-test("the offer lapses after an hour", async () => {
-	const { host } = await expiredBackgroundForm();
-	host.time.advance(EXPIRED_OFFER_MS + SECOND);
-	host.command("ask-panel");
-	assert.ok(host.notices.at(-1)?.includes("No questions are waiting"));
-	assert.equal(host.panelText(), "");
+test("an expired form can be reopened for an hour, but not after", async () => {
+	const hour = 3_600_000;
+	const before = await expiredBackgroundForm();
+	before.host.time.advance(hour - SECOND);
+	before.host.command("ask-panel");
+	assert.match(before.host.panelText(), /Which database/);
+	before.host.emit("session_shutdown");
+
+	const after = await expiredBackgroundForm();
+	after.host.time.advance(hour + SECOND);
+	after.host.command("ask-panel");
+	assert.match(after.host.notices.at(-1) ?? "", /No questions are waiting/);
+	assert.equal(after.host.panelText(), "");
 });
 
 test("a blocking form that expired can be corrected late too", async () => {

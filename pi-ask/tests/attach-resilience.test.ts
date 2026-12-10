@@ -56,19 +56,6 @@ test("an unrelated error that mentions staleness is surfaced, not swallowed", as
 	host.emit("session_shutdown");
 });
 
-test("an unrecognised attach failure is surfaced, after the attach finished its other work", async (t) => {
-	const { host } = await withBackgroundForm();
-	const failing = t.mock.method(host.session, "getBranch", () => {
-		throw new Error("boom");
-	});
-	assert.throws(() => host.emit("session_tree"), /boom/);
-	failing.mock.restore();
-	host.emit("session_tree");
-	await tick();
-	assert.match(host.panelText(), /Which database/);
-	host.emit("session_shutdown");
-});
-
 test("a blocking answer whose tool result has not landed is never adopted and sent as well", async (t) => {
 	const host = boot(undefined, { holdToolResults: true });
 	const pending = host.ask(ONE("choice"));

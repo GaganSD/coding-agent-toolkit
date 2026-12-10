@@ -42,12 +42,14 @@ test("a blocking call journals the form before waiting and the outcome before re
 test("a background call returns a queued receipt at once and writes no outcome", async () => {
 	const { host, receipt, requestId } = await withBackgroundForm();
 	assert.equal(receipt.details.status, "queued");
-	assert.match(requestId, /^ask-[0-9a-f]{8}$/);
+	assert.ok(requestId);
+	assert.equal(host.journal()[0].requestId, requestId);
 	assert.equal(receipt.details.pending, 1);
 	assert.deepEqual(receipt.details.answers, {});
 	assert.deepEqual(receipt.details.unanswered, ["db", "cache"]);
 	const text = receipt.content[0].text;
-	assert.match(text, new RegExp(requestId));
+	assert.ok(text.includes(requestId));
+	assert.doesNotMatch(text, /\(no answer\)/);
 	assert.match(text, /not an answer or approval/);
 	assert.match(text, /later message/);
 	assert.match(text, /Do not ask again/);
@@ -76,28 +78,38 @@ test("with background switched off a stale call carrying the flag blocks", async
 test("hosts without the TUI block on a background call or report unavailable", async () => {
 	const rpc = boot(undefined, { mode: "rpc" });
 	await start(rpc, "startup");
-	const cards: string[] = [];
+	let confirmReview!: () => void;
+	const review = new Promise<void>((resolve) => { confirmReview = resolve; });
+	let openedReview = false;
 	const ctx = {
 		mode: "rpc",
 		hasUI: true,
 		ui: {
-			select: (title: string, options: string[]) => {
-				cards.push(title);
-				return Promise.resolve(
-					options.find((option) => option.includes("Submit")) ?? options[0]
-				);
+			select: async (_title: string, options: string[]) => {
+				const submit = options.find((option) => option.includes("Submit"));
+				if (!submit) return options[0];
+				openedReview = true;
+				await review;
+				return submit;
 			},
 		},
 	};
-	const response = await rpc.tools[0].execute(
+	const pending = rpc.tools[0].execute(
 		"call-1",
 		{ ...ONE("x"), background: true },
 		undefined,
 		() => {},
 		ctx
 	);
+	let settled = false;
+	pending.then(() => { settled = true; });
+	await tick();
+	assert.ok(openedReview);
+	assert.equal(settled, false, "the tool is still waiting for review confirmation");
+	confirmReview();
+	const response = await pending;
 	assert.equal(response.details.status, "submitted");
-	assert.ok(cards.length >= 2, "the card flow ran to its review card");
+	assert.deepEqual(response.details.answers.x.values, ["yes"]);
 	assert.deepEqual(kinds(rpc), ["form", "outcome"]);
 	assert.equal(rpc.journal()[0].mode, "foreground");
 	assert.equal(rpc.widgets.size, 0);
@@ -126,6 +138,8 @@ test("answer later returns a deferred receipt and keeps the draft for the panel"
 	const response = await pending;
 
 	assert.equal(response.details.status, "deferred");
+	assert.ok(response.content[0].text.includes(response.details.requestId));
+	assert.doesNotMatch(response.content[0].text, /\(no answer\)/);
 	assert.deepEqual(response.details.answers, {}, "a receipt carries no answers");
 	assert.match(response.content[0].text, /not an answer or approval/);
 	assert.match(response.content[0].text, /Do not ask again/);

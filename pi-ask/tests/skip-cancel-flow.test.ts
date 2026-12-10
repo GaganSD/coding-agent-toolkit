@@ -56,6 +56,7 @@ test("s skips the current question and the result lists it apart from unanswered
 	assert.equal(response.details.status, "submitted");
 	assert.deepEqual(response.details.skipped, ["a"]);
 	assert.deepEqual(response.details.unanswered, ["b"]);
+	assert.equal(response.details.answers.a, undefined);
 	const text = response.content[0].text;
 	assert.match(text, /A: \(skipped by the user\)/);
 	assert.match(text, /B: \(no answer\)/);
@@ -112,7 +113,7 @@ test("c on the review tab opens a comment; sending it cancels with the reason", 
 	const typing = form?.render() ?? "";
 	assert.match(typing, /Why are you cancelling/);
 	assert.match(typing, /Enter cancel with comment/);
-	typeText(form?.press ?? (() => {}), "wrong repo");
+	typeText(form?.press ?? (() => {}), "  wrong repo  ");
 	form?.press(KEY.enter);
 
 	const response = await pending;
@@ -129,7 +130,7 @@ test("an empty comment, or Esc, goes back to the review without cancelling", asy
 	const pending = host.ask();
 	await tick();
 	const form = host.forms[0];
-	form?.press(TAB, TAB, "c", KEY.enter);
+	form?.press(TAB, TAB, "c", " ", KEY.enter);
 	assert.match(form?.render() ?? "", /Review answers/);
 	assert.doesNotMatch(form?.render() ?? "", /Why are you cancelling/);
 	form?.press("c");

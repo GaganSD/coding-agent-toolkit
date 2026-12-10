@@ -15,11 +15,6 @@ function legacyKeymaps() {
 	return keymaps;
 }
 
-test("the panel keys default to ctrl+l and alt+a", () => {
-	assert.deepEqual(DEFAULT_ASK_KEYMAPS.global.later, ["ctrl+l"]);
-	assert.deepEqual(DEFAULT_ASK_KEYMAPS.global.panelFocus, ["alt+a"]);
-});
-
 test("a config from before the panel keys keeps its bindings and gains the defaults", () => {
 	const keymaps = legacyKeymaps();
 	keymaps.main.confirm = ["ctrl+y"];

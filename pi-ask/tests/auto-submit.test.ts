@@ -1,74 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
-import type { AskConfig } from "../src/config/schema.ts";
-import { createInitialState } from "../src/state/create.ts";
-import { saveNote } from "../src/state/transitions.ts";
-import type { AskState } from "../src/types.ts";
-import { maybeAutoSubmitState } from "../src/ui/auto-submit.ts";
+import { getAskConfigStore } from "../src/config/store.ts";
+import { runAskFlow } from "../src/ui/controller.ts";
+import { ONE } from "./support/background.ts";
+import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
-const enabledConfig: AskConfig = {
-	...DEFAULT_ASK_CONFIG,
-	behaviour: {
-		...DEFAULT_ASK_CONFIG.behaviour,
-		autoSubmitWhenAnsweredWithoutNotes: true,
-	},
-};
-
-const disabledConfig: AskConfig = {
-	...DEFAULT_ASK_CONFIG,
-	behaviour: {
-		...DEFAULT_ASK_CONFIG.behaviour,
-		autoSubmitWhenAnsweredWithoutNotes: false,
-	},
-};
-
-function answeredSubmitState(): AskState {
-	return {
-		...createInitialState({
-			questions: [
-				{
-					id: "q1",
-					label: "Q1",
-					options: [{ label: "Option A", value: "a" }],
-					prompt: "Pick one",
-					type: "single",
-				},
-			],
-		}),
-		activeTabIndex: 1,
-		answers: {
-			q1: {
-				selected: [{ index: 1, label: "Option A", value: "a" }],
-			},
-		},
-		view: { kind: "submit" },
-	};
+async function openForm(enabled: boolean) {
+	quietConfig();
+	const store = getAskConfigStore();
+	const config = await store.getConfig();
+	store.setConfig({
+		...config,
+		behaviour: { ...config.behaviour, autoSubmitWhenAnsweredWithoutNotes: enabled },
+	});
+	const host = fakePi();
+	const pending = runAskFlow(host.ctx, ONE("scope"));
+	await tick();
+	return { host, form: host.forms[0]!, pending };
 }
 
-test("auto submit completes answered submit-tab state when enabled", () => {
-	const state = maybeAutoSubmitState(answeredSubmitState(), enabledConfig);
-
-	assert.equal(state.completed, true);
+test("auto-submit returns a fully answered form without a separate review confirmation", async () => {
+	const { host, form, pending } = await openForm(true);
+	form.press(KEY.enter);
+	assert.ok(host.focusIs("editor"));
+	const result = await pending;
+	assert.equal(result.status, "submitted");
+	assert.deepEqual(result.answers.scope?.values, ["yes"]);
 });
 
-test("auto submit does nothing when disabled", () => {
-	const state = maybeAutoSubmitState(answeredSubmitState(), disabledConfig);
-
-	assert.equal(state.completed, false);
-});
-
-test("auto submit does not trigger when notes exist", () => {
-	const stateWithNote = saveNote(
-		{ ...answeredSubmitState(), view: { kind: "note", questionId: "q1" } },
-		"Need more detail"
-	);
-	const submitState: AskState = {
-		...stateWithNote,
-		activeTabIndex: 1,
-		view: { kind: "submit" },
-	};
-	const state = maybeAutoSubmitState(submitState, enabledConfig);
-
-	assert.equal(state.completed, false);
+test("disabled auto-submit and answers with notes both wait for review confirmation", async () => {
+	for (const withNote of [false, true]) {
+		const { host, form, pending } = await openForm(withNote);
+		if (withNote) form.press("N", ..."why", KEY.enter);
+		form.press(KEY.enter);
+		assert.ok(host.focusIs("form"));
+		assert.match(form.render(), /Review answers/);
+		form.press(KEY.enter);
+		const result = await pending;
+		assert.equal(result.status, "submitted");
+		if (withNote) assert.equal(result.answers.scope?.note, "why");
+	}
 });

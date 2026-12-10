@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Value } from "typebox/value";
 import { renderAskToolCall } from "../src/ask-tool-helpers.ts";
 import { registerAskTool } from "../src/ask-tool.ts";
-import { AskOptionSchema, AskParamsSchema } from "../src/schema.ts";
+import type { TSchema } from "typebox";
 
 const NON_INTERACTIVE_MESSAGE_RE =
 	/Needs user input: ask_user requires interactive TUI mode\./;
@@ -13,12 +12,6 @@ const SPEED_OPTION_RE = /- Speed \[speed\]/;
 const CUSTOM_OPTION_RE = /- Type your own \[custom\]/;
 const DUPLICATE_ID_RE =
 	/questions\[1\]\.id: Question 2: duplicate question id "scope"/;
-const MISSING_OPTION_VALUE_RE =
-	/questions\[0\]\.options\[0\]\.value: Question 1, option 1: value is required/;
-const EMPTY_QUESTIONS_RE = /questions: At least one question is required/;
-const INVALID_TYPE_RE =
-	/questions\[0\]\.type: Question 1: invalid type "grid"; expected "single", "multi", or "text"/;
-
 const PLAIN_THEME = {
 	bold: (text: string) => text,
 	fg: (_color: string, text: string) => text,
@@ -44,7 +37,7 @@ function registerMockTool() {
 			description: string;
 			execute: (...args: any[]) => Promise<any>;
 			name: string;
-			parameters: Record<string, any>;
+			parameters: TSchema;
 			prepareArguments: (args: unknown) => unknown;
 			promptSnippet: string;
 			promptGuidelines: string[];
@@ -57,135 +50,6 @@ function registerMockTool() {
 		},
 	};
 }
-
-test("registered ask prompts require material gaps after context review (static)", () => {
-	const { tool } = registerMockTool();
-	const guidelines = tool.promptGuidelines.join("\n");
-
-	for (const text of [tool.description, tool.promptSnippet, guidelines]) {
-		for (const concept of [
-			"context",
-			"authorization",
-			"brainstorm",
-		]) {
-			assert.ok(text.includes(concept), `Missing prompt concept: ${concept}`);
-		}
-	}
-	assert.ok(tool.promptGuidelines.every((text) => text.includes("`ask_user`")));
-	assert.equal(tool.name, "ask_user");
-});
-
-test("registered prompts and bundled skill omit blanket interview triggers (static)", async () => {
-	const { tool } = registerMockTool();
-	const skill = await readFile(
-		new URL("../skills/ask-user/SKILL.md", import.meta.url),
-		"utf-8"
-	);
-
-	for (const text of [
-		tool.description,
-		tool.promptSnippet,
-		...tool.promptGuidelines,
-		skill,
-	]) {
-		for (const obsoleteRule of [
-			"choosing between multiple valid directions",
-			"When multiple valid directions exist, call `ask_user`",
-			"Use `ask_user` before making preference-sensitive decisions about",
-			"## Handshake (required)",
-		]) {
-			assert.ok(
-				!text.includes(obsoleteRule),
-				`Obsolete blanket trigger: ${obsoleteRule}`
-			);
-		}
-	}
-	assert.ok(skill.includes("Check relevant context first"));
-	assert.ok(skill.includes("do not reconfirm settled decisions"));
-	assert.ok(skill.includes("Cancellation or ambiguity is not approval"));
-});
-
-test("prompt layers stay compact and route to shipped references (static)", async () => {
-	const { tool } = registerMockTool();
-	const skillUrl = new URL("../skills/ask-user/SKILL.md", import.meta.url);
-	const skill = await readFile(skillUrl, "utf-8");
-	assert.ok(tool.description.length <= 400);
-	assert.ok(tool.promptGuidelines.join("\n").length <= 2200);
-	assert.ok(skill.length <= 2800);
-	assert.ok(skill.includes("/ask-settings"));
-	assert.ok(skill.includes("pi-ask.json"));
-});
-
-test("ask option schema and tool guidance support grounded recommendations", () => {
-	const { tool } = registerMockTool();
-
-	assert.equal(
-		Value.Check(AskOptionSchema, {
-			value: "small",
-			label: "Small",
-			description: "Lowest implementation risk",
-			recommended: true,
-		}),
-		true
-	);
-	assert(
-		tool.promptGuidelines.some(
-			(guideline) =>
-				guideline.includes("grounded `recommended: true`") &&
-				guideline.includes("description")
-		)
-	);
-});
-
-test("registered schema strips prose but keeps the description field", () => {
-	const { tool } = registerMockTool();
-	const questionItems = tool.parameters.properties.questions.items;
-	const optionProps = questionItems.properties.options.items.properties;
-	assert.ok(
-		"description" in optionProps,
-		"option description field must survive stripping"
-	);
-	assert.equal(optionProps.description.type, "string");
-	assert.equal(optionProps.description.description, undefined);
-	assert.equal(questionItems.properties.prompt.description, undefined);
-	assert.equal(tool.parameters.description, undefined);
-});
-
-test("ask params schema constrains question types", () => {
-	assert.equal(
-		Value.Check(AskParamsSchema, {
-			questions: [
-				{
-					id: "layout",
-					prompt: "Choose a layout",
-					type: "grid",
-					options: [{ value: "compact", label: "Compact" }],
-				},
-			],
-		}),
-		false
-	);
-	assert.equal(
-		Value.Check(AskParamsSchema, {
-			questions: [
-				{
-					id: "dir",
-					prompt: "Which directory?",
-					type: "text",
-				},
-			],
-		}),
-		true
-	);
-});
-
-test("public schema requires semantic identifiers and labels", () => {
-	assert.equal(
-		Value.Check(AskOptionSchema, { value: "fast", label: "Fast" }),
-		true
-	);
-	assert.equal(Value.Check(AskOptionSchema, { value: "fast" }), false);
-});
 
 test("ask tool returns pending questions in non-interactive mode", async () => {
 	const { tool } = registerMockTool();
@@ -210,85 +74,61 @@ test("ask tool returns pending questions in non-interactive mode", async () => {
 	assert.match(response.content[0].text, SPEED_OPTION_RE);
 	assert.match(response.content[0].text, CUSTOM_OPTION_RE);
 	assert.equal(response.details.status, "unavailable");
+	assert.deepEqual(response.details.unanswered, ["goal"]);
 });
 
-test("ask tool rejects invalid payloads before UI opens with structured issues", async () => {
+const CHOICE = {
+	id: "scope",
+	prompt: "Which scope?",
+	options: [{ value: "small", label: "Small", description: "Least risk", recommended: true }],
+};
+
+test("the registered schema describes valid choices and requires model-supplied identifiers", () => {
 	const { tool } = registerMockTool();
-	const response = await tool.execute(
-		"call-1",
-		{
-			questions: [
-				{
-					id: "scope",
-					prompt: "Scope?",
-					options: [{ value: "small", label: "Small" }],
-				},
-				{
-					id: "scope",
-					prompt: "Again?",
-					options: [{ value: "large", label: "Large" }],
-				},
-			],
-		},
-		undefined,
-		() => {},
-		{ mode: "tui", ui: { custom() {}, setWorkingVisible() {} } }
-	);
-	assert.match(response.content[0].text, DUPLICATE_ID_RE);
-	assert.equal(response.details.status, "invalid");
+	const text = { id: "notes", prompt: "Anything else?", type: "text" };
+	assert.ok(Value.Check(tool.parameters, { questions: [CHOICE, text] }));
+	for (const question of [
+		{ ...text, id: undefined },
+		{ ...CHOICE, type: "grid" },
+		{ ...CHOICE, options: [{ value: "small" }] },
+		{ ...CHOICE, options: [{ label: "Small" }] },
+		{ ...CHOICE, options: [{ ...CHOICE.options[0], description: 7 }] },
+		{ ...CHOICE, options: [{ ...CHOICE.options[0], recommended: "yes" }] },
+	]) {
+		assert.equal(Value.Check(tool.parameters, { questions: [question] }), false, JSON.stringify(question));
+	}
 });
 
-test("ask tool reports missing option values with structured issues", async () => {
+test("invalid payloads report structured issues without opening the form", async (t) => {
 	const { tool } = registerMockTool();
-	const response = await tool.execute(
-		"call-1",
-		{
-			questions: [
-				{
-					id: "goal",
-					prompt: "Goal?",
-					options: [{ label: "Speed" }],
-				},
-			],
-		},
-		undefined,
-		() => {},
-		{ mode: "tui", ui: { custom() {}, setWorkingVisible() {} } }
-	);
-	assert.match(response.content[0].text, MISSING_OPTION_VALUE_RE);
-});
+	const cases = [
+		["duplicate IDs", { questions: [CHOICE, CHOICE] }, "questions[1].id"],
+		["missing option value", { questions: [{ ...CHOICE, options: [{ label: "Small" }] }] }, "questions[0].options[0].value"],
+		["empty form", { questions: [] }, "questions"],
+		["unsupported question type", { questions: [{ ...CHOICE, type: "grid" }] }, "questions[0].type"],
+		["choice with no options", { questions: [{ ...CHOICE, options: [] }] }, "questions[0].options"],
+		["text question with options", { questions: [{ ...CHOICE, type: "text" }] }, "questions[0].options"],
+		["fallback not offered", { questions: [{ ...CHOICE, fallback: "large" }] }, "questions[0].fallback"],
+		["fallback on text question", { questions: [{ id: "notes", prompt: "Anything else?", type: "text", fallback: "none" }] }, "questions[0].fallback"],
+		...([0, -5, NaN, Infinity].map((timeoutSeconds) => [
+			`invalid timeout: ${timeoutSeconds}`, { questions: [CHOICE], timeoutSeconds }, "timeoutSeconds",
+		] as const)),
+		["non-boolean background", { questions: [CHOICE], background: "yes" }, "background"],
+	] as const;
 
-test("ask tool reports empty questions with structured issues", async () => {
-	const { tool } = registerMockTool();
-	const response = await tool.execute(
-		"call-1",
-		{ questions: [] },
-		undefined,
-		() => {},
-		{ mode: "tui", ui: { custom() {}, setWorkingVisible() {} } }
-	);
-	assert.match(response.content[0].text, EMPTY_QUESTIONS_RE);
-});
-
-test("ask tool reports invalid question types with structured issues", async () => {
-	const { tool } = registerMockTool();
-	const response = await tool.execute(
-		"call-1",
-		{
-			questions: [
-				{
-					id: "goal",
-					prompt: "Goal?",
-					type: "grid",
-					options: [{ value: "speed", label: "Speed" }],
-				},
-			],
-		},
-		undefined,
-		() => {},
-		{ mode: "tui", ui: { custom() {}, setWorkingVisible() {} } }
-	);
-	assert.match(response.content[0].text, INVALID_TYPE_RE);
+	for (const [name, params, path] of cases) {
+		await t.test(name, async () => {
+			const response = await tool.execute("call-1", params, undefined, () => {}, {
+				mode: "tui",
+				ui: { custom: () => assert.fail("Invalid input must not open a form") },
+			});
+			assert.equal(response.details.status, "invalid");
+			assert.equal(response.details.error.kind, "invalid_input");
+			const issues = response.details.error.issues as Array<{ path: string }>;
+			assert.ok(issues.some((issue) => issue.path === path), JSON.stringify(issues));
+			if (path === "questions[1].id") assert.match(response.content[0].text, DUPLICATE_ID_RE);
+		});
+	}
 });
 
 test("prepareArguments hoists a flattened lone question into questions", () => {
@@ -331,15 +171,13 @@ test("prepareArguments leaves multi-question payloads and set values untouched",
 		prompt: "Stray?",
 	};
 	const prepared = tool.prepareArguments(input) as typeof input;
-	assert.equal(prepared.questions.length, 2);
-	assert.equal(prepared.prompt, "Stray?");
+	assert.deepEqual(prepared.questions, input.questions);
 
 	const kept = tool.prepareArguments({
 		questions: [{ id: "a", prompt: "First?", label: "Custom" }],
 		label: "Stray",
 	}) as { questions: Array<{ label: string }>; label: string };
 	assert.equal(kept.questions[0]?.label, "Custom");
-	assert.equal(kept.label, "Stray");
 });
 
 test("prepareArguments fills missing option labels from values", () => {

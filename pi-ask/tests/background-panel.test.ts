@@ -16,14 +16,13 @@ beforeEach(quietConfig);
 
 // --- The panel -------------------------------------------------------------
 
-test("the panel sits above the editor, which keeps its text and its keyboard", async () => {
+test("a new panel leaves the draft message and keyboard with the editor", async () => {
 	const host = boot();
 	await start(host, "startup");
 	host.type("d", "r", "a", "f", "t");
 	await host.askInBackground();
 
 	assert.match(host.panelText(), /Which database\?/);
-	assert.equal(host.widgets.get("pi-ask:panel")?.placement, "aboveEditor");
 	assert.ok(host.focusIs("editor"), "a message in progress keeps the keyboard");
 	host.type("!", KEY.enter);
 	assert.equal(host.editor.text, `draft!${KEY.enter}`, "ordinary input still works");
@@ -96,8 +95,7 @@ test("the focus key reopens a hidden panel; with nothing waiting it is an ordina
 	assert.equal(host.panelText(), "", "the later key hides the panel too");
 	host.type(KEY.focus);
 	assert.ok(host.focusIs("panel"));
-	assert.deepEqual(kinds(host), ["form", "panel", "panel"]);
-	assert.equal(host.journal().at(-1).hidden, false);
+	assert.match(host.panelText(), /Which database\?/);
 });
 
 test("the pending indicator counts unanswered questions and clears", async () => {

@@ -50,7 +50,7 @@ export function enterOptionNoteMode(
 }
 
 /** Longest cancel comment kept; it is a short reason, not a message. */
-export const MAX_CANCEL_COMMENT_LENGTH = 500;
+const MAX_CANCEL_COMMENT_LENGTH = 500;
 
 /** Review tab only: start typing a reason for cancelling. */
 export function enterCancelComment(state: AskState): AskState {
