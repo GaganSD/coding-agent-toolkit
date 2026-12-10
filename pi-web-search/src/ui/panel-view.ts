@@ -3,7 +3,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { accountState, accountValue, PROVIDER_AUTH, providerHelp, providerReady } from "./accounts.ts";
 import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./control-panel/frame.ts";
-import { focusRow, groupedHints, type FooterHint } from "./control-panel/panel.ts";
+import { aligned, focusRow, groupedHints, type FooterHint } from "./control-panel/panel.ts";
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
 import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
@@ -14,7 +14,6 @@ export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted";
 
 const CURSOR_MARKER = "\x1b_pi:c\x07";
 const gutter = "  ";
-const ready = "● Ready";
 const skipped = "▲ Skipped until you add a key";
 
 function optionPage(lines: string[], active: number, slots: number) {
@@ -61,20 +60,21 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	const entries = options.map((opt) => {
 		const auth = opt.provider && PROVIDER_AUTH[opt.provider];
 		const connection = auth === "required" && opt.provider && isAccount(opt.provider) ? accountValues.get(opt.provider) : undefined;
-		const hint = connection ? status(connection.startsWith("●") ? "success" : "muted", connection)
+		// A plain word in one right-hand column; problems keep their colour, normal states stay muted.
+		const word = connection?.replace(/^[●○] /u, "");
+		const hint = connection ? status(connection.startsWith("▲") ? "warning" : connection.startsWith("○") ? "dim" : "muted", word!)
 			: opt.hint ? status(opt.hint.tone, opt.hint.text) : "";
 		return { opt, auth, hint };
 	});
 	const hintGap = "  ";
-	const optionWidth = Math.max(0, ...options.filter((opt) => opt.id !== "multi-source").map((opt) => visibleWidth(plainLine(opt.label))));
 	const hintWidth = Math.max(0, ...entries.map(({ hint }) => visibleWidth(hint)));
 	const optionLines = (columns: number, slots: number) => {
 		let group: string | undefined;
 		let actions = false;
 		let activeIndex = 0;
 		const lines: string[] = [];
-		const nameWidth = Math.min(optionWidth, Math.max(1, columns - 4 - hintGap.length - hintWidth));
-		const tailWidth = Math.max(0, columns - 4 - nameWidth - hintGap.length);
+		// While choosing, the saved option keeps a dim `saved` tag in the same column.
+		const tailWidth = Math.max(5, hintWidth + (hintWidth ? 8 : 0));
 		for (const { opt, auth, hint } of entries) {
 			if (auth && auth !== group) {
 				lines.push(sectionRow(th, auth === "keyless" ? "Keyless" : "Needs a key"));
@@ -86,9 +86,12 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 			}
 			if (opt === active) activeIndex = lines.length;
 			const label = plainLine(opt.label);
-			let tail = hint;
-			if (right && opt.current && opt !== active && tailWidth >= 5) tail = [hint, th.fg("dim", "saved")].filter(Boolean).join(hintGap);
-			const text = tail ? fit(label, nameWidth) + hintGap + fit(tail, tailWidth) : label;
+			// The status sits right-aligned at the pane edge, so every row lines up.
+			const saved = right && opt.current && opt !== active ? th.fg("dim", "saved") : "";
+			// Right-aligned, with `saved` before the status so the status word never moves.
+			const joined = [saved, hint].filter(Boolean).join(th.fg("dim", " · "));
+			const tail = joined && " ".repeat(Math.max(0, tailWidth - visibleWidth(joined))) + joined;
+			const text = tail ? aligned(label, tail, columns - 4, hintGap.length, tailWidth) : label;
 			if (right) lines.push(focusRow(th, text, opt === active, true, columns));
 			else {
 				const on = opt.current || opt.checked;
@@ -119,14 +122,15 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		...(panel.login ? [status("warning", `▲ Run /login ${panel.login} to use this`)] : []),
 		...(panel.pin && !panel.login ? panel.classifierAvailable === undefined ? [status("dim", "○ Classifier untested")]
 			: panel.classifierAvailable === false ? [status("warning", "▲ Pinned classifier unavailable")]
-				: settings.researchEnabled || settings.offTopicFallback ? [gutter + status("success", ready)] : [] : []),
+				: settings.researchEnabled || settings.offTopicFallback ? [status("muted", "Ready")] : [] : []),
 	];
 	const notes = (columns: number) => {
 		if (!row) return [];
 		if (isAccount(row)) return accountLines(columns);
 		if (row === "classifier") return panel.classifierLoading ? [status("dim", "◌ Checking…")] : ranking();
 		const provider = active?.provider;
-		return provider ? [gutter + (providerReady(provider) ? status("success", ready) : status("warning", skipped))] : [];
+		// Ready is the normal state; only say something when the provider will be skipped.
+		return provider && !providerReady(provider) ? [status("warning", skipped)] : [];
 	};
 	const detailContent = (columns: number, slots: number) => {
 		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;

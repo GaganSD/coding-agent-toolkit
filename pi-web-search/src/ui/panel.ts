@@ -21,7 +21,8 @@ import { providerName } from "./provider-names.ts";
 import { aliases, descriptions, labels } from "./rows.ts";
 import { renderPanel, type Message } from "./panel-view.ts";
 
-const RESULT_PRESETS = [DEFAULT_MAX_RESULTS, 10, 15, 20];
+// The default (8) lives in the Custom field, so the presets are only the larger counts.
+const RESULT_PRESETS = [10, 15, 20];
 
 export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
 // The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
@@ -292,11 +293,11 @@ export class WebSearchPanel implements Component, Focusable {
 			const saveResults = (value: number) => settings.maxResults !== value
 				? this.save(() => saveSearchSetting({ kind: "set", field: "maxResults", value }), writeFailed) : undefined;
 			const presets = RESULT_PRESETS.map((value) => ({
-				id: String(value), label: value === DEFAULT_MAX_RESULTS ? `${value} · Default` : String(value),
+				id: String(value), label: String(value),
 				current: settings.maxResults === value, run: () => saveResults(value),
 			}));
 			const custom = !RESULT_PRESETS.includes(settings.maxResults);
-			this.customResults ??= custom ? String(settings.maxResults) : "12";
+			this.customResults ??= custom ? String(settings.maxResults) : String(DEFAULT_MAX_RESULTS);
 			return [...presets, {
 				id: "custom", label: `Custom  [ ${this.customResults.padEnd(2)} ]`, current: custom,
 				run: () => {

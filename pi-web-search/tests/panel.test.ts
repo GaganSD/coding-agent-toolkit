@@ -45,7 +45,7 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	let closed = 0;
 	const panel = await make("results", { keys: bindings({ "tui.select.down": "j", "tui.select.up": "k", "tui.select.cancel": "q" }), done: () => closed++ });
 	assert.match(screen(panel), /── Search[\s\S]*› Results/);
-	assert.match(screen(panel), /● 8/);
+	assert.match(screen(panel), /● Custom\s+\[ 8/);
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
@@ -585,18 +585,13 @@ test("ranking readiness checks the exact pin on load and after changing it", () 
 	await panel.handleInput(enter);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).classifier.model, "jev-ready");
 	await new Promise<void>((done) => setImmediate(done));
-	assert.match(screen(panel), /● Ready/);
+	assert.match(screen(panel), /\bReady\b/);
 }));
 
-test("grouped provider options leave keyless rows quiet and align keyed status glyphs", () => isolated(async ({ auth, make }) => {
+test("grouped provider options leave keyless rows quiet and show keyed status in one column", () => isolated(async ({ auth, make }) => {
 	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" }, parallel: { type: "api_key", key: "saved-parallel" } }));
 	const panel = await make("web");
 	const rows = () => panel.render(100);
-	const column = (line: string, marker: string) => {
-		const index = line.indexOf(marker);
-		assert.ok(index >= 0, `Missing ${marker} in ${line}`);
-		return visibleWidth(line.slice(0, index));
-	};
 	const left = () => rows().map((line) => line.split("│")[1] ?? "").join("\n");
 	// Labels only on the left; no values, status or counts.
 	assert.match(left(), /Exa[ \t]*\n/);
@@ -606,11 +601,11 @@ test("grouped provider options leave keyless rows quiet and align keyed status g
 
 	await panel.handleInput(right);
 	const pane = () => rows().map((line) => line.split("│")[2] ?? "").join("\n");
-	assert.match(pane(), /── Keyless[\s\S]*› Exa[\s\S]*Parallel[\s\S]*── Needs a key[\s\S]*Brave\s+○ No key/);
+	assert.match(pane(), /── Keyless[\s\S]*› Exa[\s\S]*Parallel[\s\S]*── Needs a key[\s\S]*Brave\s+No key/);
 	assert.doesNotMatch(pane().split("\n").find((line) => line.includes("Parallel"))!, /●|○|works without a key/i);
-	assert.equal(column(pane().split("\n").find((line) => line.includes("› Exa"))!, "Exa"), column(pane().split("\n").find((line) => line.includes("● Ready"))!, "●"));
+	assert.doesNotMatch(pane(), /Ready/);
 	await press(panel, down, down);
-	assert.match(pane(), /› Brave.*○ No key/);
+	assert.match(pane(), /› Brave.*No key/);
 	assert.doesNotMatch(pane(), /› ──/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) {
 		assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
@@ -702,11 +697,6 @@ test("focus changes do not move content in any right pane, including classifier 
 		const after = pane(panel);
 		if (panel.options().length) assert.match(after, /›/u, row);
 		assert.equal(content(after), content(before), row);
-		if (row === "web" || row === "classifier") {
-			const option = after.split("\n").find((line) => line.includes(row === "web" ? "› Exa" : "› test/jev"))!;
-			const status = after.split("\n").find((line) => line.includes("● Ready"))!;
-			assert.equal(visibleWidth(option.slice(0, option.indexOf("›"))) + 2, visibleWidth(status.slice(0, status.indexOf("●"))));
-		}
 		await panel.handleInput(left);
 		assert.equal(pane(panel), before, row);
 	}
@@ -722,7 +712,7 @@ test("focus changes do not move content in any right pane, including classifier 
 
 test("the current GitHub option keeps its status and marker in narrow and wide layouts", () => isolated(async ({ auth, config, make }) => {
 	await writeFile(config, '{"code":{"provider":"github"}}');
-	for (const [key, status] of [[undefined, "○ No key"], ["fixture-github", "● Connected"]] as const) {
+	for (const [key, status] of [[undefined, "No key"], ["fixture-github", "Connected"]] as const) {
 		await writeFile(auth, JSON.stringify(key ? { github: { type: "api_key", key } } : {}));
 		for (const [width, rows] of [[100, 30], [70, 20], [50, 6]]) {
 			const panel = await make("code", { rows });
@@ -749,13 +739,13 @@ test("Results offers presets and a Custom field that validates in place", () => 
 	await writeFile(config, JSON.stringify({ maxResults: 6 }));
 	const panel = await make("results");
 	await press(panel, right);
-	assert.match(screen(panel), /8 · Default[\s\S]*10[\s\S]*15[\s\S]*20[\s\S]*Custom\s+\[ 6\s*\]/);
+	assert.match(screen(panel), /10[\s\S]*15[\s\S]*20[\s\S]*Custom\s+\[ 6\s*\]/);
 	assert.doesNotMatch(screen(panel), /^│.*│ +13 /mu);
 	await press(panel, "\x7f", "4", "4", enter);
 	assert.match(screen(panel), /Enter a number from 1 to 20/);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 6);
 	await press(panel, "\x7f", "\x7f", "1", "2", enter);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 12);
-	await press(panel, down, down, enter);
+	await press(panel, down, enter);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 10);
 }));
