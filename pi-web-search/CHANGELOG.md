@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- `/web-search` uses the shared control-panel layout: a search row, names-only list, fixed footer slots and host-remappable keys. Results offers 8, 10, 15, 20 and a Custom value.
+- `/web-search` settings now match the other panels: a search box, a clean list, details on the right, and key hints that stay in place.
+- Clearer names: Main Search Provider, Backup Search Provider(s) and Code Provider(s). The Search tool on/off switch moved to the bottom.
+- Results: choose 10, 15 or 20, or type your own number (default 8).
+- Account status is one word in one colour: Connected or No key.
+- Remapped selection keys work everywhere in the panel.
 
 ## 0.5.0
 
