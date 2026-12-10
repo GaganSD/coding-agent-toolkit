@@ -1077,12 +1077,12 @@ test("Session Name previews live and round-trips through config", async t => {
       });
     };
     assert.match(render(), /● Session ID/);
-    assert.match(render().replace(/[│\s]+/g, " "), /Show the session ID or the name set with \/name\. Unnamed sessions hide the line\./);
+    assert.match(render().replace(/[│\s]+/g, " "), /Show the session ID or the name set with \/name\./);
     const [id, bar] = sketchRail();
     assert.equal(id, "01a26057");
     assert.match(bar!, /^━+$/);
     sendShortcut(panel, shortcutEnter, "\x1b[B");
-    assert(!identity(f).includes("Session") && !identity(f).includes(f.manager.getSessionId().slice(0, 8)), "an unnamed session hides the line");
+    assert.match(identity(f), /^│ Untitled Session\s+│$/, "an unnamed session shows a placeholder");
     assert.deepEqual(sketchRail(), ["fix login bug", bar], "the preview still shows a sample name");
     assert.equal(sketchRail(88)[0], "fix logi…");
     sendShortcut(panel, "\x1b[B");
@@ -1097,7 +1097,7 @@ test("Session Name previews live and round-trips through config", async t => {
   const saved = await readFile(f.path, "utf8");
   assert.deepEqual(JSON.parse(saved), { ...original, sessionLabel: "name" });
   const reloaded = await fixture(t, saved);
-  assert(!identity(reloaded).includes("Session"), "a reloaded unnamed session in name mode hides the line");
+  assert.match(identity(reloaded), /^│ Untitled Session\s+│$/);
   await settingsInput(t, reloaded, "session name", shortcutEnter, "\x1b[B", shortcutEnter);
   const off = await readFile(reloaded.path, "utf8");
   assert.deepEqual(JSON.parse(off), { ...original, sessionLabel: "off" });
@@ -1179,7 +1179,7 @@ test("dashboard uses live branch facts", async t => {
   f.manager.appendMessage({ role: "assistant", api: "anthropic-messages", provider: "anthropic", model: "fixture", timestamp: 1, stopReason: "stop", content: [{ type: "text", text: "done" }], usage: { input: 100, output: 20, cacheRead: 300, cacheWrite: 50, totalTokens: 470, cost: { input: .1, output: .2, cacheRead: .03, cacheWrite: .02, total: .35 } } });
   await f.emit("session_info_changed");
   assert.doesNotMatch(rail(), /Dashboard test/);
-  assert.doesNotMatch(rail(), /Unnamed session|Untitled session/);
+  assert.doesNotMatch(rail(), /Unnamed session|Untitled session/i);
   assert.ok(rail().includes(f.manager.getSessionId().slice(0, 8)));
   assert.match(railOf(f).sessionDetails(), /Title: Dashboard test/);
   assert.ok(railOf(f).sessionDetails().startsWith(`Session ${f.manager.getSessionId()} · PID ${process.pid}`)); assert.match(rail(), /read +300/); assert.match(rail(), /new +100/);
@@ -1215,7 +1215,7 @@ test("session titles restore, repaint on rename/clear events, and clear when swi
   assert(rows().some(row => row.includes("手动固定的标题")));
   f.manager.appendSessionInfo("");
   await f.emit("session_info_changed", { name: "" });
-  assert(!rows().some(row => /^│ Session\b/.test(row) || row.includes(f.manager.getSessionId().slice(0, 8))), "clearing the stored name hides the line");
+  assert.match(rows()[2]!, /^│ Untitled Session\s+│$/, "clearing the stored name shows the placeholder");
   assert.match(sidebar.sessionDetails(), /Title: —/);
   const restored = SessionManager.inMemory(f.ctx.cwd);
   restored.appendSessionInfo("已恢复的标题");
