@@ -8,6 +8,7 @@ import { formatCompactTokenCount } from "./layout.ts";
 import { sidebarCacheHit, type SidebarUsage } from "./sidebar-data.ts";
 import { sidebarPerfColumns, type SidebarTier } from "./sidebar-layout.ts";
 import type { SidebarPerf } from "./perf-stats.ts";
+import type { SidebarStyle } from "./surfaces.ts";
 
 export type Tone = "text" | "muted" | "dim" | "accent" | "success" | "warning" | "error" | "mdHeading";
 export type PerfPaint = {
@@ -172,13 +173,14 @@ const SPEED_DETAIL_WIDTHS = ["avg 20.9", "peak 27.2"].map(visibleWidth);
 const SPEED_CAPTION = "last timed reply";
 
 /** Headline is always the exact last eligible response. */
-function speedRows(i: PerfInput): string[] {
+function speedRows(i: PerfInput, showOutput: boolean): string[] {
   const { perf, inner, paint } = i;
   const digits = formatRate(perf.rates.at(-1));
   const empty = digits === "—";
   const rate: Seg[] = [[empty ? "muted" : "text", digits], [empty ? "muted" : "dim", " tok/s"]];
   const stats = [detailStat("avg", formatRate(perf.turn.rate)), detailStat("peak", formatRate(perf.peak))];
-  const detail = shapedRows(i, stats, SPEED_DETAIL_WIDTHS);
+  if (showOutput) stats.push(detailStat("out", formatCompactTokenCount(perf.turn.output)));
+  const detail = shapedRows(i, stats, showOutput ? [...SPEED_DETAIL_WIDTHS, visibleWidth("out 2.7k")] : SPEED_DETAIL_WIDTHS);
   const graph = (height: number): string[] => empty ? [...Array<string>(height - 1).fill(""), baseline(i)]
     : speedSparkline(perf.rates, inner, height).map(g => paint("accent", g));
   if (i.tier !== "full") return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph(1), ...detail];
@@ -221,19 +223,21 @@ function cacheBar(i: PerfInput): string {
   return r || other ? paint("accent", "━".repeat(r)) + paint("muted", "━".repeat(other)) : baseline(i);
 }
 
-function cacheSection(i: PerfInput): string[] {
+function cacheSection(i: PerfInput, showWrites: boolean): string[] {
   const { usage } = i;
   const tone = usage.total === 0 ? "muted" : undefined;
   const bar = cacheBar(i);
-  const tokens = [detailStat("read", formatCompactTokenCount(usage.cacheRead), tone),
-    detailStat("new", formatCompactTokenCount(usage.uncached), tone)];
+  const tokens = [detailStat("read", formatCompactTokenCount(usage.cacheRead), tone)];
+  if (showWrites) tokens.push(detailStat("write", formatCompactTokenCount(usage.cacheWrite), tone));
+  tokens.push(detailStat("new", formatCompactTokenCount(usage.uncached), tone));
+  const widths = showWrites ? [CACHE_TOKEN_WIDTHS[0]!, visibleWidth("write 578"), CACHE_TOKEN_WIDTHS[1]!] : CACHE_TOKEN_WIDTHS;
   const heading = statRows(i, [cacheHit(i)], DOT, "CACHE", CACHE_HIT_WIDTH);
-  return [...heading, bar, ...shapedRows(i, tokens, CACHE_TOKEN_WIDTHS)];
+  return [...heading, bar, ...shapedRows(i, tokens, widths)];
 }
 
-/** The narrow-rail layout: SPEED above CACHE, each a full-width section. */
-export function stackedPerfRows(i: PerfInput): Array<Array<string | null>> {
-  return [[...speedRows(i), null], [...cacheSection(i), null]];
+/** SPEED above CACHE, each a full-width section. */
+export function stackedPerfRows(i: PerfInput, details = true): Array<Array<string | null>> {
+  return [[...speedRows(i, details), null], [...cacheSection(i, details), null]];
 }
 
 // ---- side-by-side cards -----------------------------------------------------------------------
@@ -265,9 +269,10 @@ function cacheCard(i: PerfInput): string[] {
 }
 
 /** Null is a droppable separator; empty strings are reserved content rows. */
-export function perfRows(i: PerfInput): Array<Array<string | null>> {
+export function perfRows(i: PerfInput, style: SidebarStyle = "default"): Array<Array<string | null>> {
+  if (style !== "compact") return stackedPerfRows(i);
   const columns = sidebarPerfColumns(i.inner);
-  if (!columns) return stackedPerfRows({ ...i, tier: "compact" });
+  if (!columns) return stackedPerfRows({ ...i, tier: "compact" }, false);
   const speed = speedCard({ ...i, inner: columns.speed });
   const cache = cacheCard({ ...i, inner: columns.cache });
   const rows = Array.from({ length: Math.max(speed.length, cache.length) }, (_, row) => {

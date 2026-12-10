@@ -334,6 +334,7 @@ test("speed and cache replace the usage lane; full accounting stays in details",
 
 test("the two-column header height stays fixed across terminal tiers", () => {
   const { sidebar, terminal } = fixture();
+  sidebar.setStyle("compact");
   sidebar.setSession({ ...session, name: "Slate session title" });
   for (const rows of [60, 44, 43, 30]) {
     terminal.rows = rows;
@@ -844,7 +845,7 @@ test("the first reply does not shift MCP at 100×30 with a preview", () => {
   sidebar.setSession({ ...session, usage: sidebarUsage([]), perf: EMPTY_PERF });
   const mcp = row(sidebar, "MCP", width);
   sidebar.setSession(session);
-  assert(row(sidebar, "read  48k", width) > 0);
+  assert(row(sidebar, "read 48k", width) > 0);
   assert.equal(row(sidebar, "MCP", width), mcp);
 });
 
@@ -876,6 +877,7 @@ const perfPreviewSession: SidebarSession = { ...session, working: false, lastTur
 
 test("performance cards switch at 23 inner columns and align within the painted rails", () => {
   const { sidebar } = fixture(38);
+  sidebar.setStyle("compact");
   const populated = perfPreviewSession;
   const empty: SidebarSession = { ...session, working: false, lastTurnMs: null, turns: 0, usage: sidebarUsage([]), perf: EMPTY_PERF };
   const dividers = new Map<number, number>();
@@ -906,6 +908,7 @@ test("performance cards switch at 23 inner columns and align within the painted 
     assert.doesNotMatch(lines.slice(speed, divider).join("\n"), /\bwrite\b/);
   }
   const narrow = fixture(38);
+  narrow.sidebar.setStyle("compact");
   narrow.sidebar.setSession(populated);
   const stacked = plain(narrow.sidebar.render(22 + 4));
   const narrowSpeed = stacked.findIndex(line => line.startsWith("SPEED"));

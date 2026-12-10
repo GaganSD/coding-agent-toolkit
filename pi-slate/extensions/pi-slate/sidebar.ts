@@ -12,6 +12,7 @@ import { sessionSidebarSlots, sidebarCost, sidebarDuration, sidebarListOffset, t
 import { contextRows, formatCacheHit, formatCountdown, formatRate, perfRows, type PerfInput } from "./perf-graphics.ts";
 import { EMPTY_PERF } from "./perf-stats.ts";
 import { sameLines } from "./render-lines.ts";
+import type { SidebarStyle } from "./surfaces.ts";
 
 export const DOUBLE_CLICK_MS = 400;
 const MCP_HINT_MS = 3_000;
@@ -57,6 +58,7 @@ export class Sidebar implements Component {
   private resizeStartScreenX = 0;
   private resizeStartWidth = 0;
   private _preferredWidth?: number;
+  private style: SidebarStyle = "default";
   hidden = false;
   get splitActive(): boolean { return this.splitDispose?.active() === true; }
   private session: SidebarSession = EMPTY_SESSION;
@@ -106,6 +108,11 @@ export class Sidebar implements Component {
     const previousWidth = this.displayedWidth();
     this._preferredWidth = next;
     if (this.displayedWidth() !== previousWidth) this.splitDispose?.requestRender("layout");
+  }
+  setStyle(style: SidebarStyle = "default"): void {
+    if (this.style === style) return;
+    this.style = style;
+    this.changed();
   }
   setHidden(hidden: boolean): void {
     if (this.hidden === hidden) return;
@@ -348,7 +355,7 @@ export class Sidebar implements Component {
     const input: PerfInput = { perf: s.perf, usage: s.usage, inner: width, tier, paint: (t, x) => this.paint(t, x), heading: x => this.heading(x) };
     const context: Row[] = contextRows(input, { percent, tokens: s.tokens, window: s.contextWindow, estimated: s.estimated })
       .map(text => ({ text, action: branchUsage }));
-    const performance = perfRows(input).flat().map(text => text === null ? HEADER_GAP : { text });
+    const performance = perfRows(input, this.style).flat().map(text => text === null ? HEADER_GAP : { text });
     return [status, identity, model, HEADER_GAP, ...context, HEADER_GAP, ...performance, divider];
   }
   private middle(width: number, now: number): Row[] {

@@ -974,6 +974,33 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).showPid, true);
 });
 
+test("Sidebar styling follows width, previews live, and round-trips through config", async t => {
+  const original = { surfaces: ["sidebar"], focused: false, customPreference: "keep" };
+  const f = await fixture(t, JSON.stringify(original));
+  const headings = (fixture: typeof f) => unstyled(railOf(fixture).render(44).join("\n"));
+  assert.match(headings(f), /SPEED[^\n]*\n[\s\S]*CACHE/);
+  driveShortcuts(t, f, async panel => {
+    const render = () => unstyled(panel.render(88).join("\n"));
+    assert.match(render(), /Sidebar width[^\n]*\n[^\n]*Sidebar styling/);
+    sendShortcut(panel, "sidebar styling");
+    assert.match(render(), /● Default/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B");
+    assert.match(headings(f), /SPEED +CACHE/);
+    assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
+    sendShortcut(panel, shortcutEsc);
+    assert.doesNotMatch(headings(f), /SPEED +CACHE/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  const saved = await readFile(f.path, "utf8");
+  assert.deepEqual(JSON.parse(saved), { ...original, sidebarStyle: "compact" });
+  const reloaded = await fixture(t, saved);
+  assert.match(headings(reloaded), /SPEED +CACHE/);
+  await settingsInput(t, reloaded, "sidebar styling", shortcutEnter, "\x1b[A", shortcutEnter);
+  assert.deepEqual(JSON.parse(await readFile(reloaded.path, "utf8")), { ...original, sidebarStyle: "default" });
+  assert.doesNotMatch(headings(reloaded), /SPEED +CACHE/);
+});
+
 test("custom sidebar width validates in place and leaves visibility unchanged", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: true }));
   driveShortcuts(t, f, async panel => {
@@ -1182,7 +1209,7 @@ test("SPEED follows persistence, not token deltas or an unrelated model selectio
   assert.match(capture(), /70\.0 tok\/s/);
   f.manager.appendMessage(next);
   await f.emit("tool_execution_start", { toolCallId: "call", toolName: "read", args: {} });
-  assert.match(capture(), /│ 120 tok\/s/);
+  assert.match(capture(), /SPEED +120 tok\/s/);
 });
 
 test("live MCP activity drives the sidebar spinner and warning, then stops its timer", async t => {

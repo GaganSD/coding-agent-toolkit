@@ -1,5 +1,6 @@
 export const SURFACES = ["header", "footer", "editor", "sidebar", "tool-cards", "transcript"] as const;
 export type Surface = typeof SURFACES[number];
+export type SidebarStyle = "default" | "compact";
 export const SURFACE_CONFIG_VERSION = 1;
 export const FRESH_SURFACES: readonly Surface[] = ["editor", "sidebar", "tool-cards"];
 

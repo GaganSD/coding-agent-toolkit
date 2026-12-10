@@ -29,7 +29,7 @@ import { installRead } from "./read.ts";
 import { installToolStyle } from "./tool-style.ts";
 import { ToolGroups } from "./tool-groups.ts";
 import { GitBranchPoller } from "./git-branch.ts";
-import { has, parseSurfaceConfig, SURFACES, type SurfaceConfig } from "./surfaces.ts";
+import { has, parseSurfaceConfig, SURFACES, type SidebarStyle, type SurfaceConfig } from "./surfaces.ts";
 import { Sidebar } from "./sidebar.ts";
 import { commandResources, parseSidebarFolds, sidebarMessageCounts, sidebarText, sidebarUsage, SidebarMcpFiles, SidebarSkills, type SidebarFolds, type SidebarResources } from "./sidebar-data.ts";
 import { inspectSidebarText } from "./sidebar-inspector.ts";
@@ -95,6 +95,7 @@ const PROGRESS_LABELS: Record<ProgressStyle, string> = {
 type SlateConfig = SurfaceConfig & {
   density: "comfortable" | "compact";
   sidebarPercent?: number;
+  sidebarStyle?: SidebarStyle;
   focused?: boolean;
   messageLength?: number | "all";
   modelDisplay?: ModelDisplay;
@@ -160,6 +161,7 @@ function parseConfig(text: string | undefined): { config: SlateConfig; raw: Reco
       composerMetadata: value.composerMetadata,
       density: value.density === "compact" ? "compact" : "comfortable",
       ...(sidebarPercent === undefined ? {} : { sidebarPercent }),
+      ...(value.sidebarStyle === "compact" || value.sidebarStyle === "default" ? { sidebarStyle: value.sidebarStyle } : {}),
       focused: value.focused !== false,
       ...(messageLength === undefined ? {} : { messageLength }),
       ...(modelDisplay === undefined ? {} : { modelDisplay }),
@@ -533,6 +535,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       sidebar.setThemeProvider(liveTheme);
       sidebar.setFolds(config.sidebarSections);
       sidebar.setResources(resources);
+      sidebar.setStyle(config.sidebarStyle);
       sidebar.setPreferredWidth(config.sidebarPercent);
       sidebar.setHidden(config.focused === true);
       sidebar.setActions({
@@ -881,6 +884,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       }
       setProgressStyle(config.progress ?? "waves");
       if (owns("sidebar")) {
+        sidebar.setStyle(config.sidebarStyle);
         sidebar.setPreferredWidth(config.sidebarPercent);
         sidebar.setHidden(config.focused === true);
         sidebar.setFolds(config.sidebarSections);
@@ -1025,6 +1029,10 @@ export default function piSlate(pi: ExtensionAPI): void {
           parse: input => { const parsed = parseSidebarWidthArg(input); return parsed.ok ? { value: parsed.percent } : undefined; },
           format: String, unit: "%", initial: "30", error: "Enter a width from 0 to 80%.",
         }), "width", () => ({ ...saved(), part: "sidebar", on: true })),
+      layout(valueSetting("Sidebar styling", "Default stacks speed and cache; compact shows them side by side when they fit.",
+        [["default", "Default"], ["compact", "Compact"]] as const, () => config.sidebarStyle ?? "default",
+        (sidebarStyle, preview) => apply({ sidebarStyle }, `Sidebar styling set to ${sidebarStyle}`, ctx, preview)),
+        "style", () => ({ ...saved(), part: "sidebar", on: true })),
       layout(valueSetting("Spacing", "Room between messages and around the composer.",
         [["comfortable", "Comfortable"], ["compact", "Compact"]] as const, () => config.density,
         (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
