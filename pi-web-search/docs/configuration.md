@@ -114,8 +114,8 @@ The feature is off by default and requires the calibrated `vercel-ai-gateway/typ
 
 ### Optional thorough search and Jev
 
-1. Run `/web-search` to identify the config path.
-2. Merge `{"research":{"enabled":true}}` into that file.
+1. Open `web-search.json` in your Pi agent folder (usually `~/.pi/agent/`).
+2. Merge `{"research":{"enabled":true}}` into it.
 
 `effort: "thorough"` sends the same query concurrently to the eligible sources in `scope`. Fan-out is bounded: at most **two actual transports per family** in configured order, and at most four for one query with `both`. A batch runs at most six transports at a time. `fallback: []` does not exclude eligible defaults. It does not check agreement or initiate further searches. `scope: "both"` defaults to thorough; explicit `effort: "fast"` with `both` is rejected, and `research.enabled` must be true. Fast calls never fan out deliberately.
 

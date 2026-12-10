@@ -4,7 +4,7 @@
 
 ## Enable multi-source search
 
-Merge into the config file printed by `/web-search`, then run `/reload`:
+Merge into `web-search.json` in your Pi agent folder (usually `~/.pi/agent/`), then run `/reload`:
 
 ```json
 { "research": { "enabled": true } }
@@ -20,7 +20,7 @@ Call `search` with a query, scope, and thorough effort:
 
 Thorough retrieval appends family defaults to configured preferences, then runs at most two available transports per family concurrently (at most four for mixed scope). Empty fallback arrays do not exclude providers. Successful responses are merged; citation URLs and exact duplicate URL/passage/type evidence are deduplicated. Different passages, query strings, code anchors, and search-versus-fetch evidence stay distinct. After optional judgment, one global `maxResults` preview limit applies; additional admitted evidence can be read locally with `search({ref: "..."})`. Within a live operation deadline, one failed source becomes a warning if another succeeds. All-source failure, caller cancellation, or a shared deadline expiring during retrieval fails the call, even after a sibling succeeded. Coverage is not agreement analysis or proof of exhaustive search.
 
-The single `search` tool is always registered. Turning **Search tool** off blocks new calls; turning **Multi-source** off blocks only thorough calls. `/web-search status` reads configuration; it is not a provider-health test.
+The single `search` tool is always registered. Turning **Search tool** off blocks new calls; turning **Multi-source** off blocks only thorough calls. **Status** in `/web-search` reads configuration; it is not a provider-health test.
 
 ## Enable external judgment
 

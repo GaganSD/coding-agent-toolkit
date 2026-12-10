@@ -1,5 +1,5 @@
 import { VERSION, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { handleWebSearchCommand, WEB_SEARCH_COMMAND, webSearchCompletions } from "./command.ts";
+import { handleWebSearchCommand, WEB_SEARCH_COMMAND } from "./command.ts";
 import { enableStoredCredentials } from "./env.ts";
 import { evidenceOwner, evidenceStore } from "./evidence.ts";
 import { clearRetrievalCache } from "./providers/reuse.ts";
@@ -56,8 +56,7 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand(WEB_SEARCH_COMMAND, {
-		description: "Open search settings or show status",
-		getArgumentCompletions: webSearchCompletions,
+		description: "Open search settings",
 		handler: (args, ctx) => handleWebSearchCommand(args, ctx, pi),
 	});
 }

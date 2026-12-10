@@ -104,12 +104,14 @@ export function selectionKeys(keys: PanelKeys) {
   const blocked = [...nav, "escape", ...cancelKeys];
   const openKey = first(["right", "tab", "ctrl+right"], [...blocked, ...confirm]);
   const backKey = first(["left", "shift+tab", "ctrl+left"], [...blocked, ...confirm]);
-  const confirmKey = first([...confirm, "enter", "ctrl+enter"], blocked);
+  // Every usable configured confirm key works; the footer shows the first.
+  const confirmKeys: string[] = confirm.filter(key => !taken(key, blocked));
+  if (!confirmKeys.length) { const fallback = first(["enter", "ctrl+enter"], blocked); if (fallback) confirmKeys.push(fallback); }
   return {
     nav: up.length === 1 && down.length === 1 && norm(up[0]!) === "up" && norm(down[0]!) === "down" ? "↑↓" : `${keyLabel(up[0])}/${keyLabel(down[0])}`,
     matchesUp: (data: string) => keys.matches(data, "tui.select.up"),
     matchesDown: (data: string) => keys.matches(data, "tui.select.down"),
-    confirm: keyLabel(confirmKey), confirms: matcher(confirmKey),
+    confirm: keyLabel(confirmKeys[0]), confirms: (data: string) => confirmKeys.some(key => matcher(key)(data)),
     openLabel: keyLabel(openKey), open: matcher(openKey),
     backLabel: keyLabel(backKey), back: (data: string) => matcher(backKey)(data),
     cancel: keyLabel(cancelKeys[0] ?? "escape"), matchesCancel: cancel,

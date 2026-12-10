@@ -3,24 +3,32 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { resolve, win32 } from "node:path";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { decodeKittyPrintable, isKeyRelease, isKeyRepeat, matchesKey, type Component, type Focusable, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
+import { Input, decodeKittyPrintable, isKeyRelease, isKeyRepeat, matchesKey, type Component, type Focusable, type TUI } from "@earendil-works/pi-tui";
 import { apiKeyRevision, CREDENTIAL_PROVIDER_IDS, CredentialChangedError, credentialRevision, isLiteralApiKey, resolveCredential, removeApiKey, storeApiKey, type CredentialProviderId } from "../env.ts";
-import { applyConfig, applyConfigFix, configureJudgment, resolveSettings, saveSearchSetting } from "../providers/config.ts";
+import { applyConfig, applyConfigFix, configureJudgment, DEFAULT_MAX_RESULTS, MAX_MAX_RESULTS, MIN_MAX_RESULTS, resolveSettings, saveSearchSetting } from "../providers/config.ts";
 import { FileLockBusyError } from "../file-write.ts";
 import { PROVIDER_KINDS, providerFamily, type ProviderFamily, type ProviderKind } from "../providers/types.ts";
 import { accountState, checkApiKey, PROVIDER_AUTH, providerReady } from "./accounts.ts";
 import { listSupportedClassifiers, type ListedClassifier } from "./classifiers.ts";
 import { selectPinnedClassifier } from "../classifier/api.ts";
 import { awaitWithSignal, withTimeout } from "../providers/http.ts";
-import { PICKER_OVERLAY } from "./frame.ts";
+import { PICKER_OVERLAY } from "./control-panel/frame.ts";
+
+// Row actions add a third footer group, which needs ~92 columns (like pi-slate's /prompts).
+const WIDE_OVERLAY = { ...PICKER_OVERLAY, overlayOptions: { ...PICKER_OVERLAY.overlayOptions, width: 96 } } as const;
+import { cycle, hint, moveAction, panelAction, selectionKeys, type FooterHint, type PanelAction, type PanelKeys } from "./control-panel/panel.ts";
 import { providerName } from "./provider-names.ts";
+import { aliases, descriptions, labels } from "./rows.ts";
 import { renderPanel, type Message } from "./panel-view.ts";
 
-export const SEARCH_ROWS = ["enabled", "web", "fallback", "code", "thorough", "results"] as const;
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier"] as const;
+// The default (8) lives in the Custom field, so the presets are only the larger counts.
+const RESULT_PRESETS = [10, 15, 20];
+
+export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
+// The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
+export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled", "status"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
-type PanelKeys = Pick<KeybindingsManager, "matches" | "getKeys">;
 const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
 const choices = { web: providersFor("web"), code: providersFor("code") };
 export const isAccount = (row: string): row is CredentialProviderId => CREDENTIAL_PROVIDER_IDS.some((id) => id === row);
@@ -34,18 +42,36 @@ export type PanelOption = {
 	label: string;
 	provider?: ProviderKind;
 	current?: boolean;
+	/** Included in a fallback chain, without being the primary choice. */
+	checked?: boolean;
+	/** An action row, not a saved value. */
+	action?: boolean;
 	hint?: Message;
 	run: () => void | Promise<void>;
 };
 
-type Action = { key: string; label: string; matches: (data: string) => boolean; run: (data: string) => void | Promise<void> };
+export type PanelActions = {
+	move: FooterHint;
+	confirm: FooterHint;
+	back: FooterHint;
+	open: FooterHint;
+	items: FooterHint[];
+	close: PanelAction;
+	ordered: PanelAction[];
+};
 
 export class WebSearchPanel implements Component, Focusable {
-	focused = false;
 	selected: PanelRow;
 	right = false;
+	/** Highlighted Status line while the Status pane has focus. */
+	statusScroll = 0;
 	editor?: Editor;
+	readonly search = new Input({ prompt: "" });
+	matches: PanelRow[];
+	private focusedPanel = false;
 	private choice?: string;
+	/** Text in the always-visible Results `Custom [ n ]` field. */
+	private customResults?: string;
 	private codeBackups = false;
 	private removal?: { provider: CredentialProviderId; revision: string };
 	private restoreEditor?: (cancel?: boolean) => void;
@@ -65,6 +91,7 @@ export class WebSearchPanel implements Component, Focusable {
 	private ctx: PanelContext;
 	private done: () => void;
 	private check: typeof checkApiKey;
+	private controls: ReturnType<typeof selectionKeys>;
 
 	constructor(
 		current: Awaited<ReturnType<typeof resolveSettings>>,
@@ -78,11 +105,20 @@ export class WebSearchPanel implements Component, Focusable {
 	) {
 		this.current = current; this.tui = tui; this.theme = theme; this.keys = keys;
 		this.ctx = ctx; this.done = done; this.check = check;
+		this.controls = selectionKeys(keys);
+		this.matches = [...PANEL_ROWS];
 		this.selected = focus;
 		this.focusIssue();
 		this.syncClassifierOptions();
 		this.refreshClassifier();
 	}
+
+	get focused(): boolean { return this.focusedPanel; }
+	set focused(value: boolean) {
+		this.focusedPanel = value;
+		this.search.focused = value && !this.right && !this.editor;
+	}
+	invalidate(): void { this.search.invalidate(); }
 
 	get error() { return "error" in this.current ? this.current.error : undefined; }
 	get settings() { return "error" in this.current ? applyConfig(this.current.error.configPath, {}) : this.current; }
@@ -100,6 +136,7 @@ export class WebSearchPanel implements Component, Focusable {
 	get removing() { return this.removal?.provider === this.selected; }
 	get checkingKey() { return this.editor?.kind === "check" || this.editor?.kind === "key" && this.editor.pending; }
 	get backupFamily() { return this.selected === "fallback" ? "web" : this.selected === "code" && this.codeBackups ? "code" : undefined; }
+	get row(): PanelRow | undefined { return this.matches.includes(this.selected) ? this.selected : undefined; }
 
 	private fallbackChoices(family: ProviderFamily) {
 		const chain = this.settings[family];
@@ -151,6 +188,29 @@ export class WebSearchPanel implements Component, Focusable {
 			}
 			this.busy = false;
 		}
+	}
+
+	/** Enter submits a text field even when the host's selection confirm key is printable. */
+	private inputSubmit(data: string) {
+		const bound = this.keys.getKeys("tui.input.submit").filter(Boolean);
+		return bound.length ? this.keys.matches(data, "tui.input.submit") : matchesKey(data, "enter");
+	}
+
+	/** Printable data belongs to a key editor, not to a remapped shortcut. */
+	private isTextInput(data: string) {
+		if (data.includes("\x1b[200~")) return true;
+		const decoded = decodeKittyPrintable(data);
+		if (decoded !== undefined) return /^[^\x00-\x1f\x7f]+$/u.test(decoded);
+		if (data.includes("\x1b")) return /^\x1b\[27;[12];\d{2,3}~$/u.test(data);
+		return /^[^\x00-\x1f\x7f]+$/u.test(data);
+	}
+
+	/** The Custom results field takes digits as soon as it is highlighted; no extra Enter. */
+	private customInput(data: string) {
+		const text = this.customResults ?? "";
+		if (matchesKey(data, "backspace")) this.customResults = text.slice(0, -1);
+		else if (/^\d$/u.test(data) && text.length < 2) this.customResults = text + data;
+		this.message = undefined;
 	}
 
 	private keyInput(data: string, editor: Extract<Editor, { kind: "key" }>) {
@@ -212,16 +272,18 @@ export class WebSearchPanel implements Component, Focusable {
 				const index = chain.fallback.indexOf(id);
 				return { id, provider: id, label: backup ? `${index < 0 ? "–" : index + 1}  ${providerName[id]}` : providerName[id],
 					current: !backup && chain.provider === id,
+					checked: backup ? index >= 0 : undefined,
 					run: () => backup ? this.changeFallback(backup, id, 0)
 						: chain.provider !== id ? this.save(() => saveSearchSetting({ kind: "promote", family, provider: id }), writeFailed) : undefined };
 			}));
-			if (row === "code") options.push({ id: "backups", label: backup ? "Choose primary" : "Edit backups", run: () => {
+			if (row === "code") options.push({ id: "backups", label: backup ? "Choose primary" : "Edit backups", action: true, run: () => {
 				this.codeBackups = !backup;
 				this.choice = undefined;
 				this.message = undefined;
 			} });
 			return options;
 		}
+		if (row === "status") return [];
 		if (row === "enabled" || row === "thorough") {
 			const current = row === "enabled" ? settings.enabled : settings.researchEnabled;
 			const field = row === "enabled" ? "enabled" : "research";
@@ -230,18 +292,35 @@ export class WebSearchPanel implements Component, Focusable {
 				run: () => current !== value ? this.save(() => saveSearchSetting({ kind: "set", field, value }), writeFailed) : undefined,
 			}));
 		}
-		if (row === "results") return Array.from({ length: 20 }, (_, i) => ({
-			id: String(i + 1), label: String(i + 1), current: settings.maxResults === i + 1,
-			run: () => settings.maxResults !== i + 1 ? this.save(() => saveSearchSetting({ kind: "set", field: "maxResults", value: i + 1 }), writeFailed) : undefined,
-		}));
+		if (row === "results") {
+			const saveResults = (value: number) => settings.maxResults !== value
+				? this.save(() => saveSearchSetting({ kind: "set", field: "maxResults", value }), writeFailed) : undefined;
+			const presets = RESULT_PRESETS.map((value) => ({
+				id: String(value), label: String(value),
+				current: settings.maxResults === value, run: () => saveResults(value),
+			}));
+			const custom = !RESULT_PRESETS.includes(settings.maxResults);
+			this.customResults ??= custom ? String(settings.maxResults) : String(DEFAULT_MAX_RESULTS);
+			return [...presets, {
+				id: "custom", label: `Custom  [ ${this.customResults.padEnd(2)} ]`, current: custom,
+				run: () => {
+					const value = Number(this.customResults);
+					if (!/^\d+$/u.test(this.customResults ?? "") || value < MIN_MAX_RESULTS || value > MAX_MAX_RESULTS) {
+						this.message = { tone: "error", text: `✕ Enter a number from ${MIN_MAX_RESULTS} to ${MAX_MAX_RESULTS}.` };
+						return;
+					}
+					return saveResults(value);
+				},
+			}];
+		}
 		if (isAccount(row)) {
 			const state = accountState(row);
 			if (!state.editable) return [];
-			return [{ id: "key", label: state.stored === "literal" ? "Replace key" : "Add key", run: () => {
+			return [{ id: "key", label: state.stored === "literal" ? "Replace key" : "Add key", action: true, run: () => {
 				this.editor = { kind: "key", value: "", revision: credentialRevision(row), controller: new AbortController() };
 				this.message = undefined;
-			} }, ...(state.stored === "literal" || this.removing ? [{ id: "remove", label: this.removing ? "Confirm removal" : "Remove key", run: () => this.removeKey(row) }] : []),
-			...(state.source === "auth" ? [{ id: "check", label: "Check key", run: () => this.checkSavedKey(row) }] : [])];
+			} }, ...(state.stored === "literal" || this.removing ? [{ id: "remove", label: this.removing ? "Confirm removal" : "Remove key", action: true, run: () => this.removeKey(row) }] : []),
+			...(state.source === "auth" ? [{ id: "check", label: "Check key", action: true, run: () => this.checkSavedKey(row) }] : [])];
 		}
 		const models = this.classifier?.models;
 		if (!models) return [];
@@ -253,10 +332,8 @@ export class WebSearchPanel implements Component, Focusable {
 				return { id, label: id, current: this.pin === id, hint, run: () => this.save(() => configureJudgment(model), writeFailed) };
 			})];
 		if (!settings.researchEnabled && settings.classifier.enabled && this.pin) options.push({
-			id: "multi-source", label: "▲ Turn on Multi-source to use it", run: () => {
-				this.leaveRight();
-				this.selectRow("thorough");
-				this.right = true;
+			id: "multi-source", label: "▲ Turn on Multi-source to use it", action: true, run: () => {
+				this.jumpTo("thorough");
 				this.choice = "true";
 			},
 		});
@@ -270,14 +347,35 @@ export class WebSearchPanel implements Component, Focusable {
 	private leaveRight() {
 		this.closeEditor();
 		this.right = false;
+		this.statusScroll = 0;
+		// An unsaved Custom draft must not look saved once the pane closes.
+		this.customResults = undefined;
+	}
+
+	/** Follow a link to another setting; clear the search so the destination is always listed. */
+	private jumpTo(row: PanelRow) {
+		this.leaveRight();
+		if (this.search.getValue()) { this.search.setValue(""); this.filterRows(); }
+		this.selectRow(row);
+		this.right = true;
 	}
 
 	private selectRow(row: PanelRow) {
 		this.closeEditor();
 		this.selected = row;
 		this.choice = undefined;
+		this.customResults = undefined;
 		this.codeBackups = false;
 		this.syncClassifierOptions();
+	}
+
+	private filterRows() {
+		const query = this.search.getValue().trim().toLowerCase();
+		this.matches = PANEL_ROWS.filter((row) => [labels[row], descriptions[row], aliases[row]]
+			.some((text) => text?.toLowerCase().includes(query)));
+		const next = this.matches[0];
+		if (next && next !== this.selected) this.selectRow(next);
+		else if (next) this.syncClassifierOptions();
 	}
 
 	private async removeKey(row: CredentialProviderId) {
@@ -312,67 +410,112 @@ export class WebSearchPanel implements Component, Focusable {
 	}
 
 	/** One action table drives both input dispatch and the footer. */
-	actions(): Action[] {
-		const row = this.selected;
+	actions(): PanelActions {
+		const row = this.row;
 		const editor = this.editor;
-		const make = (key: string, label: string, matches: Action["matches"], run: Action["run"]): Action => ({ key, label, matches, run });
-		const bound = (data: string, action: "up" | "down" | "confirm" | "cancel") => this.keys.matches(data, `tui.select.${action}`);
-		const keyLabel = (action: "up" | "down" | "confirm" | "cancel", fallback: string) => this.keys.getKeys(`tui.select.${action}`)
-			.filter((key) => key !== "ctrl+c").map((key) => ({ escape: "Esc", enter: "Enter", up: "↑", down: "↓" })[key as string] ?? key).join("/") || fallback;
-		const cancel = (data: string) => matchesKey(data, "escape") || bound(data, "cancel");
-		const confirm = (data: string) => matchesKey(data, "enter") || bound(data, "confirm");
-		const move = (run: (step: number) => void) => make(keyLabel("up", "↑") + keyLabel("down", "↓"), "Move",
-			(data) => bound(data, "up") || bound(data, "down"), (data) => run(bound(data, "up") ? -1 : 1));
-		const close = make(keyLabel("cancel", "Esc"), "Close", cancel, () => this.finish());
-		const back = make("←", "Back", (data) => matchesKey(data, "left") || cancel(data), () => this.leaveRight());
-		if ((editor?.kind === "key" || editor?.kind === "check") && isAccount(row)) {
-			const cancelEdit = make("Esc", "Back", (data) => matchesKey(data, "escape"), () => this.closeEditor());
-			return editor.kind === "check" || editor.pending ? [cancelEdit]
-				: [make("Enter", "Check & save", (data) => matchesKey(data, "enter"), () => this.submitKey(row, editor)), cancelEdit];
-		}
+		const editorKey = editor?.kind === "key";
+		const editorCheck = editor?.kind === "check";
 		const error = this.error;
-		if (error) {
-			const fix = error.issue?.fix;
-			return [...(fix ? [make(keyLabel("confirm", "Enter"), "Apply fix", confirm, () => this.save(() => applyConfigFix(error.configPath, fix), "Couldn't apply the fix. Check the file and permissions."))] : []),
-				make("O", "Open file", (data) => letter(data, "o"), () => this.openFile(error.configPath, error.issue?.line)), close];
-		}
-		if (!this.right) return [move((step) => {
-			this.selectRow(PANEL_ROWS[cycle(PANEL_ROWS.indexOf(row), step, PANEL_ROWS.length)]);
-		}), make("→", "Open", (data) => matchesKey(data, "right") || confirm(data), () => {
+		const options = error ? [] : this.options();
+		const active = this.selectedOption(options);
+		const visible = this.matches;
+		const text = (data: string) => this.isTextInput(data);
+		const c = this.controls;
+
+		const close = panelAction(c.cancel, "Close", 4,
+			(data) => c.matchesCancel(data) && (!editorKey || !text(data)), () => {
+				if (editorKey || editorCheck) this.closeEditor();
+				else if (this.right) this.leaveRight();
+				else this.finish();
+			});
+
+		const move = moveAction(c, 0, (step) => {
+			if (editorKey || editorCheck || error) return;
+			if (this.right && row === "status") {
+				this.statusScroll = Math.max(0, this.statusScroll + step);
+				return;
+			}
+			if (this.right) {
+				if (!options.length) return;
+				this.removal = undefined;
+				this.message = undefined;
+				const index = active ? options.indexOf(active) : 0;
+				this.choice = options[cycle(index, step, options.length)]!.id;
+			} else {
+				if (!visible.length) return;
+				const index = row ? visible.indexOf(row) : 0;
+				this.selectRow(visible[cycle(index, step, visible.length)]!);
+			}
+		}, this.right && row !== "status" ? "Choose" : "Move");
+
+		const activate = () => {
 			this.right = true;
 			this.message = undefined;
 			if (row === "classifier") return this.classifier?.load;
-		}), close];
+		};
+		const open = panelAction(c.openLabel, "Edit", 3,
+			(data) => !error && !this.right && !editor && !!row && c.open(data), activate);
 
-		const options = this.options();
-		const active = this.selectedOption(options);
-		if (!active) return [back];
-		const backup = this.backupFamily;
-		const provider = active.provider;
-		const fallback = backup ? [...new Set(this.settings[backup].fallback.filter((id) => id !== this.settings[backup].provider))] : [];
-		const index = provider ? fallback.indexOf(provider) : -1;
-		const reorderUp = index > 0, reorderDown = index >= 0 && index < fallback.length - 1;
-		return [
-			...(options.length > 1 ? [move((step) => {
-				this.removal = undefined;
-				this.message = undefined;
-				this.choice = options[cycle(options.indexOf(active), step, options.length)].id;
-			})] : []),
-			make(backup ? "Space" : keyLabel("confirm", "Enter"), this.removing ? "Confirm" : backup && provider
-				? this.settings[backup].fallback.includes(provider) ? "Remove" : "Include" : "Choose", (data) => confirm(data) || matchesKey(data, "space"), () => {
-				this.choice = active.id;
-				return active.run();
-			}),
-			...(backup && provider && (reorderUp || reorderDown) ? [make(`Shift ${reorderUp ? "↑" : ""}${reorderDown ? "↓" : ""}`, "Reorder",
-				(data) => reorderUp && matchesKey(data, "shift+up") || reorderDown && matchesKey(data, "shift+down"),
-				(data) => this.changeFallback(backup, provider, matchesKey(data, "shift+up") ? -1 : 1))] : []),
-			...(provider && isAccount(provider) && !providerReady(provider) ? [make("A", "Accounts", (data) => letter(data, "a"), () => {
-				this.leaveRight();
-				this.selectRow(provider);
-				this.right = true;
-			})] : []),
-			back,
-		];
+		const runConfirm = () => {
+			if (editorKey) return editor.pending ? undefined : this.submitKey(row as CredentialProviderId, editor);
+			if (editorCheck) return;
+			if (error) {
+				const fix = error.issue?.fix;
+				return fix ? this.save(() => applyConfigFix(error.configPath, fix), "Couldn't apply the fix. Check the file and permissions.") : undefined;
+			}
+			if (!this.right) return activate();
+			if (!active) return;
+			this.choice = active.id;
+			return active.run();
+		};
+		const confirmLabel = error ? "Apply fix" : editorKey ? "Save" : this.right
+			? active?.action && (active.id === "backups" || active.id === "multi-source") ? "Open" : "Save"
+			: "Open";
+		const confirm = panelAction(c.confirm, confirmLabel, 1,
+			(data) => editorKey
+				? (c.confirms(data) && !text(data)) || this.inputSubmit(data)
+				: editorCheck ? false : c.confirms(data) || this.right && matchesKey(data, "space"),
+			runConfirm);
+
+		const back = panelAction(c.backLabel, "Back", 2,
+			(data) => (c.back(data) || editorKey && c.matchesCancel(data)) && (!editorKey || !text(data)), () => {
+				if (editorKey || editorCheck) this.closeEditor();
+				else this.leaveRight();
+			});
+
+		const items: FooterHint[] = [];
+		if (error) {
+			items.push(hint(panelAction("o", "Open file", 5, (data) => letter(data, "o"),
+				() => this.openFile(error.configPath, error.issue?.line))));
+		} else if (!editor && !error) {
+			if (this.backupFamily && active?.provider) {
+				const family = this.backupFamily;
+				const chain = this.settings[family];
+				const fallback = [...new Set(chain.fallback.filter((id) => id !== chain.provider))];
+				const index = fallback.indexOf(active.provider);
+				const up = index > 0, down = index >= 0 && index < fallback.length - 1;
+				if (up || down) items.push(hint(panelAction("Shift ↑↓", "Reorder", 5,
+					(data) => up && matchesKey(data, "shift+up") || down && matchesKey(data, "shift+down"),
+					(data) => this.changeFallback(family, active.provider!, matchesKey(data, "shift+up") ? -1 : 1), true), this.right));
+			}
+			const provider = active?.provider;
+			if (provider && isAccount(provider) && !providerReady(provider)) items.push(hint(panelAction("a", "Accounts", 6,
+				(data) => letter(data, "a"), () => this.jumpTo(provider)), this.right));
+		}
+
+		const moveActive = !editor && !error && (this.right ? options.length > 1 || row === "status" : visible.length > 1);
+		const confirmActive = error ? !!error.issue?.fix : editorKey ? !editor.pending : editorCheck ? false
+			: this.right ? !!active : !!row && row !== "status";
+		const backActive = !error && (!!editor || this.right);
+		// Status opens only to scroll; it has nothing to save.
+		const openActive = !error && !this.right && !editor && !!row;
+		const moveHint = hint(move, moveActive), confirmHint = hint(confirm, confirmActive), backHint = hint(back, backActive), openHint = hint(open, openActive);
+		return {
+			move: moveHint, confirm: confirmHint, back: backHint,
+			open: openHint, items, close,
+			ordered: [hint(close), moveHint, confirmHint, backHint, openHint, ...items]
+				.filter(({ active }) => active).map(({ action }) => action),
+		};
 	}
 
 	async handleInput(data: string): Promise<void> {
@@ -384,13 +527,25 @@ export class WebSearchPanel implements Component, Focusable {
 		if (this.busy) return;
 		const editor = this.editor;
 		try {
-			const action = this.actions().find((candidate) => candidate.matches(data));
-			if (action) { if (!repeat) await action.run(data); }
+			const actions = this.actions();
+			const action = (editor?.kind === "key"
+				? [hint(actions.close), actions.confirm, actions.back].filter(({ active }) => active).map(({ action }) => action)
+				: actions.ordered).find((candidate) => candidate.matches(data));
+			if (action) { if (!repeat || action.repeatable) await action.run(data); }
 			else if (editor?.kind === "key") this.keyInput(data, editor);
+			else if (this.right && this.row === "results" && (this.choice ?? (RESULT_PRESETS.includes(this.settings.maxResults) ? "" : "custom")) === "custom") this.customInput(data);
 			else if (this.removing) this.removal = undefined;
+			else if (!this.right && !this.error) {
+				const before = this.search.getValue();
+				this.search.handleInput(data);
+				if (before !== this.search.getValue()) this.filterRows();
+			}
 		} catch {
 			if (!editor || this.editor === editor) this.message = { tone: "error", text: "✕ Couldn't update search settings. Reopen /web-search and try again." };
-		} finally { if (!this.closed) this.tui.requestRender(); }
+		} finally {
+			this.focused = this.focusedPanel;
+			if (!this.closed) this.tui.requestRender();
+		}
 	}
 
 	private refreshClassifier() {
@@ -470,7 +625,6 @@ export class WebSearchPanel implements Component, Focusable {
 	}
 
 	render(width: number): string[] { return renderPanel(this, this.theme(), width, this.tui.terminal.rows); }
-	invalidate() {}
 }
 
 /** Split a quoted editor command into arguments without invoking a shell. */
@@ -488,8 +642,7 @@ export function editorInvocation(configured: string | undefined, path: string, l
 	return [executable, ...args, windows ? win32.resolve(path) : resolve(path)];
 }
 
-const letter = (data: string, key: "o" | "a") => matchesKey(data, key) || matchesKey(data, `shift+${key}`);
-const cycle = (index: number, step: number, total: number) => (index + step + total) % total;
+const letter = (data: string, key: "a" | "o") => matchesKey(data, key) || matchesKey(data, `shift+${key}`);
 
 export async function openWebSearchPanel(ctx: PanelContext, focus: PanelRow) {
 	const resolved = await resolveSettings();
@@ -502,6 +655,6 @@ export async function openWebSearchPanel(ctx: PanelContext, focus: PanelRow) {
 			panel = new WebSearchPanel(resolved, focus, tui, () => ctx.ui.theme, keys, ctx, done);
 			if (ctx.signal?.aborted) panel.finish();
 			return panel;
-		}, PICKER_OVERLAY);
+		}, WIDE_OVERLAY);
 	} finally { ctx.signal?.removeEventListener("abort", close); }
 }

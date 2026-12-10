@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { CREDENTIAL_ENV_ALIASES, disableStoredCredentials, enableStoredCredentials, removeApiKey, storeApiKey } from "../src/env.ts";
 import { resolveSettings, saveSearchSetting, type SearchSettingEdit } from "../src/providers/config.ts";
 import { checkApiKey, type KeyCheck } from "../src/ui/accounts.ts";
@@ -13,7 +13,7 @@ import { parallelHttp } from "./fixtures/parallel-http.ts";
 import { withFileLock } from "../src/file-write.ts";
 
 const [up, down, right, enter, esc, del, left] = ["\x1b[A", "\x1b[B", "\x1b[C", "\r", "\x1b", "\x1b[3~", "\x1b[D"];
-const screen = (panel: WebSearchPanel, width = 88) => panel.render(width).join("\n");
+const screen = (panel: WebSearchPanel, width = 96) => panel.render(width).join("\n");
 const press = async (panel: WebSearchPanel, ...keys: string[]) => { for (const key of keys) await panel.handleInput(key); };
 async function isolated(run: (env: { auth: string; config: string; make: typeof make }) => Promise<void>) {
 	const dir = await mkdtemp(join(tmpdir(), "pi web search panel-"));
@@ -33,7 +33,7 @@ async function isolated(run: (env: { auth: string; config: string; make: typeof 
 
 async function make(row: PanelRow, opts: {
 	check?: ConstructorParameters<typeof WebSearchPanel>[7]; registry?: PanelContext["modelRegistry"];
-	keys?: ReturnType<typeof bindings>; rows?: number; done?: () => void;
+	keys?: ConstructorParameters<typeof WebSearchPanel>[4]; rows?: number; done?: () => void;
 	tui?: typeof terminal;
 } = {}) {
 	const base = opts.tui ?? terminal;
@@ -44,8 +44,8 @@ async function make(row: PanelRow, opts: {
 test("panel uses host keybindings, skips section headers, and fits narrow and tiny terminals", () => isolated(async ({ make }) => {
 	let closed = 0;
 	const panel = await make("results", { keys: bindings({ "tui.select.down": "j", "tui.select.up": "k", "tui.select.cancel": "q" }), done: () => closed++ });
-	assert.match(screen(panel), /Settings 6\/12/);
-	assert.match(screen(panel), /── Search.*\n.*› Results.*8/s);
+	assert.match(screen(panel), /── Search[\s\S]*› Results/);
+	assert.match(screen(panel), /● Custom\s+\[ 8/);
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
@@ -55,8 +55,62 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	const tiny = await make("thorough", { rows: 8 });
 	assert.ok(tiny.render(35).length <= 6);
-	assert.match(screen(tiny, 35), /Multi-source · .*Off/);
+	assert.match(screen(tiny, 35), /Multi-source/);
 	await panel.handleInput("q");
+	assert.equal(closed, 1);
+}));
+
+test("Search filters labels, details and aliases without running letter actions", () => isolated(async ({ auth, make }) => {
+	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" } }));
+	const panel = await make("enabled");
+	assert.match(screen(panel), /│ Search\s+/);
+	for (const key of ["r", "a", "n", "k"]) await panel.handleInput(key);
+	assert.equal(panel.search.getValue(), "rank");
+	assert.match(screen(panel), /› Classifier/);
+	assert.match(screen(panel), /── Ranking/);
+	const account = await make("exa");
+	await account.handleInput("a");
+	assert.equal(account.search.getValue(), "a");
+	assert.equal(account.right, false);
+	assert.equal(account.editor, undefined);
+	assert.notEqual(account.selected, "exa");
+}));
+
+test("footer columns stay fixed between list and account edit focus", () => isolated(async ({ auth, make }) => {
+	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" } }));
+	const panel = await make("exa");
+	const footer = () => screen(panel).split("\n").at(-3)!;
+	const columns = (line: string) => ["Enter", "Back", "Edit", "Esc"].map((key) => line.indexOf(key));
+	const before = footer();
+	await panel.handleInput(right);
+	const after = footer();
+	assert.match(after, /Choose/);
+	assert.deepEqual(columns(after), columns(before));
+}));
+
+test("remapped select keys drive open and back, and cancel closes first", () => isolated(async ({ make }) => {
+	let closed = 0;
+	const panel = await make("enabled", {
+		keys: bindings({ "tui.select.up": "left", "tui.select.down": "right", "tui.select.confirm": "j", "tui.select.cancel": "q" }),
+		done: () => closed++,
+	});
+	const footer = () => screen(panel).split("\n").at(-3)!;
+	assert.match(footer(), /Tab\s+Edit/);
+	await panel.handleInput("\t");
+	assert.match(footer(), /Shift\+Tab\s+Back/);
+	await panel.handleInput("\x1b[Z");
+	assert.doesNotMatch(footer(), /Choose/);
+	await panel.handleInput("q");
+	assert.equal(closed, 1);
+}));
+
+test("a remapped cancel key wins over confirm", () => isolated(async ({ make }) => {
+	let closed = 0;
+	const panel = await make("enabled", {
+		keys: bindings({ "tui.select.cancel": "enter", "tui.select.confirm": "ctrl+y" }),
+		done: () => closed++,
+	});
+	await panel.handleInput(enter);
 	assert.equal(closed, 1);
 }));
 
@@ -65,13 +119,13 @@ test("the first setting toggles search without changing other settings or creden
 	await writeFile(config, JSON.stringify(original));
 	const authBefore = await readFile(auth, "utf8");
 	const panel = await make("enabled");
-	assert.match(screen(panel), /Settings 1\/12/);
-	assert.match(screen(panel), /› Search tool\s+On/);
+	assert.match(screen(panel), /› Search tool/);
+	assert.match(screen(panel), /● On/);
 	await press(panel, right, down, enter, left);
-	assert.match(screen(panel), /› Search tool\s+Off/);
+	assert.match(screen(panel), /● Off/);
 	assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { ...original, enabled: false });
 	await press(panel, right, up, enter, left);
-	assert.match(screen(panel), /› Search tool\s+On/);
+	assert.match(screen(panel), /● On/);
 	assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { ...original, enabled: true });
 	assert.equal(await readFile(auth, "utf8"), authBefore);
 }));
@@ -81,9 +135,9 @@ test("two-pane navigation saves choices only on selection, including backup orde
 	const panel = await make("web");
 	await panel.handleInput(right);
 	await assert.rejects(readFile(config), { code: "ENOENT" });
-	assert.match(screen(panel), /│\s+› Exa\s+current/);
-	assert.doesNotMatch(screen(panel), /› Web search/);
-	assert.match(screen(panel), /↑↓ Move · Enter Choose · ← Back/);
+	assert.match(screen(panel), /│\s+› Exa/);
+	assert.match(screen(panel), /│ › Main Search Provider\s+│/);
+	assert.match(screen(panel), /↑↓\s+Choose\s+Enter\s+Save\s+·\s+←\s+Back/);
 	await press(panel, down, enter);
 	assert.deepEqual((await saved()).web, { provider: "parallel", fallback: ["exa"] });
 	await press(panel, left, down, right, down, " ");
@@ -103,7 +157,7 @@ test("two-pane navigation saves choices only on selection, including backup orde
 	assert.equal((await saved()).maxResults, undefined);
 	await code.handleInput(enter);
 	assert.equal((await saved()).research.enabled, true);
-	assert.equal((await saved()).maxResults, 9);
+	assert.equal((await saved()).maxResults, 10);
 	assert.match(screen(code), /✓ Saved — applies to the next search/);
 }));
 
@@ -160,7 +214,7 @@ test("classifier picker preserves Multi-source and links to the toggle", () => i
 	assert.match(screen(panel), /Multi-source/);
 	await panel.handleInput(" ");
 	assert.equal((await saved()).research.enabled, true);
-	await press(panel, left, up, up, up, up, up, right, up, up, enter);
+	await press(panel, left, up, up, up, up, up, up, right, up, up, enter);
 	assert.equal((await saved()).classifier.enabled, false);
 	assert.equal((await saved()).research.enabled, true);
 }));
@@ -179,7 +233,6 @@ test("malformed config only changes after explicit confirmation of a single prop
 	await writeFile(config, '{\n    "timeoutMs":\n}');
 	const invalid = await make("web");
 	assert.match(screen(invalid), /web-search\.json: invalid JSON/);
-	assert.doesNotMatch(screen(invalid), /Apply fix/);
 	await invalid.handleInput(enter);
 	assert.equal(await readFile(config, "utf8"), '{\n    "timeoutMs":\n}');
 }));
@@ -363,7 +416,7 @@ test("panel promotions and fallback edits preserve a second writer's changes", (
 	await saveSearchSetting({ kind: "include", family: "web", provider: "brave" });
 	const ordering = await make("fallback");
 	await ordering.handleInput(enter);
-	assert.match(screen(ordering), /Shift ↓ Reorder/);
+	assert.match(screen(ordering), /Shift ↑↓\s+Reorder/);
 	await saveSearchSetting({ kind: "remove", family: "web", provider: "brave" });
 	await ordering.handleInput("\x1b[1;2B");
 	assert.deepEqual(JSON.parse(await readFile(config, "utf8")).web.fallback, ["parallel"]);
@@ -532,37 +585,33 @@ test("ranking readiness checks the exact pin on load and after changing it", () 
 	await panel.handleInput(enter);
 	assert.equal(JSON.parse(await readFile(config, "utf8")).classifier.model, "jev-ready");
 	await new Promise<void>((done) => setImmediate(done));
-	assert.match(screen(panel), /● Ready/);
+	assert.match(screen(panel), /\bReady\b/);
 }));
 
-test("grouped provider options leave keyless rows quiet and align keyed status glyphs", () => isolated(async ({ auth, make }) => {
+test("grouped provider options leave keyless rows quiet and show keyed status in one column", () => isolated(async ({ auth, make }) => {
 	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" }, parallel: { type: "api_key", key: "saved-parallel" } }));
 	const panel = await make("web");
 	const rows = () => panel.render(100);
-	const column = (line: string, marker: string) => {
-		const index = line.indexOf(marker);
-		assert.ok(index >= 0, `Missing ${marker} in ${line}`);
-		return visibleWidth(line.slice(0, index));
-	};
-	const leftRow = (id: string) => rows().find((line) => new RegExp(`^│\\s+${id}\\s+(?:●|○)`).test(line))!;
-	const cols = ["Exa", "Parallel", "GitHub", "Brave"].map((id) => column(leftRow(id), id === "Exa" || id === "Parallel" ? "●" : "○"));
-	assert.equal(new Set(cols).size, 1);
-	assert.match(screen(panel), /↑↓ Move · → Open · Esc Close/);
-	assert.match(screen(panel), /› Web search/);
+	const left = () => rows().map((line) => line.split("│")[1] ?? "").join("\n");
+	// Labels only on the left; no values, status or counts.
+	assert.match(left(), /Exa[ \t]*\n/);
+	assert.doesNotMatch(left(), /●|○|Connected|No key|Parallel\s+Parallel/);
+	assert.match(screen(panel), /↑↓\s+Move.*Enter\s+Open.*←\s+Back.*→\s+Edit.*Esc\s+Close/);
+	assert.match(screen(panel), /› Main Search Provider/);
 
 	await panel.handleInput(right);
-	const pane = () => rows().map((line) => line.split("│")[2] ?? "");
-	assert.match(pane().join("\n"), /── Keyless.*\n.*› Exa.*current.*\n.*Parallel.*\n.*── Needs a key.*\n.*Brave.*○ No key/s);
-	assert.doesNotMatch(pane().find((line) => line.includes("Parallel"))!, /●|○|works without a key/i);
-	assert.equal(column(pane().find((line) => line.includes("› Exa"))!, "Exa"), column(pane().find((line) => line.includes("● Ready"))!, "●"));
+	const pane = () => rows().map((line) => line.split("│")[2] ?? "").join("\n");
+	assert.match(pane(), /── Keyless[\s\S]*› Exa[\s\S]*Parallel[\s\S]*── Needs a key[\s\S]*Brave\s+No key/);
+	assert.doesNotMatch(pane().split("\n").find((line) => line.includes("Parallel"))!, /●|○|works without a key/i);
+	assert.doesNotMatch(pane(), /Ready/);
 	await press(panel, down, down);
-	assert.match(pane().join("\n"), /› Brave.*○ No key/);
-	assert.doesNotMatch(pane().join("\n"), /› ──/);
+	assert.match(pane(), /› Brave.*No key/);
+	assert.doesNotMatch(pane(), /› ──/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) {
 		assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	}
 	await panel.handleInput(esc);
-	assert.match(screen(panel), /› Web search/);
+	assert.match(screen(panel), /› Main Search Provider/);
 }));
 
 test("Check key checks the saved literal without changing it, and Escape ignores late results", () => isolated(async ({ auth, make }) => {
@@ -638,41 +687,38 @@ test("focus changes do not move content in any right pane, including classifier 
 	const models = [{ provider: "test", id: "jev" }];
 	const registry = { getModelsOfType: () => models, getAvailableOfType: async () => models, findOfType: () => models[0] } as unknown as PanelContext["modelRegistry"];
 	const pane = (panel: WebSearchPanel) => panel.render(100).map((line) => line.split("│")[2] ?? "").join("\n");
+	// ●/○ become the right-pane cursor; nothing else moves.
+	const content = (text: string) => text.split("\n").map((line) => line.replace(/^[\s●○›]+/u, "").trimEnd()).join("\n");
 	for (const row of ["web", "fallback", "code", "thorough", "results", "exa", "parallel", "github", "brave", "classifier"] as const) {
 		const panel = await make(row, { rows: 30, registry });
 		await new Promise<void>((done) => setImmediate(done));
 		const before = pane(panel);
 		await panel.handleInput(right);
 		const after = pane(panel);
-		assert.match(after, /›/u, row);
-		assert.equal(after.replace("›", " "), before, row);
-		if (row === "web" || row === "classifier") {
-			const option = after.split("\n").find((line) => line.includes(row === "web" ? "› Exa" : "› test/jev"))!;
-			const status = after.split("\n").find((line) => line.includes("● Ready"))!;
-			assert.equal(visibleWidth(option.slice(0, option.indexOf("›"))) + 2, visibleWidth(status.slice(0, status.indexOf("●"))));
-		}
+		if (panel.options().length) assert.match(after, /›/u, row);
+		assert.equal(content(after), content(before), row);
 		await panel.handleInput(left);
 		assert.equal(pane(panel), before, row);
 	}
 	const tiny = await make("exa", { rows: 6 });
 	await tiny.handleInput(right);
-	assert.match(screen(tiny, 50), /› Read-only/);
+	assert.match(screen(tiny, 50), /Read-only/);
 	assert.doesNotMatch(screen(tiny, 50), /Choose/);
 	const single = await make("web", { rows: 3 });
-	assert.match(screen(single, 50), /› Web search/);
+	assert.match(screen(single, 50), /› Main Search Provider/);
 	await single.handleInput(down);
-	assert.match(screen(single, 50), /› Backup/);
+	assert.match(screen(single, 50), /› Backup Search Provider\(s\)/);
 }));
 
 test("the current GitHub option keeps its status and marker in narrow and wide layouts", () => isolated(async ({ auth, config, make }) => {
 	await writeFile(config, '{"code":{"provider":"github"}}');
-	for (const [key, status] of [[undefined, "○ No key"], ["fixture-github", "● Connected"]] as const) {
+	for (const [key, status] of [[undefined, "No key"], ["fixture-github", "Connected"]] as const) {
 		await writeFile(auth, JSON.stringify(key ? { github: { type: "api_key", key } } : {}));
 		for (const [width, rows] of [[100, 30], [70, 20], [50, 6]]) {
 			const panel = await make("code", { rows });
 			await panel.handleInput(right);
-			assert.match(screen(panel, width), new RegExp(`› GitHub\\s+${status}\\s+current`, "u"), `${width}×${rows}`);
-			assert.doesNotMatch(screen(panel, width), /fixture-github/);
+			assert.match(screen(panel, width), new RegExp(`› GitHub\\s+${status}`, "u"), `${width}×${rows}`);
+			assert.doesNotMatch(screen(panel, width), /current|fixture-github/);
 		}
 	}
 }));
@@ -687,4 +733,75 @@ test("held keys repeat in the key editor while repeated commands stay blocked", 
 	assert.deepEqual(checked, []);
 	await panel.handleInput(enter);
 	assert.deepEqual(checked, ["aa"]);
+}));
+
+test("Results offers presets and a Custom field that validates in place", () => isolated(async ({ config, make }) => {
+	await writeFile(config, JSON.stringify({ maxResults: 6 }));
+	const panel = await make("results");
+	await press(panel, right);
+	assert.match(screen(panel), /10[\s\S]*15[\s\S]*20[\s\S]*Custom\s+\[ 6\s*\]/);
+	assert.doesNotMatch(screen(panel), /^│.*│ +13 /mu);
+	await press(panel, "\x7f", "4", "4", enter);
+	assert.match(screen(panel), /Enter a number from 1 to 20/);
+	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 6);
+	await press(panel, "\x7f", "\x7f", "1", "2", enter);
+	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 12);
+	await press(panel, down, enter);
+	assert.equal(JSON.parse(await readFile(config, "utf8")).maxResults, 10);
+}));
+
+test("following a link clears the search so the destination is shown", () => isolated(async ({ make }) => {
+	const panel = await make("web");
+	await press(panel, "b", "a", "c", "k");
+	assert.match(screen(panel), /› Backup Search Provider/);
+	await press(panel, right);
+	for (let i = 0; i < 8 && !/› (\S\s+)?Brave/.test(screen(panel)); i++) await panel.handleInput(down);
+	assert.match(screen(panel), /› (\S\s+)?Brave/);
+	await panel.handleInput("a");
+	assert.equal(panel.search.getValue(), "");
+	assert.match(screen(panel), /│ › Brave\s/);
+	assert.doesNotMatch(screen(panel), /Try another search/);
+}));
+
+test("every configured confirm key opens and saves", () => isolated(async ({ config, make }) => {
+	await writeFile(config, JSON.stringify({ research: { enabled: false } }));
+	const keys = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": ["f6", "f7"] });
+	const panel = await make("thorough", { keys });
+	await press(panel, "\x1b[18~", down, "\x1b[18~");
+	assert.equal(JSON.parse(await readFile(config, "utf8")).research.enabled, true);
+}));
+
+test("an unsaved Custom results draft is dropped on Back", () => isolated(async ({ make }) => {
+	const panel = await make("results");
+	await press(panel, right, up, "\x7f", "1", "2", left);
+	assert.match(screen(panel), /Custom\s+\[ 8\s*\]/);
+}));
+
+test("a short terminal keeps the selected account action visible", () => isolated(async ({ auth, make }) => {
+	await writeFile(auth, JSON.stringify({ exa: { type: "api_key", key: "saved-exa" } }));
+	const panel = await make("exa", { rows: 7 });
+	await press(panel, right);
+	assert.match(screen(panel, 60), /› Replace key/);
+}));
+
+test("Status sits below the Search tool switch and is read-only", () => isolated(async ({ config, make }) => {
+	const panel = await make("status");
+	const view = screen(panel);
+	assert.match(view, /── Tool[\s\S]*Search tool[\s\S]*› Status/);
+	assert.match(view, /── Search[\s\S]*Main Search Provider\s+Exa/);
+	assert.match(view, /── Accounts[\s\S]*Brave\s+No key/);
+	await press(panel, enter);
+	assert.equal(panel.right, false);
+	// → moves the cursor into the summary like any other pane; nothing is saved.
+	const short = await make("status", { rows: 18 });
+	await press(short, right);
+	assert.match(screen(short), /│ › Main Search Provider/);
+	for (let i = 0; i < 12; i++) await short.handleInput(down);
+	assert.match(screen(short), /› Search tool\s+On/);
+	await press(short, enter, left);
+	assert.equal(short.right, false);
+	await assert.rejects(readFile(config, "utf8"));
+	const searched = await make("web");
+	await press(searched, "s", "t", "a", "t", "u", "s");
+	assert.match(screen(searched), /› Status/);
 }));

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Support Pi 1.9 (#239).
+- Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)
+- Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).
+- Bug Fix: Exa citations breaking on responses with Windows line endings (#239).
+- Security dependency bump: `undici` (#239).
 
 ## 0.5.0
 
