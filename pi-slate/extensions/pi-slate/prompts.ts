@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { parseFrontmatter, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, parseFrontmatter, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Input, isKeyRelease, isKeyRepeat, matchesKey, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
 import { cycle, focusRow, footerHints, moveAction, panelAction, priorityLines, selectionKeys } from "./panel-focus.ts";
-import { compactPicker, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, viewport } from "./picker-frame.ts";
+import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, viewport } from "./picker-frame.ts";
+import { openExternalArgs } from "./bug.ts";
 import { shortcutLabel } from "./shortcuts.ts";
 
 type Prompt = {
@@ -12,18 +13,30 @@ type Prompt = {
   name?: string;
   description?: string;
   content: string;
+  path: string;
 };
+
+type PromptChoice = { action: "insert" | "open" | "copy"; prompt: Prompt };
+
+function openPromptArgs(path: string) {
+  if (process.platform !== "win32") return openExternalArgs(path);
+  // Do not interpolate file paths into cmd.exe (it expands %variables% even in quotes).
+  const encodedPath = Buffer.from(path, "utf16le").toString("base64");
+  const script = `Invoke-Item -LiteralPath ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encodedPath}'))) -ErrorAction Stop`;
+  return { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")] };
+}
 
 const pickString = (value: unknown): string | undefined => {
   const text = typeof value === "string" ? value.trim() : undefined;
   return text || undefined;
 };
 
-const parsePrompt = (id: string, source: string): Prompt => {
+const parsePrompt = (path: string, source: string): Prompt => {
   const { frontmatter, body } = parseFrontmatter(source);
 
   return {
-    id,
+    id: basename(path, ".md").replace(/^prompt:/, ""),
+    path,
     name: pickString(frontmatter.name)?.replace(/[\r\n]+/g, " "),
     description: pickString(frontmatter.description),
     content: body,
@@ -33,10 +46,8 @@ const parsePrompt = (id: string, source: string): Prompt => {
 const loadPrompt =
   (read: typeof readFile) =>
   async (path: string): Promise<Prompt> => {
-    const id = basename(path, ".md").replace(/^prompt:/, "");
     const source = await read(path, "utf8");
-
-    return parsePrompt(id, source);
+    return parsePrompt(resolve(path), source);
   };
 
 const loadPrompts = async (pi: ExtensionAPI, ctx: ExtensionContext, active: () => boolean): Promise<Prompt[]> => {
@@ -99,8 +110,8 @@ function renderDetails(th: Theme, prompt: Prompt, columns: number, rows: number)
 
 const openPromptsOverlay =
   (prompts: Prompt[]) =>
-  async (ctx: ExtensionContext, active: () => boolean): Promise<void> => {
-    const selected = await ctx.ui.custom<string | undefined>(
+  async (ctx: ExtensionContext): Promise<PromptChoice | undefined> => {
+    return await ctx.ui.custom<PromptChoice | undefined>(
       (tui, theme, keybindings, done) => {
         const search = new Input({ prompt: "" });
         const controls = selectionKeys(keybindings);
@@ -121,7 +132,11 @@ const openPromptsOverlay =
           if (value) scroll = 0;
         };
         const scrollBy = (step: number) => { scroll = Math.max(0, Math.min(maxScroll, scroll + step)); };
-        const finish = (value?: string) => { closed = true; done(value); };
+        const finish = (value?: PromptChoice) => { closed = true; done(value); };
+        const choose = (action: PromptChoice["action"]) => {
+          const prompt = matches[selected];
+          if (prompt) finish({ action, prompt });
+        };
         const close = panelAction(controls.cancel, "Close", 4, controls.matchesCancel, () => finish());
         const move = moveAction(controls, 0, step => { if (matches.length) selected = cycle(selected, step, matches.length); }, true);
         const openPreview = panelAction("→", "Preview", 1, data => matchesKey(data, "right"), () => focusPreview(true));
@@ -131,41 +146,52 @@ const openPromptsOverlay =
           data => matchesKey(data, "pageUp") || matchesKey(data, "pageDown"),
           data => scrollBy(matchesKey(data, "pageUp") ? -page : page), true), optional: true };
         // Unlike settings pickers, Space belongs to the search box by default.
-        const insert = panelAction(confirm, "Insert", 2, data => keybindings.matches(data, "tui.select.confirm"), () => {
-          const prompt = matches[selected];
-          if (prompt) finish(prompt.content);
-        });
-
-        const actions = () => previewFocused ? [close, backToSearch, scrollLines, scrollPages, insert]
+        const insert = panelAction(confirm, "Insert", 2, data => keybindings.matches(data, "tui.select.confirm"), () => choose("insert"));
+        const open = panelAction("o", "Open", 3, data => matchesKey(data, "o"), () => choose("open"));
+        const copy = panelAction("c", "Copy", 4, data => matchesKey(data, "c"), () => choose("copy"));
+        const previewActions = [insert, open, copy];
+        const previewNavigation = [close, backToSearch, scrollLines, scrollPages];
+        const actions = () => previewFocused ? [...previewNavigation, ...previewActions]
           : [close, move, ...(matches[selected] ? [openPreview, insert] : [])];
-        const preview = (prompt: Prompt, columns: number, rows: number, heading: boolean) => {
+        const preview = (prompt: Prompt, columns: number, rows: number) => {
           if (!wrapped || wrapped.prompt !== prompt || wrapped.columns !== columns) {
             const body = displayText(prompt.content);
             wrapped = { prompt, columns, lines: body.trim() ? wrapTextWithAnsi(body, Math.max(1, columns)) : ["Empty template"] };
           }
           const { lines } = wrapped;
-          page = Math.max(1, rows - Number(heading));
+          const showActions = rows >= 2;
+          const showHeading = rows >= 3;
+          page = rows - Number(showActions) - Number(showHeading);
           maxScroll = Math.max(0, lines.length - page);
           scrollBy(0);
           const title = `Preview ${scroll + 1}–${Math.min(scroll + page, lines.length)}/${lines.length}`;
           const body = lines.slice(scroll, scroll + page).map(line => theme.fg("text", line));
-          return compactPicker(heading ? [theme.style(title, { fg: "accent", bold: true }), ...body] : body, columns, rows);
+          const header = theme.style(fit(title, columns), { fg: "text", bg: "selectedBg", bold: true });
+          const buttons = footerHints(theme, previewActions, columns);
+          return compactPicker([...(showHeading ? [header] : []), ...compactPicker(body, columns, page),
+            ...(showActions ? [buttons] : [])], columns, rows);
         };
 
         const render = (width: number) => {
           const { height, tiny, inner, bodyHeight } = pickerGeometry(width, tui.terminal.rows);
           const prompt = matches[selected];
-          const hints = actions().filter(action => action !== move || matches.length > 1);
+          const hints = previewFocused ? previewNavigation : actions().filter(action => action !== move || matches.length > 1);
           const searchLine = (columns: number) => {
             const label = columns >= 9 ? "Search: " : "";
-            return theme.fg(previewFocused ? "muted" : "accent", label) + search.render(columns - label.length)[0];
+            if (previewFocused) return theme.fg("muted", fit(label + search.getValue(), columns));
+            return theme.fg("accent", label) + search.render(columns - label.length)[0];
           };
-          const row = (columns: number, index: number) => focusRow(theme, promptLabel(matches[index]!), index === selected, !previewFocused, columns);
+          const row = (columns: number, index: number) => {
+            const label = promptLabel(matches[index]!);
+            const current = index === selected;
+            return previewFocused ? theme.fg("muted", fit(`${current ? "›" : " "} ${label}`, columns))
+              : focusRow(theme, label, current, true, columns);
+          };
           const empty = theme.fg("muted", "No matching prompts");
           if (tiny) {
             if (previewFocused && prompt) {
-              const footer = height >= 3 ? [footerHints(theme, hints, width)] : [];
-              return [...preview(prompt, width, height - footer.length, height >= 2), ...compactPicker(footer, width, footer.length)];
+              const footer = height >= 4 ? [footerHints(theme, hints, width)] : [];
+              return [...preview(prompt, width, height - footer.length), ...compactPicker(footer, width, footer.length)];
             }
             return compactPicker(priorityLines([
               { text: theme.bold("Prompts"), priority: 1 },
@@ -178,9 +204,9 @@ const openPromptsOverlay =
             selected, matches.length, selected, matches.length || 1, columns, rows - 1,
             index => prompt ? row(columns, index) : empty)];
           const detail = (columns: number, rows: number) => !prompt ? compactPicker([theme.fg("muted", "Try another search.")], columns, rows)
-            : previewFocused ? preview(prompt, columns, rows, true) : renderDetails(theme, prompt, columns, rows);
+            : previewFocused ? preview(prompt, columns, rows) : renderDetails(theme, prompt, columns, rows);
           return framedPicker(theme, width, "Prompts", pickerBody(theme, width, inner, bodyHeight, list, detail),
-            ["", footerHints(theme, hints, inner), ""], previewFocused ? "borderAccent" : "border");
+            ["", footerHints(theme, hints, inner), ""]);
         };
 
         const handleInput = (data: string) => {
@@ -214,12 +240,9 @@ const openPromptsOverlay =
       PICKER_OVERLAY,
     );
 
-    if (active() && selected !== undefined) {
-      ctx.ui.pasteToEditor(selected);
-    }
   };
 
-export const installPromptPicker = (pi: ExtensionAPI, shortcut?: string): void => {
+export const installPromptPicker = (pi: ExtensionAPI, shortcut?: string, copy = copyToClipboard): void => {
   let open = false;
   let generation = 0;
   pi.on("session_shutdown", () => { generation += 1; open = false; });
@@ -238,7 +261,24 @@ export const installPromptPicker = (pi: ExtensionAPI, shortcut?: string): void =
         ctx.ui.notify("No readable prompt templates. Add templates and run /reload.", "info");
         return;
       }
-      await openPromptsOverlay(prompts)(ctx, active);
+      const choice = await openPromptsOverlay(prompts)(ctx);
+      if (!choice || !active()) return;
+      const { action, prompt } = choice;
+      if (action === "insert") {
+        ctx.ui.pasteToEditor(prompt.content);
+      } else if (action === "copy") {
+        try {
+          await copy(prompt.content);
+        } catch {
+          if (active()) ctx.ui.notify("Could not copy prompt text", "error");
+          return;
+        }
+        if (active()) ctx.ui.notify("Copied prompt text", "info");
+      } else {
+        const { command, args } = openPromptArgs(prompt.path);
+        const opened = await pi.exec(command, args, { timeout: 5000 }).then(result => result.code === 0, () => false);
+        if (!opened && active()) ctx.ui.notify(`Could not open ${oneLine(prompt.id)} in the default app`, "error");
+      }
     } finally {
       if (owner === generation) open = false;
     }

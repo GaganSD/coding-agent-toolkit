@@ -23,11 +23,12 @@ import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-ag
 import { installPromptPicker } from "../extensions/pi-slate/prompts.ts";
 
 type Picker = Component & Focusable & { handleInput(data: string): void };
-type Factory = (tui: TUI, theme: Theme, kb: KeybindingsManager, done: (value: string | undefined) => void) => Picker;
+type Factory = (tui: TUI, theme: Theme, kb: KeybindingsManager, done: (value?: unknown) => void) => Picker;
 const theme = {
-  fg: (_name: string, text: string) => text,
+  fg: (name: string, text: string) => name === "border" ? `\x1b[34m${text}\x1b[39m`
+    : name === "borderAccent" ? `\x1b[33m${text}\x1b[39m` : text,
   bold: (text: string) => text,
-  style: (text: string) => text,
+  style: (text: string, options: { bg?: unknown }) => options.bg === "selectedBg" ? `\x1b[46m${text}\x1b[49m` : text,
 } satisfies Pick<Theme, "fg" | "bold" | "style">;
 
 async function fixture(t: test.TestContext, files: Record<string, string>, kb = new KeybindingsManager(), chord?: string) {
@@ -41,21 +42,25 @@ async function fixture(t: test.TestContext, files: Record<string, string>, kb = 
   let handler!: (args: string, ctx: ExtensionContext) => Promise<void>;
   let shortcut: string | undefined;
   const pasted: string[] = [];
+  const copied: string[] = [];
+  const launches: { command: string; args: string[] }[] = [];
+  let openerExitCode = 0;
   const notices: string[] = [];
   let opened = 0;
   const terminal = { rows: 30 };
   let shutdown = () => {};
-  let interact: (picker: Picker, done: (value: string | undefined) => void) => void = () => {};
+  let interact: (picker: Picker, done: (value?: unknown) => void) => void = () => {};
   installPromptPicker({
     on: (event: string, handler: () => void) => { assert.equal(event, "session_shutdown"); shutdown = handler; },
     getCommands: () => commands,
     registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; },
     registerShortcut: (key: string) => { shortcut = key; },
-  } as unknown as ExtensionAPI, chord);
+    exec: async (command: string, args: string[]) => { launches.push({ command, args }); return { code: openerExitCode }; },
+  } as unknown as ExtensionAPI, chord, async body => { copied.push(body); });
   const ctx = {
     mode: "tui",
     ui: {
-      custom: (factory: Factory) => new Promise<string | undefined>((resolve) => {
+      custom: (factory: Factory) => new Promise<unknown>((resolve) => {
         opened++;
         const picker = factory({ terminal, requestRender() {} } as TUI, theme as unknown as Theme, kb, resolve);
         picker.focused = true;
@@ -66,7 +71,8 @@ async function fixture(t: test.TestContext, files: Record<string, string>, kb = 
     },
   } as unknown as ExtensionContext;
   return {
-    ctx, pasted, notices, terminal,
+    ctx, pasted, copied, launches, notices, terminal,
+    failOpen: () => { openerExitCode = 1; },
     get opened() { return opened; },
     get shortcut() { return shortcut; },
     open: (context = ctx) => handler("", context),
@@ -153,12 +159,15 @@ test("Right focuses the full prompt, arrows and page keys scroll it, and Left re
     assert.match(textOf(picker, 88), /→.*Preview/u);
     assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
     picker.handleInput("\x1b[C");
-    assert.match(textOf(picker, 88), /Preview 1–14\/36/u);
-    assert.ok(!picker.render(88).join("\n").includes(CURSOR_MARKER));
+    const focused = picker.render(88).join("\n");
+    assert.match(focused, /^\x1b\[34m╭/u);
+    assert.doesNotMatch(focused, /\x1b\[33m|\x1b_pi:(?:c|fc)\x07/u);
+    assert.match(focused, /│ \x1b\[39m\x1b\[46mPreview 1–13\/36/u);
+    assert.doesNotMatch(focused, /\x1b\[46m[^\n]*› a/u);
     picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 88), /Preview 2–15\/36/u);
+    assert.match(textOf(picker, 88), /Preview 2–14\/36/u);
     for (let i = 0; i < 4; i++) picker.handleInput("\x1b[6~");
-    assert.match(textOf(picker, 88), /Preview 23–36\/36/u);
+    assert.match(textOf(picker, 88), /Preview 24–36\/36/u);
     assert.match(textOf(picker, 88), /Final sentinel/u);
     picker.handleInput("\x1b[5~");
     assert.doesNotMatch(textOf(picker, 88), /Final sentinel/u);
@@ -169,12 +178,42 @@ test("Right focuses the full prompt, arrows and page keys scroll it, and Left re
     assert.deepEqual(f.pasted, []);
     picker.handleInput("\x1b[C");
     f.terminal.rows = 7;
-    for (let i = 0; i < 18; i++) { textOf(picker, 20); picker.handleInput("\x1b[6~"); }
+    for (let i = 0; i < 36; i++) { textOf(picker, 20); picker.handleInput("\x1b[6~"); }
     assert.match(textOf(picker, 20), /Final sentinel/u);
     picker.handleInput("\r");
   });
   await f.open();
   assert.deepEqual(f.pasted, [body]);
+});
+
+test("Open launches the selected file, Copy writes the body, and neither changes the composer", async (t) => {
+  const name = "copy or open";
+  const body = "Read ${1}\nSecond line";
+  const f = await fixture(t, { other: "Another template", [name]: `---\ndescription: Metadata\n---\n${body}` });
+  for (const key of ["c", "o", "o"]) {
+    f.interact(picker => {
+      picker.handleInput(name); // These letters remain ordinary text while search owns focus.
+      assert.match(textOf(picker, 88), /Templates 1\/1/u);
+      picker.handleInput("\x1b[C");
+      assert.match(textOf(picker, 88), /│.*Enter +Insert +o +Open +c +Copy/u);
+      picker.handleInput(key);
+    });
+    await f.open();
+    if (key === "o") f.failOpen();
+  }
+  assert.deepEqual(f.copied, [body]);
+  assert.equal(f.launches.length, 2);
+  if (process.platform === "win32") {
+    const { command, args } = f.launches[0]!;
+    assert.equal(command, "powershell.exe");
+    const script = Buffer.from(args.at(-1)!, "base64").toString("utf16le");
+    assert.match(script, /Invoke-Item -LiteralPath/u);
+    assert.ok(script.includes(Buffer.from(f.path(name), "utf16le").toString("base64")));
+  } else {
+    assert.deepEqual(f.launches[0], { command: process.platform === "darwin" ? "open" : "xdg-open", args: [f.path(name)] });
+  }
+  assert.deepEqual(f.notices, ["Copied prompt text", `Could not open ${name} in the default app`]);
+  assert.deepEqual(f.pasted, []);
 });
 
 test("picker stacks before compacting and still filters with spaces in tight terminals", async (t) => {
@@ -335,17 +374,17 @@ for (const guarded of [false, true]) {
 
   test(`shutdown prevents a pending prompt choice from reaching the next editor: guarded=${guarded}`, async t => {
     const f = await fixture(t, { example: "Body" });
-    let stale = false, choose!: (value: string | undefined) => void, opened!: () => void;
+    let stale = false, picker!: Picker, opened!: () => void;
     const ready = new Promise<void>(resolve => { opened = resolve; });
     const ctx = guarded ? new Proxy(f.ctx, { get(target, key, receiver) {
       if (stale) throw new Error("This extension ctx is stale");
       return Reflect.get(target, key, receiver);
     } }) : f.ctx;
-    f.interact((_picker, done) => { choose = done; opened(); });
+    f.interact(component => { picker = component; opened(); });
     const pending = f.open(ctx);
     await ready;
     f.shutdown(); stale = true;
-    choose("Body");
+    picker.handleInput("\r");
     await pending;
     assert.deepEqual(f.pasted, []);
     f.interact(picker => picker.handleInput("\r"));
