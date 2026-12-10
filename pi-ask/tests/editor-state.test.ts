@@ -1,161 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createInitialState } from "../src/state/create.ts";
-import {
-	getEditorDraft,
-	saveEditorDraft,
-	submitEditorDraft,
-	syncStateToSelection,
-} from "../src/state/editor.ts";
-import { enterQuestionNoteMode } from "../src/state/transitions.ts";
+import { runAskFlow } from "../src/ui/controller.ts";
+import { ONE } from "./support/background.ts";
+import { fakePi, KEY, quietConfig, tick } from "./support/fake-pi.ts";
 
-test("syncStateToSelection opens input when custom option is active", () => {
-	const state = {
-		...createInitialState({
-			questions: [
-				{
-					id: "q1",
-					prompt: "Pick one",
-					options: [{ value: "a", label: "A" }],
-				},
-			],
-		}),
-		activeOptionIndex: 1,
-	};
-
-	const next = syncStateToSelection(state);
-	assert.equal(next.view.kind, "input");
-	assert.equal(next.view.questionId, "q1");
-});
-
-test("saveEditorDraft stores question note drafts without advancing", () => {
-	const state = enterQuestionNoteMode(
-		createInitialState({
-			questions: [
-				{
-					id: "q1",
-					prompt: "Question?",
-					options: [{ value: "a", label: "A" }],
-				},
-			],
-		}),
-		"q1"
-	);
-
-	const next = saveEditorDraft(state, "needs examples");
-	assert.equal(next.view.kind, "navigate");
-	assert.equal(next.answers.q1.note, "needs examples");
-});
-
-test("submitEditorDraft advances submitted custom answers", () => {
-	const state = syncStateToSelection({
-		...createInitialState({
-			questions: [
-				{
-					id: "q1",
-					prompt: "Pick one",
-					options: [{ value: "a", label: "A" }],
-				},
-			],
-		}),
-		activeOptionIndex: 1,
+test("a custom choice opens its editor and advances to the next unanswered text question", async () => {
+	quietConfig();
+	const host = fakePi();
+	const pending = runAskFlow(host.ctx, {
+		questions: [
+			...ONE("first").questions,
+			{ id: "detail", prompt: "More detail?", type: "text" },
+		],
 	});
+	await tick();
+	const form = host.forms[0]!;
+	form.press(KEY.down, KEY.down);
+	assert.match(form.render(), /Type answer\.\.\./);
+	form.press(..."first answer", KEY.enter);
+	assert.match(form.render(), /More detail\?/);
+	assert.match(form.render(), /Type answer\.\.\./);
 
-	const next = submitEditorDraft(state, "custom answer");
-	assert.equal(next.answers.q1.customText, "custom answer");
-	assert.equal(next.view.kind, "submit");
+	form.press("\t", "\u001b[Z");
+	assert.match(form.render(), /Type answer\.\.\./, "a previously unanswered editor reopens");
+	form.press(..."second answer", KEY.enter, "\u001b[Z");
+	assert.match(form.render(), /second answer/);
+	assert.doesNotMatch(form.render(), /Type answer\.\.\./, "a settled answer renders as text");
+	form.press("\t", KEY.enter);
+	const result = await pending;
+	assert.equal(result.answers.first?.customText, "first answer");
+	assert.equal(result.answers.detail?.customText, "second answer");
 });
 
-test("submitted answer can sync directly into next text input", () => {
-	let state = syncStateToSelection(
-		createInitialState({
-			questions: [
-				{ id: "q1", prompt: "First?", type: "text" },
-				{ id: "q2", prompt: "Second?", type: "text" },
-			],
-		})
-	);
-
-	state = submitEditorDraft(state, "first answer");
-	state = syncStateToSelection(state);
-
-	assert.equal(state.activeTabIndex, 1);
-	assert.deepEqual(state.view, { kind: "input", questionId: "q2" });
-});
-
-test("syncStateToSelection does not reopen answered text input", () => {
-	let state = syncStateToSelection(
-		createInitialState({
-			questions: [{ id: "q1", prompt: "First?", type: "text" }],
-		})
-	);
-	state = submitEditorDraft(state, "already answered");
-	state = syncStateToSelection({
-		...state,
-		activeTabIndex: 0,
-		view: { kind: "navigate" },
-	});
-
-	assert.equal(state.view.kind, "navigate");
-	assert.equal(state.answers.q1.customText, "already answered");
-});
-
-test("tab navigation can sync from review back into text input", () => {
-	let state = createInitialState({
-		questions: [{ id: "q1", prompt: "First?", type: "text" }],
-	});
-	state = { ...state, activeTabIndex: 1, view: { kind: "submit" } };
-	state = syncStateToSelection({
-		...state,
-		activeTabIndex: 0,
-		view: { kind: "navigate" },
-	});
-
-	assert.deepEqual(state.view, { kind: "input", questionId: "q1" });
-});
-
-test("submitEditorDraft saves notes without completing the ask flow", () => {
-	const state = enterQuestionNoteMode(
-		createInitialState({
-			questions: [
-				{
-					id: "q1",
-					prompt: "Question?",
-					options: [{ value: "a", label: "A" }],
-				},
-			],
-		}),
-		"q1"
-	);
-
-	const next = submitEditorDraft(state, "needs examples");
-	assert.equal(next.answers.q1.note, "needs examples");
-	assert.equal(next.view.kind, "navigate");
-	assert.equal(next.completed, false);
-	assert.equal(next.cancelled, false);
-});
-
-test("getEditorDraft reads saved note and custom text from view", () => {
-	let state = syncStateToSelection({
-		...createInitialState({
-			questions: [
-				{
-					id: "q1",
-					prompt: "Pick one",
-					options: [{ value: "a", label: "A" }],
-				},
-			],
-		}),
-		activeOptionIndex: 1,
-	});
-	state = saveEditorDraft(state, "draft answer");
-	state = enterQuestionNoteMode(state, "q1");
-	state = saveEditorDraft(state, "saved note");
-	state = enterQuestionNoteMode(state, "q1");
-
-	assert.equal(getEditorDraft(state), "saved note");
-	assert.equal(
-		getEditorDraft({ ...state, view: { kind: "input", questionId: "q1" } }),
-		"draft answer"
-	);
+test("closing a note keeps it on the question and reopening lets the user edit it", async () => {
+	quietConfig();
+	const host = fakePi();
+	const pending = runAskFlow(host.ctx, ONE("scope"));
+	await tick();
+	const form = host.forms[0]!;
+	form.press("N", ..."needs examples", KEY.escape);
+	assert.match(form.render(), /Pick scope\?/);
+	assert.match(form.render(), /needs examples/);
+	form.press("N", ..." please", KEY.enter);
+	assert.doesNotMatch(form.render(), /Review answers/);
+	form.press("\t", KEY.enter);
+	const result = await pending;
+	assert.equal(result.answers.scope?.note, "needs examples please");
+	assert.deepEqual(result.unanswered, ["scope"]);
 });

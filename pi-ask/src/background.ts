@@ -64,7 +64,7 @@ export const ASK_PENDING_WIDGET_KEY = "pi-ask:pending";
  * pending indicator and `/ask-panel`, measured from the expiry. After that
  * the agent's result stands and nothing nags.
  */
-export const EXPIRED_OFFER_MS = 60 * 60 * 1000;
+const EXPIRED_OFFER_MS = 60 * 60 * 1000;
 
 export interface AskBackground {
 	/** The session started, or the tree moved: rebuild from the branch. */

@@ -135,16 +135,6 @@ export interface AskAnswerMessageDetails {
 	result: AskResult;
 }
 
-const ENTRY_KINDS = new Set([
-	"form",
-	"draft",
-	"defer",
-	"outcome",
-	"panel",
-	"expiry",
-	"dismiss",
-]);
-
 /** Journal data from a session entry, or undefined if it is not usable. */
 export function parseJournalEntry(data: unknown): AskJournalEntry | undefined {
 	if (!isRecord(data)) {
@@ -152,9 +142,7 @@ export function parseJournalEntry(data: unknown): AskJournalEntry | undefined {
 	}
 	if (
 		data.v !== ASK_JOURNAL_VERSION ||
-		typeof data.requestId !== "string" ||
-		typeof data.kind !== "string" ||
-		!ENTRY_KINDS.has(data.kind)
+		typeof data.requestId !== "string"
 	) {
 		return;
 	}
@@ -181,8 +169,10 @@ export function parseJournalEntry(data: unknown): AskJournalEntry | undefined {
 				: undefined;
 		case "dismiss":
 			return data as unknown as AskDismissEntry;
-		default:
+		case "defer":
 			return data as unknown as AskDeferEntry;
+		default:
+			return;
 	}
 }
 

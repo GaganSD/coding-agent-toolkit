@@ -8,11 +8,7 @@ import {
 	extractAskParams,
 	selectExtractionModel,
 } from "./answer-extraction.ts";
-import {
-	invalidPayloadResponse,
-	successfulResponse,
-	validateParams,
-} from "./ask-tool-helpers.ts";
+import { successfulResponse } from "./ask-tool-helpers.ts";
 import type { AskConfig } from "./config/schema.ts";
 import { getAskConfigStore } from "./config/store.ts";
 import type { AskParams, AskResult } from "./types.ts";
@@ -73,7 +69,7 @@ async function runAnswerCommand(
 		);
 	}
 
-	const params = await extractAndValidateAnswerParams(
+	const params = await extractAnswerParams(
 		ctx,
 		assistant,
 		selected,
@@ -86,7 +82,7 @@ async function runAnswerCommand(
 	await runAskAndSendSubmittedResult(pi, ctx, params);
 }
 
-async function extractAndValidateAnswerParams(
+async function extractAnswerParams(
 	ctx: ExtensionCommandContext,
 	assistant: AssistantTextSource,
 	selected: ExtractionSelection,
@@ -103,24 +99,11 @@ async function extractAndValidateAnswerParams(
 		ctx.ui.notify(formatExtractionError(extraction.error), "error");
 		return;
 	}
-	if (!isAskParamsCandidate(extraction.params)) {
-		ctx.ui.notify("Question extraction returned an invalid ask form.", "error");
-		return;
-	}
 	if (extraction.params.questions.length === 0) {
 		ctx.ui.notify(
 			"No questions found in the latest assistant message.",
 			"info"
 		);
-		return;
-	}
-	const validation = validateParams(extraction.params);
-	if (!validation.ok) {
-		const response = invalidPayloadResponse(
-			extraction.params,
-			validation.issues
-		);
-		ctx.ui.notify(response.content[0].text, "error");
 		return;
 	}
 	return extraction.params;
@@ -174,14 +157,6 @@ function formatErrorMessage(error: unknown): string {
 		return error.name ? `${error.name}: ${error.message}` : error.message;
 	}
 	return String(error);
-}
-
-function isAskParamsCandidate(value: unknown): value is AskParams {
-	return (
-		!!value &&
-		typeof value === "object" &&
-		Array.isArray((value as { questions?: unknown }).questions)
-	);
 }
 
 function formatExtractionError(error: string): string {

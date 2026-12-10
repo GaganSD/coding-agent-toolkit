@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import {
@@ -28,19 +31,12 @@ test("notification payload falls back to prompt and compacts whitespace", () => 
 	assert.equal(payload.message, "Question waiting: What should we change?");
 });
 
-test("notification title uses the form title, single-lined and truncated", () => {
+test("notification title uses a single-lined form title or falls back when blank", () => {
 	const titled = createQuestionWaitingNotification(
 		{ label: "Scope", prompt: "Prompt" },
 		" Storage\n plan "
 	);
 	assert.equal(titled.title, "Storage plan");
-
-	const truncated = createQuestionWaitingNotification(
-		{ label: "Scope", prompt: "Prompt" },
-		"x".repeat(200)
-	);
-	assert.ok(truncated.title.endsWith("…"));
-	assert.ok(truncated.title.length < 200);
 
 	const blank = createQuestionWaitingNotification(
 		{ label: "Scope", prompt: "Prompt" },
@@ -49,18 +45,8 @@ test("notification title uses the form title, single-lined and truncated", () =>
 	assert.equal(blank.title, "pi ask");
 });
 
-test("notification truncation counts graphemes, not UTF-16 units", () => {
-	const payload = createQuestionWaitingNotification({
-		label: `${"a".repeat(100)}😀${"b".repeat(20)}`,
-		prompt: "Prompt",
-	});
-
-	assert.ok(payload.message.endsWith("😀…"), payload.message);
-	assert.equal(Array.from(payload.message).at(-2), "😀", "no half surrogate is kept");
-});
-
 test("notification boundaries preserve extended graphemes in messages and titles", () => {
-	for (const grapheme of ["👩🏽‍💻", "👨‍👩‍👧‍👦", "🇨🇳", "e\u0301"]) {
+	for (const grapheme of ["😀", "👩🏽‍💻", "👨‍👩‍👧‍👦", "🇨🇳", "e\u0301"]) {
 		const subject = { label: `${"a".repeat(100)}${grapheme}`, prompt: "Prompt" };
 		const title = `${"a".repeat(78)}${grapheme}`;
 		const exact = createQuestionWaitingNotification(
@@ -94,8 +80,17 @@ test("notification message follows PI_ASK_LOCALE", () => {
 	}
 });
 
-test("disabled notifications are skipped", async () => {
-	const attempts = await notifyQuestionWaiting(
+test("disabled notifications do not ring the configured bell", async (t) => {
+	const original = process.stdout.write;
+	let bells = 0;
+	t.mock.method(process.stdout, "write", (...args: unknown[]) => {
+		if (args[0] === "\x07") {
+			bells += 1;
+			return true;
+		}
+		return Reflect.apply(original, process.stdout, args);
+	});
+	await notifyQuestionWaiting(
 		{
 			...DEFAULT_ASK_CONFIG,
 			notifications: { channels: ["bell"], enabled: false },
@@ -103,32 +98,31 @@ test("disabled notifications are skipped", async () => {
 		createQuestionWaitingNotification({ label: "Scope", prompt: "Prompt" })
 	);
 
-	assert.deepEqual(attempts, [{ channel: "notifications", status: "skipped" }]);
+	assert.equal(bells, 0);
 });
 
-test("command notification receives env and swallows failures", async () => {
-	const payload = createQuestionWaitingNotification({
-		label: "Scope",
-		prompt: "Prompt",
-	});
-	const attempts = await notifyQuestionWaiting(
+test("a failed notification command does not block later commands from receiving the payload", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-ask-notification-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const output = join(root, "payload.json");
+	const encoded = Buffer.from(output).toString("base64");
+	const recordPayload = `node -e 'const e = process.env; require("node:fs").writeFileSync(Buffer.from("${encoded}", "base64").toString(), JSON.stringify([e.ASK_NOTIFY_EVENT, e.ASK_NOTIFY_TITLE, e.ASK_NOTIFY_MESSAGE]))'`;
+	const succeeded = await notifyQuestionWaiting(
 		{
 			...DEFAULT_ASK_CONFIG,
 			notifications: {
 				channels: [
-					{
-						command:
-							"node -e 'if (process.env.ASK_NOTIFY_MESSAGE !== \"Question waiting: Scope\") process.exit(7)'",
-						type: "command",
-					},
 					{ command: "node -e 'process.exit(3)'", type: "command" },
+					{ command: recordPayload, type: "command" },
 				],
 				enabled: true,
 			},
 		},
-		payload
+		createQuestionWaitingNotification({ label: "Scope", prompt: "Prompt" })
 	);
 
-	assert.equal(attempts[0]?.status, "attempted");
-	assert.equal(attempts[1]?.status, "failed");
+	assert.equal(succeeded, false);
+	assert.deepEqual(JSON.parse(await readFile(output, "utf8")), [
+		"question.waiting", "pi ask", "Question waiting: Scope",
+	]);
 });

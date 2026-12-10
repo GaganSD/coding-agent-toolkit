@@ -1,9 +1,13 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { sliceText } from "./evidence.ts";
 import { formatResult, OUTPUT_BUDGET_CHARS, renderQueryGroupHeading, type WebSearchDetails } from "./format.ts";
-import { isProviderError } from "./providers/types.ts";
+import { isProviderError, providerError } from "./providers/types.ts";
 
 export type SearchToolName = "search";
+
+export function searchDisabledError() {
+	return providerError("search_disabled", "Search is off. Open /web-search and set Search tool to On.");
+}
 
 export function trimQuery(query: string): string {
 	return query.trim();

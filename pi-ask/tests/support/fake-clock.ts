@@ -22,6 +22,10 @@ export function fakeClock() {
 		get pending() {
 			return timers.size;
 		},
+		/** Move wall time without dispatching a scheduled callback. */
+		elapse(ms: number) {
+			now += ms;
+		},
 		advance(ms: number) {
 			const end = now + ms;
 			for (;;) {

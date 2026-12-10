@@ -9,7 +9,6 @@ import type {
 } from "../types.ts";
 import {
 	getExtraOptionNotes,
-	isAnswerEmpty,
 	isResultAnswerCommitted,
 	isResultAnswerEmpty,
 	serializeAnswer,
@@ -114,11 +113,6 @@ function expiredLabels(result: AskResult): string[] {
 	return result.questions
 		.filter((question) => expired.has(question.id))
 		.map((question) => question.label);
-}
-
-export function hasAnswerContent(state: AskState, questionId: string): boolean {
-	const answer = state.answers[questionId];
-	return !!answer && !isAnswerEmpty(answer);
 }
 
 function resultStatusFromState(state: AskState): AskResultStatus {

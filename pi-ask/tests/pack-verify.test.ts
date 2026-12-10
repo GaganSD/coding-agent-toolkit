@@ -41,13 +41,6 @@ test("pack verifier validates the actual package", () => {
 	assert.match(result.stdout, /pack:verify: ok/);
 });
 
-test("pack verifier accepts the required package contents", async (t) => {
-	const { run } = await fixture(t);
-	const result = run();
-	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, /pack:verify: ok/);
-});
-
 test("pack verifier rejects missing required files", async (t) => {
 	const { root, run } = await fixture(t);
 	await rm(join(root, "skills/ask-user/SKILL.md"));

@@ -20,8 +20,7 @@ beforeEach(quietConfig);
 test("an interrupted form comes back in the panel with its draft and is answered once", async () => {
 	const session = await interruptedSession();
 	const host = boot(session);
-	const returned = host.emit("session_start", { reason: "resume" });
-	assert.deepEqual(returned, [undefined], "the handler returns at once");
+	host.emit("session_start", { reason: "resume" });
 	await tick();
 
 	assert.equal(host.forms.length, 0, "recovery does not block the input");

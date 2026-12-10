@@ -73,30 +73,30 @@ async function withCommand(
 	}
 }
 
-test("the registered command completes subcommands and provider names, not key arguments", () => withCommand(async ({ getArgumentCompletions }) => {
+test("the registered command completes only status", () => withCommand(async ({ getArgumentCompletions }) => {
 	const values = (prefix: string) => getArgumentCompletions(prefix).map(({ value }) => value);
-	assert.deepEqual(values(""), ["status", "provider", "classifier", "on", "off"]);
-	assert.deepEqual(values("pro"), ["provider"]);
-	assert.deepEqual(values("provider "), ["exa", "parallel", "grep", "sourcegraph", "github", "brave", "context7"]);
-	assert.deepEqual(values("provider github "), []);
-	assert.deepEqual(values("classifier "), ["none"]);
+	assert.deepEqual(values(""), ["status"]);
+	assert.deepEqual(values("sta"), ["status"]);
+	for (const prefix of ["pro", "provider ", "classifier ", "on", "off", "status "]) {
+		assert.deepEqual(values(prefix), []);
+	}
 }));
 
-test("one custom panel opens Accounts first, then Search, and honors subcommand focus", async () => {
+test("the default command opens the panel on the first setting every time", async () => {
 	await withCommand(async ({ handler }) => {
 		const focused: string[] = [];
 		const ctx: CommandCtx = { mode: "tui", hasUI: true, ui: {
 			theme: plainTheme, notify: () => assert.fail("unexpected notification"),
 			custom: async (factory) => {
 				const panel = factory(terminal, plainTheme, bindings(), () => {});
-				const marked = /^│\s+› (Web search|Code search|Exa|Parallel|Classifier)\b/m.exec(panel.render(88).join("\n"));
+				const marked = /^│\s+› (Search tool)\b/m.exec(panel.render(88).join("\n"));
 				assert.ok(marked, "the focused setting is visible");
 				focused.push(marked[1]);
 				await panel.handleInput("\x1b");
 			},
 		} };
-		for (const args of ["", "", "provider", "provider exa", "provider parallel", "provider grep", "classifier"]) await handler(args, ctx);
-		assert.deepEqual(focused, ["Exa", "Web search", "Exa", "Exa", "Parallel", "Code search", "Classifier"]);
+		for (const args of ["", " "]) await handler(args, ctx);
+		assert.deepEqual(focused, ["Search tool", "Search tool"]);
 	});
 });
 
@@ -135,7 +135,7 @@ test("status and the default command have the concise print summary", async () =
 		assert.equal(messages.length, 2);
 		assert.equal(messages[0].content, messages[1].content);
 		assert.equal(messages[0].content, [
-			"Web search", "Web     Exa", "Backup  Parallel", "Code    grep.app → Sourcegraph → GitHub",
+			"Web search", "Search tool  On", "Web     Exa", "Backup  Parallel", "Code    grep.app → Sourcegraph → GitHub",
 			"Multi-source  Off     Classifier  None", "", "Exa ○  Parallel ○  GitHub ○  Brave ○  Context7 ○",
 			"Brave endpoint  LLM Context",
 			"Open /web-search in the terminal UI to change these.",
@@ -143,31 +143,16 @@ test("status and the default command have the concise print summary", async () =
 	});
 });
 
-test("pinning a classifier without credentials keeps Thorough off and gives the login step", async () => {
-	await withCommand(async ({ handler }) => {
-		let report = "";
-		await handler("classifier opencode/jev-1.13", {
-			mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } },
-			modelRegistry: { getProviderAuthStatus: () => ({ configured: false }) },
-		});
-		assert.match(report, /✓ Saved — applies to the next search/);
-		assert.match(report, /▲ Turn on Multi-source to use it/);
-		assert.match(report, /▲ Run \/login opencode to use this/);
-		assert.doesNotMatch(report, /\/reload/);
-	});
-});
-
-test("enabling Thorough shows login for the default classifier selected by the command", async () => {
-	await withCommand(async ({ handler, dir }) => {
-		let report = "", checked = "";
-		await handler("on", {
-			mode: "tui", hasUI: true, ui: { notify: (message) => { report = message; } },
-			modelRegistry: { getAvailableOfType: async () => [], getProviderAuthStatus: (provider: string) => { checked = provider; return { configured: false }; } },
-		});
-		const config = JSON.parse(await readFile(join(dir, "web-search.json"), "utf8"));
-		assert.equal(config.research.enabled, true);
-		assert.equal(checked, "vercel-ai-gateway");
-		assert.match(report, /▲ Run \/login vercel-ai-gateway to use this/);
-		assert.doesNotMatch(report, /Turn on Multi-source/);
-	});
-});
+test("status reports Off and removed subcommands do not write settings", () => withCommand(async ({ handler, dir, messages }) => {
+	const path = join(dir, "web-search.json");
+	const config = '{"enabled":false,"classifier":{"enabled":true}}';
+	const ctx: CommandCtx = { hasUI: false, ui: { notify: () => assert.fail("headless") } };
+	await writeFile(path, config);
+	await handler("status", ctx);
+	assert.match(messages.at(-1)?.content ?? "", /Search tool\s+Off/);
+	for (const args of ["on", "off", "provider", "provider brave", "classifier", "classifier none", "classifier opencode/jev-1.13", "status extra"]) {
+		await handler(args, ctx);
+		assert.match(messages.at(-1)?.content ?? "", /^Usage: \/web-search \[status\]/);
+		assert.equal(await readFile(path, "utf8"), config);
+	}
+}));

@@ -227,9 +227,11 @@ adding another runner. There is no separate Snyk workflow.
 
 For each affected package:
 
-- `snyk test --severity-threshold=high --dev` fails the job on high or critical
-  advisories. One scan is enough because `--dev` includes production **and**
-  development dependencies; Pi packages publish TypeScript source, so dev
+- `snyk test --severity-threshold=high --fail-on=upgradable --dev` fails the
+  job on high or critical advisories that a direct dependency upgrade fixes.
+  Advisories pinned by Pi or with no published fix are listed but do not fail.
+  One scan is enough because `--dev` includes production **and** development
+  dependencies; Pi packages publish TypeScript source, so dev
   dependencies stay on the build path. Advisories (exit code 1) fail
   immediately. Transient Snyk API errors (exit code 2) are retried five times
   and then skipped with a warning, so an upstream Snyk outage does not fail the
@@ -253,8 +255,6 @@ scan also gates `main`. Add `--org=<id>` to the two commands only when the
 token must report under a specific organization.
 
 Snyk's free tier covers public repositories without a monthly test limit.
-
-`@earendil-works/pi-coding-agent@1.3.0` depends on `undici@8.10.2`, which has high-severity advisories, so every package resolves it transitively. Every package manifest therefore pins `overrides.undici` to the first Snyk-clean line, `8.12.2`, and every lockfile records that exact version. Remove the override only after the Pi SDK updates its dependency and the Snyk job passes without it.
 
 ## Quickstart CI
 

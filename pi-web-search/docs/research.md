@@ -20,19 +20,13 @@ Call `search` with a query, scope, and thorough effort:
 
 Thorough retrieval appends family defaults to configured preferences, then runs at most two available transports per family concurrently (at most four for mixed scope). Empty fallback arrays do not exclude providers. Successful responses are merged; citation URLs and exact duplicate URL/passage/type evidence are deduplicated. Different passages, query strings, code anchors, and search-versus-fetch evidence stay distinct. After optional judgment, one global `maxResults` preview limit applies; additional admitted evidence can be read locally with `search({ref: "..."})`. Within a live operation deadline, one failed source becomes a warning if another succeeds. All-source failure, caller cancellation, or a shared deadline expiring during retrieval fails the call, even after a sibling succeeded. Coverage is not agreement analysis or proof of exhaustive search.
 
-The single `search` tool is always registered. Thorough execution checks the current opt-in: disabling it takes effect on the next call. The settings report reads configuration; it is not a provider-health test.
+The single `search` tool is always registered. Turning **Search tool** off blocks new calls; turning **Multi-source** off blocks only thorough calls. `/web-search status` reads configuration; it is not a provider-health test.
 
 ## Enable external judgment
 
-Authenticate a classifier in Pi, then pin that exact catalog pair:
+Authenticate a classifier in Pi, then open `/web-search` → **Classifier** and select its exact catalog entry. Choose **None** to disable judgment only.
 
-```text
-/web-search classifier
-```
-
-The picker lists Pi's registered classifiers plus **None**. `/web-search classifier typesafe/jev-latest` pins that exact pair without discovery. `/web-search on` prefers an available Jev model (Vercel first), then a sole available classifier. Explicit pins are preserved. Discovery stops after three seconds; a failure leaves settings unchanged.
-
-`/web-search classifier none` disables judgment only. The command atomically merges nonsecret settings, preserves tuning, and refuses malformed files. Retrieval keys are stored separately through `/web-search provider` into `auth.json`.
+The panel atomically merges nonsecret settings, preserves tuning, and refuses malformed files. It saves retrieval keys separately through **Accounts** into `auth.json`.
 
 ```json
 {

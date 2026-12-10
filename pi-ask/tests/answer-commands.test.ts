@@ -34,7 +34,9 @@ test("answer commands do not open custom UI outside TUI mode", async () => {
 		},
 	};
 
-	await commands.get("answer")?.handler("", ctx);
+	const command = commands.get("answer");
+	assert.ok(command);
+	await command.handler("", ctx);
 
 	assert.equal(customOpened, false);
 	assert.deepEqual(notifications, [

@@ -6,17 +6,17 @@ import {
 	applyNumberShortcut,
 	enterOptionNoteMode,
 	enterQuestionNoteMode,
+	submitCustomAnswer,
 } from "../src/state/transitions.ts";
 import { renderQuestionScreen } from "../src/ui/render-question.ts";
 
-function mockTheme(onColor?: (color: string, text: string) => void) {
+function mockTheme() {
 	return {
-		fg(color: string, text: string) {
-			onColor?.(color, text);
-			return onColor ? text : `<${color}>${text}</${color}>`;
+		fg(_color: string, text: string) {
+			return text;
 		},
-		bg(color: string, text: string) {
-			return onColor ? text : `{${color}}${text}{/${color}}`;
+		bg(_color: string, text: string) {
+			return text;
 		},
 		bold(text: string) {
 			return text;
@@ -58,11 +58,11 @@ test("custom option stays labeled before selection", () => {
 	});
 
 	assert(lines.some((line) => line.includes("Type your own")));
-	assert(!lines.some((line) => line.includes("Type your answer...")));
+	assert(!lines.some((line) => line.includes("Type answer...")));
 });
 
-test("standard options show recommendations without changing answers", () => {
-	let state = createInitialState({
+test("recommended choices show their marker and explanation", () => {
+	const state = createInitialState({
 		questions: [
 			{
 				id: "q1",
@@ -81,27 +81,19 @@ test("standard options show recommendations without changing answers", () => {
 	});
 
 	const lines: string[] = [];
-	const calls: Array<{ color: string; text: string }> = [];
 	renderQuestionScreen({
 		editor: mockEditor(),
 		lines,
 		options: getRenderableOptions(state.questions[0]),
 		question: state.questions[0],
 		state,
-		theme: mockTheme((color, text) => calls.push({ color, text })),
+		theme: mockTheme(),
 		width: 80,
 	});
 
-	assert(lines.some((line) => line.includes("(recommended) | Best fit")));
-	assert(
-		calls.some(
-			(call) => call.color === "warning" && call.text === "(recommended)"
-		)
-	);
-	assert.equal(state.answers.q1, undefined);
-
-	state = applyNumberShortcut(state, 1);
-	assert.equal(state.answers.q1.selected[0]?.label, "Option A");
+	const rendered = lines.join("\n");
+	assert.match(rendered, /Option A[\s\S]*\(recommended\)[^\n]*Best fit[\s\S]*Option B/);
+	assert.doesNotMatch(rendered.slice(rendered.indexOf("Option B")), /\(recommended\)/);
 });
 
 test("selected custom option keeps its label and renders editor below", () => {
@@ -129,6 +121,29 @@ test("selected custom option keeps its label and renders editor below", () => {
 
 	assert(lines.some((line) => line.includes("Type your own")));
 	assert(lines.some((line) => line.includes("Type answer...")));
+});
+
+test("a committed custom answer is visibly checked in a multi-select", () => {
+	let state = createInitialState({
+		questions: [{
+			id: "q1",
+			prompt: "Pick many",
+			type: "multi",
+			options: [{ value: "a", label: "A" }],
+		}],
+	});
+	state = submitCustomAnswer(applyNumberShortcut(state, 2), "Other answer");
+	const lines: string[] = [];
+	renderQuestionScreen({
+		editor: mockEditor(),
+		lines,
+		options: getRenderableOptions(state.questions[0]),
+		question: state.questions[0],
+		state,
+		theme: mockTheme(),
+		width: 80,
+	});
+	assert.match(lines.join("\n"), /\[x\].*Type your own[^\n]*\n[^\n]*Other answer/);
 });
 
 test("open question note renders inline label and editor", () => {

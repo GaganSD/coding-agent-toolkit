@@ -160,6 +160,6 @@ test("clipboard errors appear in the editor's status notice", async (t) => {
 	const { form } = openForm(() => failure);
 	t.after(() => form.dispose());
 	form.handleInput(PASTE);
-	await assert.rejects(failure);
+	await new Promise((resolve) => setImmediate(resolve));
 	assert.ok(form.render(80).join("\n").includes(askStrings().clipboardPasteFailed("disk full")));
 });

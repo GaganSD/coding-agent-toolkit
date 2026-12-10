@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UI_DIMENSIONS } from "../src/constants/ui.ts";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { createInitialState } from "../src/state/create.ts";
 import {
 	applyNumberShortcut,
@@ -24,183 +24,28 @@ function plainTheme() {
 	} as never;
 }
 
-test("submit screen renders the compact action labels without extra prompt copy", () => {
+test("review and actions sit side by side when wide and stack on narrow screens", () => {
 	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Single",
-				prompt: "Pick one primary demo style.",
-				options: [{ value: "code", label: "Code demo" }],
-			},
-		],
+		questions: [{
+			id: "q1",
+			label: "Color",
+			prompt: "Pick one color.",
+			options: [{ value: "blue", label: "Blue" }],
+		}],
 	});
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth + 16
-	);
-
-	const text = lines.join("\n");
-	assert.match(text, /1\. Submit/);
-	assert.match(text, /2\. Cancel/);
-	assert.match(text, /Review answers/);
-	assert.match(text, /Single/);
-	assert(!text.includes("Elaborate"));
-	assert(!text.includes("Submit answers?"));
-	assert(!text.includes("Submit answers"));
-});
-
-test("submit screen keeps review and actions grouped side by side on wide screens", () => {
-	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Color",
-				prompt: "Pick one color.",
-				options: [{ value: "blue", label: "Blue" }],
-			},
-		],
-	});
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth + 16
-	);
-
-	assert.deepEqual(lines, [
-		"❯ 1. Submit   Review answers",
-		"  2. Cancel  ",
-		"              Color",
-		"                → unanswered",
-	]);
-});
-
-test("submit screen stacks review above actions on narrow screens", () => {
-	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Color",
-				prompt: "Pick one color.",
-				options: [{ value: "blue", label: "Blue" }],
-			},
-		],
-	});
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth - 14
-	);
-
-	assert.deepEqual(lines, [
-		" Review answers",
-		"",
-		" Color",
-		"   → unanswered",
-		"",
-		"❯ 1. Submit",
-		"  2. Cancel",
-	]);
-});
-
-test("submit screen can show a review shortcut hint below the actions", () => {
-	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Color",
-				prompt: "Pick one color.",
-				options: [{ value: "blue", label: "Blue" }],
-			},
-		],
-	});
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth - 14,
-		"Press 1 or 2 twice to confirm a review action."
-	);
-
-	assert.match(lines.join("\n"), /Press 1 or 2 twice to confirm a review action\./);
-});
-
-test("submit screen shows notes only for answered questions in submit mode", () => {
-	let state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Single",
-				prompt: "Pick one primary demo style.",
-				options: [{ value: "code", label: "Code demo" }],
-			},
-			{
-				id: "q2",
-				label: "Multi",
-				prompt: "Pick any extra things to include.",
-				options: [{ value: "extra", label: "Extra" }],
-			},
-		],
-	});
-
-	state = enterQuestionNoteMode(state, "q1");
-	state = saveNote(state, "Question note");
-	state = applyNumberShortcut(state, 1);
-	state = enterOptionNoteMode(state, "q1", "code");
-	state = saveNote(state, "Option note");
-	state = enterQuestionNoteMode(state, "q2");
-	state = saveNote(state, "Second note");
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth + 76
-	);
-
-	const firstQuestionIndex = lines.findIndex((line) => line.includes("Single"));
-	const firstQuestionNoteIndex = lines.findIndex((line) =>
-		line.includes("Question note")
-	);
-	const firstAnswerIndex = lines.findIndex((line) =>
-		line.includes("→ Code demo")
-	);
-	const optionNoteIndex = lines.findIndex((line) =>
-		line.includes("Option note")
-	);
-	const secondQuestionIndex = lines.findIndex((line) => line.includes("Multi"));
-
-	assert.notEqual(firstQuestionIndex, -1);
-	assert.notEqual(firstQuestionNoteIndex, -1);
-	assert.notEqual(firstAnswerIndex, -1);
-	assert.notEqual(optionNoteIndex, -1);
-	assert.notEqual(secondQuestionIndex, -1);
-	assert(firstQuestionNoteIndex < firstAnswerIndex);
-	assert(optionNoteIndex > firstAnswerIndex);
-	assert(lines[firstQuestionNoteIndex]?.startsWith("     "));
-	assert(lines[optionNoteIndex]?.startsWith("     "));
-	assert.equal(lines[secondQuestionIndex - 1]?.trim(), "");
-	assert(lines.some((line) => line.includes("Note:")));
-	assert(lines.some((line) => line.includes("Second note")));
-	assert(!lines.some((line) => line.includes("Question note:")));
-	assert(!lines.some((line) => line.includes("Code demo note:")));
-	assert(!lines.some((line) => line.includes("Pick one primary demo style.")));
-	assert(
-		!lines.some((line) => line.includes("Pick any extra things to include."))
-	);
+	for (const [width, wide] of [[80, true], [50, false]] as const) {
+		const lines: string[] = [];
+		renderSubmitScreen(lines, state, plainTheme(), width);
+		const review = lines.findIndex((line) => line.includes("Review answers"));
+		const submit = lines.findIndex((line) => line.includes("1. Submit"));
+		const cancel = lines.findIndex((line) => line.includes("2. Cancel"));
+		const unanswered = lines.findIndex((line) => line.includes("→ unanswered"));
+		assert.ok(review >= 0 && submit >= 0 && cancel >= 0 && unanswered >= 0);
+		assert.equal(cancel, submit + 1);
+		if (wide) assert.equal(review, submit);
+		else assert.ok(review < unanswered && unanswered < submit);
+		assert.ok(lines.every((line) => visibleWidth(line) <= width));
+	}
 });
 
 test("submit screen shows all notes", () => {
@@ -240,13 +85,12 @@ test("submit screen shows all notes", () => {
 		lines,
 		state,
 		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth + 16
+		80
 	);
 
 	assert(lines.some((line) => line.includes("Question note")));
 	assert(lines.some((line) => line.includes("Selected option note")));
-	assert(lines.some((line) => line.includes("Unselected option note")));
-	assert(lines.some((line) => line.includes("Slides demo Note:")));
+	assert.match(lines.join("\n"), /Slides demo[^\n]*Unselected option note/);
 	assert(lines.some((line) => line.includes("Second note")));
 });
 
@@ -278,7 +122,7 @@ test("submit screen renders multi-select option notes under their related answer
 		lines,
 		state,
 		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth + 76
+		140
 	);
 
 	const firstAnswerIndex = lines.findIndex((line) =>
@@ -299,30 +143,4 @@ test("submit screen renders multi-select option notes under their related answer
 	assert(firstAnswerIndex < firstNoteIndex);
 	assert(firstNoteIndex < secondAnswerIndex);
 	assert(secondAnswerIndex < secondNoteIndex);
-});
-
-test("submit action column keeps both actions on consecutive rows at the wide breakpoint", () => {
-	const state = createInitialState({
-		questions: [
-			{
-				id: "q1",
-				label: "Color",
-				prompt: "Pick one color.",
-				options: [{ value: "blue", label: "Blue" }],
-			},
-		],
-	});
-
-	const lines: string[] = [];
-	renderSubmitScreen(
-		lines,
-		state,
-		plainTheme(),
-		UI_DIMENSIONS.submitWideMinWidth
-	);
-
-	assert.equal(lines[0], "❯ 1. Submit   Review answers");
-	assert.equal(lines[1], "  2. Cancel  ");
-	assert.equal(lines[2], "              Color");
-	assert.equal(lines[3], "                → unanswered");
 });

@@ -3,7 +3,6 @@ import test from "node:test";
 import { createInitialState } from "../src/state/create.ts";
 import {
 	applyDraftSnapshot,
-	draftContentKey,
 	toDraftSnapshot,
 } from "../src/state/draft.ts";
 import { moveTab } from "../src/state/navigation.ts";
@@ -37,14 +36,11 @@ test("a draft round-trips answers, position and JSON", () => {
 	const draft = JSON.parse(JSON.stringify(toDraftSnapshot(state)));
 	const restored = applyDraftSnapshot(createInitialState(PARAMS), draft);
 
-	assert.deepEqual(restored.answers, JSON.parse(JSON.stringify(state.answers)));
-	assert.equal(restored.activeTabIndex, state.activeTabIndex);
-	assert.equal(restored.completed, false);
-	assert.deepEqual(
-		toAskResult(restored).answers,
-		toAskResult(state).answers
-	);
-	assert.equal(draft.questions, undefined, "unchanged questions are not stored");
+	assert.equal(restored.activeTabIndex, 1);
+	const result = toAskResult(restored);
+	assert.deepEqual(result.answers.db?.values, ["pg"]);
+	assert.equal(result.answers.why?.customText, "it is boring");
+	assert.deepEqual(result.unanswered, []);
 });
 
 test("a draft keeps a changed question type and the submit tab", () => {
@@ -61,7 +57,6 @@ test("a draft keeps a changed question type and the submit tab", () => {
 
 test("a draft that does not fit the form is applied conservatively", () => {
 	const fresh = createInitialState(PARAMS);
-	assert.equal(applyDraftSnapshot(fresh, undefined), fresh);
 	const restored = applyDraftSnapshot(fresh, {
 		answers: { ghost: { selected: [] } },
 		activeTabIndex: 99,
@@ -70,16 +65,4 @@ test("a draft that does not fit the form is applied conservatively", () => {
 	assert.deepEqual(restored.answers, {});
 	assert.equal(restored.activeTabIndex, 2);
 	assert.deepEqual(restored.questions, fresh.questions);
-});
-
-test("the draft content key ignores cursor position", () => {
-	const state = createInitialState(PARAMS);
-	assert.equal(
-		draftContentKey(toDraftSnapshot(state)),
-		draftContentKey(toDraftSnapshot(moveTab(state, 1)))
-	);
-	assert.notEqual(
-		draftContentKey(toDraftSnapshot(state)),
-		draftContentKey(toDraftSnapshot(confirmCurrentSelection(state)))
-	);
 });

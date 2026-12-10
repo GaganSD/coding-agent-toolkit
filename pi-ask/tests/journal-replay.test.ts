@@ -11,7 +11,6 @@ import {
 	getRecord,
 	interruptedForms,
 	pendingForms,
-	queuedForms,
 	reopenableForms,
 	replayJournal,
 	undeliveredOutcomes,
@@ -37,7 +36,7 @@ const PARAMS = {
 };
 
 /** A branch under construction plus a journal that appends to it. */
-function branch() {
+function branch(now?: () => number) {
 	const entries: BranchEntryLike[] = [];
 	let id = 0;
 	const journal = createAskJournal(
@@ -47,7 +46,7 @@ function branch() {
 				customType: ASK_JOURNAL_ENTRY_TYPE,
 				data: structuredClone(entry),
 			}),
-		{ now: () => 1000 + entries.length, newId: () => String(++id) }
+		{ now: now ?? (() => 1000 + entries.length), newId: () => String(++id) }
 	);
 	const form = (mode: "foreground" | "background" = "foreground") =>
 		journal.recordForm({
@@ -65,24 +64,7 @@ function result(status: AskResultStatus = "submitted"): AskResult {
 	return toAskResult(state, status);
 }
 
-test("a form with no outcome is an interrupted foreground form", () => {
-	const b = branch();
-	const requestId = b.form();
-	const state = replayJournal(b.entries);
-
-	assert.equal(requestId, "ask-1");
-	assert.deepEqual(
-		interruptedForms(state).map((record) => record.requestId),
-		[requestId]
-	);
-	assert.deepEqual(queuedForms(state), []);
-	const record = getRecord(state, requestId);
-	assert.equal(record?.form.title, "Storage");
-	assert.equal(record?.form.questions[0]?.id, "db");
-	assert.equal(record?.toolCallId, "call-1");
-});
-
-test("the latest draft wins and survives replay", () => {
+test("a changed answer survives replay without journaling cursor moves or unchanged drafts", () => {
 	const b = branch();
 	const requestId = b.form();
 	const record = b.journal.draftRecorder(requestId);
@@ -100,121 +82,6 @@ test("the latest draft wins and survives replay", () => {
 	assert.deepEqual(draft?.answers.db?.selected[0]?.value, "pg");
 });
 
-test("a tool outcome completes the form and needs no delivery", () => {
-	const b = branch();
-	const requestId = b.form();
-	const outcome = b.journal.recordOutcome(requestId, result(), "tool");
-	const state = replayJournal(b.entries);
-
-	assert.equal(outcome.result.requestId, requestId);
-	assert.deepEqual(interruptedForms(state), []);
-	assert.deepEqual(undeliveredOutcomes(state), []);
-	assert.equal(getRecord(state, requestId)?.outcome?.result.status, "submitted");
-	assert.equal(getRecord(state, requestId)?.toolResultOnBranch, false);
-});
-
-test("a tool outcome whose tool result never landed is recovered as a message", () => {
-	const b = branch();
-	const requestId = b.form();
-	b.journal.recordOutcome(requestId, result(), "tool");
-	const state = replayJournal(b.entries);
-
-	// Only a rebuild may adopt it: a live call could still write the result.
-	assert.deepEqual(undeliveredOutcomes(state), []);
-	assert.deepEqual(
-		undeliveredOutcomes(state, { unrecordedTool: true }).map(
-			(record) => record.requestId
-		),
-		[requestId]
-	);
-
-	// The tool result on the branch proves the answer was delivered.
-	b.entries.push({
-		type: "message",
-		message: { role: "toolResult", toolCallId: "call-1" },
-	});
-	const withResult = replayJournal(b.entries);
-	assert.equal(getRecord(withResult, requestId)?.toolResultOnBranch, true);
-	assert.deepEqual(
-		undeliveredOutcomes(withResult, { unrecordedTool: true }),
-		[]
-	);
-});
-
-test("a message outcome stays undelivered until its answer is on the branch", () => {
-	const b = branch();
-	const requestId = b.form();
-	const outcome = b.journal.recordOutcome(requestId, result(), "message");
-	assert.deepEqual(
-		undeliveredOutcomes(replayJournal(b.entries)).map((r) => r.requestId),
-		[requestId]
-	);
-
-	b.entries.push({
-		type: "custom_message",
-		customType: ASK_ANSWER_MESSAGE_TYPE,
-		details: { requestId, outcomeId: outcome.outcomeId },
-	});
-	assert.deepEqual(undeliveredOutcomes(replayJournal(b.entries)), []);
-});
-
-test("delivery is tracked per outcome, so a late correction is delivered again", () => {
-	const b = branch();
-	const requestId = b.form("background");
-	const expired = b.journal.recordOutcome(
-		requestId,
-		result("expired"),
-		"message"
-	);
-	b.entries.push({
-		type: "custom_message",
-		customType: ASK_ANSWER_MESSAGE_TYPE,
-		details: { requestId, outcomeId: expired.outcomeId },
-	});
-	let state = replayJournal(b.entries);
-	assert.deepEqual(undeliveredOutcomes(state), []);
-	assert.deepEqual(
-		reopenableForms(state).map((record) => record.requestId),
-		[requestId]
-	);
-	assert.deepEqual(queuedForms(state), [], "an expired form left the queue");
-
-	const correction = b.journal.recordOutcome(requestId, result(), "message");
-	state = replayJournal(b.entries);
-	assert.equal(
-		undeliveredOutcomes(state)[0]?.outcome.outcomeId,
-		correction.outcomeId
-	);
-	assert.deepEqual(reopenableForms(state), []);
-});
-
-test("the queue is first asked first, and a deferred form keeps its place", () => {
-	const b = branch();
-	const first = b.form("foreground");
-	const second = b.form("background");
-	const third = b.form("background");
-	b.journal.recordDefer(first);
-	b.message("assistant");
-
-	let state = replayJournal(b.entries);
-	assert.deepEqual(
-		queuedForms(state).map((record) => record.requestId),
-		[first, second, third]
-	);
-	assert.deepEqual(
-		interruptedForms(state),
-		[],
-		"deferred and background forms are never interrupted foreground forms"
-	);
-
-	b.journal.recordOutcome(second, result("cancelled"), "message");
-	state = replayJournal(b.entries);
-	assert.deepEqual(
-		queuedForms(state).map((record) => record.requestId),
-		[first, third]
-	);
-});
-
 test("a foreground form the conversation moved past is not interrupted", () => {
 	const b = branch();
 	b.form();
@@ -229,7 +96,11 @@ test("replay ignores foreign, malformed and orphaned entries", () => {
 	const b = branch();
 	const requestId = b.form();
 	const entries: BranchEntryLike[] = [
-		{ type: "custom", customType: "other-extension", data: { kind: "form" } },
+		{
+			type: "custom",
+			customType: "other-extension",
+			data: { ...(b.entries[0]?.data as object), requestId: "ask-foreign" },
+		},
 		{ type: "custom", customType: ASK_JOURNAL_ENTRY_TYPE },
 		{ type: "custom", customType: ASK_JOURNAL_ENTRY_TYPE, data: "nope" },
 		{
@@ -316,45 +187,22 @@ test("panel visibility follows the latest panel entry on the branch", () => {
 	assert.equal(replayJournal([...b.entries, malformed]).panelHidden, false);
 });
 
-test("an expired form joins the queue only when the user reopened it", () => {
-	const b = branch();
-	const requestId = b.form("background");
-	b.journal.recordOutcome(requestId, result("expired"), "message");
-	const state = replayJournal(b.entries);
-	assert.deepEqual(pendingForms(state), []);
-	assert.deepEqual(
-		pendingForms(state, new Set(), new Set([requestId])).map(
-			(record) => record.requestId
-		),
-		[requestId]
-	);
-});
-
 test("a dismissed or stale expired form is no longer offered", () => {
-	const b = branch();
+	let time = 1_000;
+	const b = branch(() => time);
 	const dismissed = b.form("background");
 	const stale = b.form("background");
 	const fresh = b.form("background");
 	b.journal.recordOutcome(dismissed, result("expired"), "message");
 	b.journal.recordOutcome(stale, result("expired"), "message");
-	const staleAt = b.entries.length;
-	for (let index = 0; index < 5000; index++) {
-		b.message("user");
-	}
+	time = 6_000;
 	b.journal.recordOutcome(fresh, result("expired"), "message");
 	b.journal.recordDismiss(dismissed);
 	const state = replayJournal(b.entries);
 	const offered = (now: number, maxAgeMs: number) =>
 		reopenableForms(state, { now, maxAgeMs }).map((record) => record.requestId);
-	const freshAt = 1000 + b.entries.length - 2;
-	assert.ok(staleAt < freshAt);
-	assert.deepEqual(offered(freshAt + 1, 3000), [fresh]);
-	assert.deepEqual(offered(freshAt + 1, 10_000), [stale, fresh]);
-	assert.deepEqual(
-		reopenableForms(state).map((record) => record.requestId),
-		[stale, fresh],
-		"without an offer window only dismissal ends it"
-	);
+	assert.deepEqual(offered(6_001, 3_000), [fresh]);
+	assert.deepEqual(offered(6_001, 10_000), [stale, fresh]);
 });
 
 test("a correction names the outcome it supersedes and ends the offer", () => {

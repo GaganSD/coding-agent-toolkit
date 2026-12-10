@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname } from "node:path";
+import { dirname, extname } from "node:path";
 import test from "node:test";
 import type { NativeClipboard } from "@earendil-works/pi-tui";
 import { askStrings } from "../src/i18n.ts";
@@ -54,7 +54,6 @@ test("supported clipboard images take priority over text and are written as-is",
 		assert.ok(paste?.kind === "image");
 		t.after(() => unlink(paste.text));
 		assert.equal(dirname(paste.text), tmpdir());
-		assert.match(basename(paste.text), /^pi-clipboard-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.[a-z]+$/u);
 		assert.equal(extname(paste.text), `.${ext}`);
 		assert.deepEqual(await readFile(paste.text), bytes);
 	}

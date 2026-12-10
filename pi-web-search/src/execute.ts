@@ -30,7 +30,7 @@ import {
 	isProviderError,
 	providerError,
 } from "./providers/types.ts";
-import { type SearchToolName, formatSearchError, trimQuery } from "./utils.ts";
+import { type SearchToolName, formatSearchError, searchDisabledError, trimQuery } from "./utils.ts";
 
 export type SearchScope = ProviderFamily | "both";
 
@@ -137,6 +137,7 @@ export async function executeSearch(
 			configIssue = resolved.error.issue?.summary.slice(0, 240);
 			throw resolved.error;
 		}
+		if (!resolved.enabled) throw searchDisabledError();
 		if (params.requireResearch && !resolved.researchEnabled) {
 			thoroughOff = true;
 			throw providerError(

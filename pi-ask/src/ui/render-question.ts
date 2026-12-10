@@ -5,200 +5,98 @@ import {
 } from "@earendil-works/pi-tui";
 import { UI_DIMENSIONS, UI_TEXT } from "../constants/ui.ts";
 import { askStrings } from "../i18n.ts";
+import { isOptionSelected } from "../state/answers.ts";
+import {
+	getAnswer,
+	getOptionNote,
+	getQuestionNote,
+	isInputOpenForQuestion,
+	isOptionNoteOpen,
+	isQuestionNoteOpen,
+} from "../state/selectors.ts";
+import type { AskDisplayOption } from "../types.ts";
 import {
 	pushSavedNote,
 	pushWrappedText,
 	renderEditorBlock,
 } from "./render-helpers.ts";
 import type { QuestionRenderContext, Theme } from "./render-types.ts";
-import {
-	buildQuestionScreenModel,
-	type OptionDetailModel,
-	type OptionRowModel,
-} from "./view-models/question.ts";
 
 export function renderQuestionScreen(context: QuestionRenderContext) {
-	const { lines, question, theme, width } = context;
-	const model = buildQuestionScreenModel(context);
-
+	const { lines, question, state, theme, width } = context;
 	pushWrappedText(lines, question.prompt, width, theme, "text", " ", " ");
-	if (context.state.skipped?.includes(question.id)) {
-		pushWrappedText(
-			lines,
-			UI_TEXT.skippedQuestion,
-			width,
-			theme,
-			"warning",
-			" ",
-			" "
-		);
+	if (state.skipped?.includes(question.id)) {
+		pushWrappedText(lines, UI_TEXT.skippedQuestion, width, theme, "warning", " ", " ");
 	}
-	renderQuestionNote(lines, model.questionNote, context);
 
-	for (const row of model.rows) {
-		renderStandardOption(lines, row, context);
+	if (isQuestionNoteOpen(state, question.id)) {
+		renderInlineEditor(context, " ", UI_TEXT.editorPlaceholderNote);
+	} else {
+		const note = getQuestionNote(state, question.id);
+		if (note) pushSavedNote({ lines, note, width, theme, indent: " " });
 	}
-}
-
-function renderQuestionNote(
-	lines: string[],
-	questionNote: ReturnType<typeof buildQuestionScreenModel>["questionNote"],
-	context: QuestionRenderContext
-) {
-	if (!questionNote) {
-		lines.push("");
-		return;
-	}
-	if (questionNote.kind === "editor") {
-		renderEditorWithIndent({
-			lines,
-			editor: context.editor,
-			width: context.width,
-			theme: context.theme,
-			indent: " ",
-			padding: UI_DIMENSIONS.editorContentPadding,
-			placeholder: questionNote.placeholder,
-		});
-		lines.push("");
-		return;
-	}
-	pushSavedNote({
-		lines,
-		note: questionNote.text,
-		width: context.width,
-		theme: context.theme,
-		indent: " ",
-	});
 	lines.push("");
+
+	for (const [index, option] of context.options.entries()) {
+		renderOption(context, option, index);
+	}
 }
 
-function renderStandardOption(
-	lines: string[],
-	row: OptionRowModel,
-	context: QuestionRenderContext
-) {
-	if (row.isCustom && row.detail?.kind === "editor") {
-		renderInteractiveCustomOption(lines, row, context);
-		return;
-	}
+const OPTION_INDENT = "     ";
 
+function renderOption(context: QuestionRenderContext, option: AskDisplayOption, index: number) {
+	const { lines, question, state, theme, width } = context;
+	const answer = getAnswer(state, question.id);
+	const active = index === state.activeOptionIndex;
+	const custom = option.isCustomOption;
+	const freeform = option.isFreeformOnlyOption;
+	const inputOpen = custom && active && isInputOpenForQuestion(state, question.id);
+	const answered = custom
+		? Boolean(answer?.customSelected && answer.customText?.trim())
+		: isOptionSelected(answer, option.value);
+	const pointer = freeform ? (inputOpen ? " " : "") : active ? "❯ " : "  ";
+	const prefix = question.type === "multi" ? `[${answered ? "x" : " "}] ` : "";
+	const fallback = context.fallbackMarked && !custom && question.fallback === option.value;
+	const label = `${prefix}${option.label}${fallback ? ` ${askStrings().fallbackOptionMarker}` : ""}`;
 	pushWrappedText(
-		lines,
-		formatOptionLabel(row),
-		context.width,
-		context.theme,
-		row.color,
-		row.pointer,
-		" ".repeat(visibleWidth(row.pointer))
+		lines, label, width, theme, answered ? "success" : active ? "accent" : "text",
+		pointer, " ".repeat(visibleWidth(pointer))
 	);
-	renderOptionSubtitle(
-		lines,
-		row.description,
-		row.recommended,
-		context.width,
-		context.theme
-	);
-	renderOptionDetail(lines, row.detail, context, {
-		suppressLeadingGap: !!row.description,
-	});
+
+	if (inputOpen) {
+		if (freeform) lines.push("");
+		renderInlineEditor(context, freeform ? " " : OPTION_INDENT, UI_TEXT.editorPlaceholderInput);
+		return;
+	}
+
+	renderOptionSubtitle(lines, option.description, option.recommended === true, width, theme);
+	if (custom) {
+		if (answer?.customText) {
+			if (freeform && !option.description) lines.push("");
+			pushWrappedText(lines, answer.customText, width, theme, "muted", OPTION_INDENT, OPTION_INDENT);
+		}
+	} else if (isOptionNoteOpen(state, question.id, option.value)) {
+		renderInlineEditor(context, OPTION_INDENT, UI_TEXT.editorPlaceholderNote);
+	} else {
+		const note = getOptionNote(state, question.id, option.value);
+		if (note) pushSavedNote({ lines, note, width, theme, indent: OPTION_INDENT });
+	}
 }
 
-function renderOptionDetail(
-	lines: string[],
-	detail: OptionDetailModel | undefined,
-	context: QuestionRenderContext,
-	options: { indent?: string; suppressLeadingGap?: boolean } = {}
-) {
-	if (!detail) {
-		return;
-	}
-	const indent = options.indent ?? "     ";
-	const padding =
-		indent === " "
-			? UI_DIMENSIONS.editorContentPadding
-			: UI_DIMENSIONS.editorIndentedPadding;
-	if (detail.withGap && !options.suppressLeadingGap) {
-		lines.push("");
-	}
-	if (detail.kind === "editor") {
-		renderEditorWithIndent({
-			lines,
-			editor: context.editor,
-			width: context.width,
-			theme: context.theme,
-			indent,
-			padding,
-			placeholder: detail.placeholder,
-		});
-		return;
-	}
-	if (detail.kind === "saved-note") {
-		pushSavedNote({
-			lines,
-			note: detail.text,
-			width: context.width,
-			theme: context.theme,
-			indent,
-		});
-		return;
-	}
-	pushWrappedText(
-		lines,
-		detail.text,
-		context.width,
-		context.theme,
-		"muted",
-		indent,
-		indent
-	);
-}
-
-function renderEditorWithIndent(args: {
-	lines: string[];
-	editor: QuestionRenderContext["editor"];
-	width: number;
-	theme: Theme;
-	indent: string;
-	padding: number;
-	placeholder: string;
-}) {
-	const { lines, editor, width, theme, indent, padding, placeholder } = args;
+function renderInlineEditor(context: QuestionRenderContext, indent: string, placeholder: string) {
+	const { lines, editor, width, theme } = context;
+	const padding = indent === " "
+		? UI_DIMENSIONS.editorContentPadding
+		: UI_DIMENSIONS.editorIndentedPadding;
 	renderEditorBlock({
 		lines,
-		editorLines: editor.render(
-			Math.max(UI_DIMENSIONS.editorMinWidth, width - padding)
-		),
+		editorLines: editor.render(Math.max(UI_DIMENSIONS.editorMinWidth, width - padding)),
 		width,
 		theme,
 		indent,
 		availableWidth: width - visibleWidth(indent),
 		placeholder,
 		isEmpty: editor.getText().length === 0,
-	});
-}
-
-function formatOptionLabel(row: OptionRowModel): string {
-	const label = `${row.prefix}${row.label}`;
-	return row.fallback ? `${label} ${askStrings().fallbackOptionMarker}` : label;
-}
-
-function renderInteractiveCustomOption(
-	lines: string[],
-	row: OptionRowModel,
-	context: QuestionRenderContext
-) {
-	const indent = row.isFreeformOnly ? " " : row.pointer;
-	pushWrappedText(
-		lines,
-		formatOptionLabel(row),
-		context.width,
-		context.theme,
-		row.color,
-		indent,
-		" ".repeat(visibleWidth(indent))
-	);
-	renderOptionDetail(lines, row.detail, context, {
-		indent: row.isFreeformOnly ? " " : undefined,
 	});
 }
 

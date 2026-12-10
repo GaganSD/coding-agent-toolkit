@@ -1,5 +1,5 @@
 import { githubToken } from "../env.ts";
-import { type FetchLike, getJson } from "./http.ts";
+import { type FetchLike, getJson, normalizeHttpError, retryAfterMs } from "./http.ts";
 import type { SearchRequest } from "./index.ts";
 import { sourcesFromResults } from "./results.ts";
 import { type SearchResultDetail, providerError, type StreamResult } from "./types.ts";
@@ -43,6 +43,22 @@ export async function githubSearch(
 		signal: req.signal,
 		timeoutMs: req.settings.timeoutMs,
 		fetchImpl: options.fetchImpl,
+		httpError: (response, body) => {
+			if (response.status === 403) {
+				const after = retryAfterMs(response.headers.get("retry-after"));
+				const quotaExhausted = response.headers.get("x-ratelimit-remaining") === "0";
+				if (quotaExhausted || after !== undefined) {
+					const reset = response.headers.get("x-ratelimit-reset");
+					const untilReset = quotaExhausted && reset && /^\d+$/u.test(reset)
+						? retryAfterMs(String(Number(reset) - Date.now() / 1000))
+						: undefined;
+					return providerError("rate_limited", "GitHub code search rate limit reached.", {
+						status: response.status, retryAfterMs: after ?? untilReset,
+					});
+				}
+			}
+			return normalizeHttpError(response, body);
+		},
 		onResponse: (response, redact) => {
 			const rawId = response.headers.get("x-github-request-id");
 			requestId = rawId === null ? undefined : redact?.(rawId) ?? rawId;

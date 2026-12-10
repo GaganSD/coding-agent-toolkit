@@ -4,107 +4,6 @@
  * Simplified Chinese. Unknown tags fall back to English.
  */
 
-export interface AskStrings {
-	/** Row that navigates to the previous question, carrying its tab label. */
-	backTo: (label: string) => string;
-	/** Row that leaves a multi-question card, carrying the picked count. */
-	done: (count: number) => string;
-	/** Row that advances a single-choice card without answering. */
-	skip: string;
-	/** Row that opens a freeform answer prompt. */
-	typeYourOwn: string;
-	/** Title of the freeform answer prompt. */
-	customAnswerTitle: string;
-	/** Editor notice when a clipboard read or write fails. */
-	clipboardPasteFailed: (message: string) => string;
-	clipboardPathHasControls: string;
-	clipboardImageUnsupported: string;
-	/** Heading of the pre-submit review card. */
-	reviewHeading: string;
-	/** Row that submits the whole flow from the review card. */
-	submitAnswers: string;
-	/** Row that cancels the flow from the review card. */
-	cancel: string;
-	/** Placeholder for an unanswered question in the review card. */
-	noAnswer: string;
-	/** Marker for a question with no answer in model-facing summaries. */
-	unansweredMark: string;
-	/** Note that questions were shown as a different select type. */
-	presentationNote: (
-		presentedTypes: ReadonlyArray<"single" | "multi">
-	) => string;
-	/** External notification line for a waiting question. */
-	questionWaiting: (subject: string) => string;
-	/** Marker appended to a recommended option's row. */
-	recommendedMarker: string;
-	/** One-line summary returned to the model when the user cancels. */
-	cancelledSummary: string;
-	/** One-line summary returned to the model when the user submits. */
-	submittedSummary: string;
-	/** The user cancelled and said why. */
-	cancelledWithComment: (comment: string) => string;
-	/** Appended to an answer line for a question the user skipped. */
-	skippedMark: string;
-	/** Trailer naming the skipped questions and what a skip means. */
-	skippedSummary: (labels: string[]) => string;
-	/** The reason line of a delivered cancellation. */
-	cancelReason: (comment: string) => string;
-	/** Receipt returned to the model for a background call. */
-	queuedSummary: (requestId: string, pending?: number) => string;
-	/** Receipt returned to the model when the user chose "answer later". */
-	deferredSummary: (requestId: string) => string;
-	/** Appended to an answer the tool applied itself after the limit lapsed. */
-	fallbackMark: string;
-	/** Trailer returned to the model after the time limit lapsed. */
-	expiredSummary: (fallbackLabels: string[]) => string;
-	/** Heading of the follow-up message that carries a late answer. */
-	answerDelivered: (requestId: string, title?: string) => string;
-	/** Follow-up message for a form cancelled after its tool call ended. */
-	cancelDelivered: (requestId: string, title?: string) => string;
-	/** Heading of the follow-up message for a form that timed out while queued. */
-	expiredDelivered: (requestId: string, title?: string) => string;
-	/** Heading when the user answers a form that had timed out (late override). */
-	correctionDelivered: (requestId: string, title?: string) => string;
-	/** Heading when the user cancels a form that had timed out. */
-	correctionCancelDelivered: (requestId: string, title?: string) => string;
-	/** Form header while the limit counts down. */
-	countdownRunning: (remaining: string, hasFallback: boolean) => string;
-	/** Form header after the user stopped the countdown. */
-	countdownStopped: string;
-	/** Marks the option the agent declared as its fallback. */
-	fallbackOptionMarker: string;
-	/** Form header when an expired form is reopened for a correction. */
-	lateOverrideBanner: string;
-	/** Under the editor: expired forms that can still be answered. */
-	expiredIndicator: (count: number) => string;
-	/** Shown to the user when an interrupted form reopens. */
-	recoveredNotice: string;
-	/** Line under the editor while forms wait in the queue. */
-	pendingIndicator: (info: {
-		focused: boolean;
-		forms: number;
-		key: string;
-		questions: number;
-	}) => string;
-	/** A background question arrived while the panel is hidden. */
-	queuedHiddenNotice: string;
-	/** `/ask-panel` with nothing in the queue. */
-	nothingPending: string;
-	/** `/ask-panel` outside the interactive TUI. */
-	panelNeedsTui: string;
-	/** This Pi cannot move the keyboard into the panel. */
-	panelFocusUnsupported: string;
-	/** Transcript card headings for a delivered answer or cancellation. */
-	answeredCardLabel: string;
-	cancelledCardLabel: string;
-	correctedCardLabel: string;
-	expiredCardLabel: string;
-	/** Short transcript labels for the non-answer statuses. */
-	queuedLabel: string;
-	deferredLabel: string;
-	expiredLabel: string;
-}
-
 const EN_RECEIPT_RULES =
 	"This is a receipt, not an answer or approval. Continue only with work that does not depend on it; the answer arrives in a later message. Do not ask again.";
 const ZH_RECEIPT_RULES =
@@ -124,44 +23,44 @@ function formRef(requestId: string, title?: string): string {
 	return title ? `${requestId} (${title})` : requestId;
 }
 
-const EN_STRINGS: AskStrings = {
-	backTo: (label) => `← Back to ${label}`,
-	done: (count) => `✔ Done (${count} selected)`,
+const EN_STRINGS = {
+	backTo: (label: string) => `← Back to ${label}`,
+	done: (count: number) => `✔ Done (${count} selected)`,
 	skip: "→ Skip for now",
 	typeYourOwn: "✎ Type your own",
 	customAnswerTitle: "Type your answer:",
-	clipboardPasteFailed: (message) => `Failed to paste from clipboard: ${message}`,
+	clipboardPasteFailed: (message: string) => `Failed to paste from clipboard: ${message}`,
 	clipboardPathHasControls: "Clipboard file path contains control characters",
 	clipboardImageUnsupported: "Clipboard image format is not supported",
 	reviewHeading: "Review your answers",
 	submitAnswers: "✔ Submit answers",
 	cancel: "✕ Cancel",
 	noAnswer: "—",
-	unansweredMark: EN_UNANSWERED_MARK,
-	presentationNote: (presentedTypes) => {
+	unansweredMark: EN_UNANSWERED_MARK as string,
+	presentationNote: (presentedTypes: ReadonlyArray<"single" | "multi">) => {
 		const labels = [...new Set(presentedTypes)].map((type) =>
 			type === "single" ? "single-select" : "multi-select"
 		);
 		return `Note: Some questions were presented as ${labels.join(" and ")} by user preference.`;
 	},
-	questionWaiting: (subject) => `Question waiting: ${subject}`,
+	questionWaiting: (subject: string) => `Question waiting: ${subject}`,
 	recommendedMarker: "(Recommended)",
 	cancelledSummary: "User cancelled the ask flow",
 	submittedSummary: "User submitted the ask flow",
-	cancelledWithComment: (comment) =>
+	cancelledWithComment: (comment: string) =>
 		`User cancelled the ask flow. Reason: "${oneLine(comment)}". Cancellation is not approval; keep risky actions blocked.`,
 	skippedMark: "(skipped by the user)",
-	skippedSummary: (labels) =>
+	skippedSummary: (labels: string[]) =>
 		`The user skipped: ${labels.join(", ")}. A skip declines the question: it is not approval and not an answer, so do not assume one.`,
-	cancelReason: (comment) => `The user's reason: "${oneLine(comment)}".`,
-	queuedSummary: (requestId, pending) =>
+	cancelReason: (comment: string) => `The user's reason: "${oneLine(comment)}".`,
+	queuedSummary: (requestId: string, pending?: number) =>
 		`Queued as ${requestId}${
 			pending && pending > 1 ? ` (${pending} forms waiting)` : ""
 		}. ${EN_RECEIPT_RULES}`,
-	deferredSummary: (requestId) =>
+	deferredSummary: (requestId: string) =>
 		`User will answer later (${requestId}). ${EN_RECEIPT_RULES}`,
 	fallbackMark: "[fallback: not chosen by the user]",
-	expiredSummary: (fallbackLabels) =>
+	expiredSummary: (fallbackLabels: string[]) =>
 		[
 			"The user did not respond within the time limit.",
 			fallbackLabels.length > 0
@@ -169,17 +68,17 @@ const EN_STRINGS: AskStrings = {
 				: "No fallback was applied.",
 			"A fallback is your own assumption, not user approval; keep irreversible and risky actions blocked. The user may still correct it.",
 		].join(" "),
-	answerDelivered: (requestId, title) =>
+	answerDelivered: (requestId: string, title?: string) =>
 		`User answered your earlier ask_user form ${formRef(requestId, title)}:`,
-	cancelDelivered: (requestId, title) =>
+	cancelDelivered: (requestId: string, title?: string) =>
 		`User cancelled your earlier ask_user form ${formRef(requestId, title)}. Cancellation is not approval; keep risky actions blocked.`,
-	expiredDelivered: (requestId, title) =>
+	expiredDelivered: (requestId: string, title?: string) =>
 		`Your earlier ask_user form ${formRef(requestId, title)} timed out.`,
-	correctionDelivered: (requestId, title) =>
+	correctionDelivered: (requestId: string, title?: string) =>
 		`CORRECTION: the user answered your earlier ask_user form ${formRef(requestId, title)} after it timed out. This replaces the timed-out result, fallbacks included. A question marked ${EN_UNANSWERED_MARK} has none: do not rely on a fallback for it.`,
-	correctionCancelDelivered: (requestId, title) =>
+	correctionCancelDelivered: (requestId: string, title?: string) =>
 		`CORRECTION: the user cancelled your earlier ask_user form ${formRef(requestId, title)} after it timed out. Any fallback you applied is withdrawn. Cancellation is not approval; keep risky actions blocked.`,
-	countdownRunning: (remaining, hasFallback) =>
+	countdownRunning: (remaining: string, hasFallback: boolean) =>
 		hasFallback
 			? `⏱ No reply in ${remaining}: the marked fallback will be applied. Press any key to stop the countdown.`
 			: `⏱ Times out in ${remaining} with no answer applied. Press any key to stop the countdown.`,
@@ -187,10 +86,15 @@ const EN_STRINGS: AskStrings = {
 	fallbackOptionMarker: "(fallback)",
 	lateOverrideBanner:
 		"This form timed out. Your answer is sent to the agent as a correction.",
-	expiredIndicator: (count) =>
+	expiredIndicator: (count: number) =>
 		`↺ ${count === 1 ? "1 timed-out form" : `${count} timed-out forms`} can still be answered · /ask-panel`,
 	recoveredNotice: "Reopened a question left unanswered when Pi last stopped",
-	pendingIndicator: ({ focused, forms, key, questions }) =>
+	pendingIndicator: ({ focused, forms, key, questions }: {
+		focused: boolean;
+		forms: number;
+		key: string;
+		questions: number;
+	}) =>
 		[
 			questions > 0
 				? `? ${count(questions, "unanswered question")} in ${count(forms, "form")}`
@@ -213,6 +117,8 @@ const EN_STRINGS: AskStrings = {
 	deferredLabel: "Answer later",
 	expiredLabel: "Expired",
 };
+
+type AskStrings = typeof EN_STRINGS;
 
 const ZH_STRINGS: AskStrings = {
 	backTo: (label) => `← 返回${label}`,

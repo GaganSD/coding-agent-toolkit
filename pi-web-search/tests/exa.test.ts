@@ -270,6 +270,18 @@ test("keyless path initializes then calls web_search_exa with a derived objectiv
 
 // --- parseExaSearchText ------------------------------------------------------
 
+test("keyless Exa keeps CRLF page boundaries and citations separate", async () => {
+	const { fetchImpl } = mcpFetch([[
+		"Title: First page", "URL: https://example.test/first", "Highlights:", "> First excerpt.", "",
+		"Title: Second page", "URL: https://example.test/second", "Highlights:", "> Second excerpt.",
+	].join("\r\n")]);
+	const result = await withoutKey(() => exaSearch(request(), { fetchImpl }));
+	assert.deepEqual(result.searchResults?.map(({ url, citedText }) => [url, citedText]), [
+		["https://example.test/first", "First excerpt."],
+		["https://example.test/second", "Second excerpt."],
+	]);
+});
+
 test("an untitled page falls back to its url in the Source list", async () => {
 	// format.ts renders `Source.title` verbatim, so the fallback must live in
 	// the transport: asserted end-to-end through exaSearch's real source normalization.
