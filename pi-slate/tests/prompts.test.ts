@@ -24,7 +24,11 @@ import { installPromptPicker } from "../extensions/pi-slate/prompts.ts";
 
 type Picker = Component & Focusable & { handleInput(data: string): void };
 type Factory = (tui: TUI, theme: Theme, kb: KeybindingsManager, done: (value: string | undefined) => void) => Picker;
-const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text } as Theme;
+const theme = {
+  fg: (_name: string, text: string) => text,
+  bold: (text: string) => text,
+  style: (text: string) => text,
+} satisfies Pick<Theme, "fg" | "bold" | "style">;
 
 async function fixture(t: test.TestContext, files: Record<string, string>, kb = new KeybindingsManager(), chord?: string) {
   initTheme("dark", false);
@@ -39,6 +43,7 @@ async function fixture(t: test.TestContext, files: Record<string, string>, kb = 
   const pasted: string[] = [];
   const notices: string[] = [];
   let opened = 0;
+  const terminal = { rows: 30 };
   let shutdown = () => {};
   let interact: (picker: Picker, done: (value: string | undefined) => void) => void = () => {};
   installPromptPicker({
@@ -52,7 +57,7 @@ async function fixture(t: test.TestContext, files: Record<string, string>, kb = 
     ui: {
       custom: (factory: Factory) => new Promise<string | undefined>((resolve) => {
         opened++;
-        const picker = factory({ requestRender() {} } as TUI, theme, kb, resolve);
+        const picker = factory({ terminal, requestRender() {} } as TUI, theme as unknown as Theme, kb, resolve);
         picker.focused = true;
         interact(picker, resolve);
       }),
@@ -61,7 +66,7 @@ async function fixture(t: test.TestContext, files: Record<string, string>, kb = 
     },
   } as unknown as ExtensionContext;
   return {
-    ctx, pasted, notices,
+    ctx, pasted, notices, terminal,
     get opened() { return opened; },
     get shortcut() { return shortcut; },
     open: (context = ctx) => handler("", context),
@@ -82,7 +87,8 @@ test("picker searches live bodies, strips frontmatter, and inserts only on confi
   f.interact((picker) => {
     assert.ok(picker.render(60).join("\n").includes(CURSOR_MARKER));
     assert.match(textOf(picker), /alpha/);
-    assert.doesNotMatch(textOf(picker), /Other body/);
+    assert.match(textOf(picker), /Other body/);
+    assert.doesNotMatch(textOf(picker), /Inspect changes/);
     picker.handleInput("NEEDLE");
     assert.match(textOf(picker), /Review code/);
     assert.doesNotMatch(textOf(picker), /alpha/);
@@ -106,6 +112,54 @@ test("picker sorts names naturally and searches ids, names, and descriptions", a
     await f.open();
     assert.equal(f.pasted.at(-1), expected);
   }
+});
+
+test("picker uses Slate's split frame and previews only the selected template", async (t) => {
+  const body = "Preview body with \x1b[31mplain text\x1b[0m\n" + "long line\n".repeat(24);
+  const f = await fixture(t, {
+    first: "Opening template",
+    second: `---\nname: Second template\ndescription: Explains the second template\n---\n${body}`,
+  });
+  f.interact(picker => {
+    const initial = textOf(picker, 88);
+    assert.match(initial, /^╭─+╮/u);
+    assert.match(initial, /Templates 1\/2/u);
+    assert.match(initial, /│ Opening template/u);
+    assert.match(initial, /› first.*│/u);
+    assert.match(initial, /↑↓.*Move.*Enter.*Insert.*Esc.*Close/u);
+    assert.doesNotMatch(initial, /Preview body|Explains the second template/u);
+    picker.handleInput("\x1b[B");
+    const second = textOf(picker, 88);
+    assert.match(second, /Templates 2\/2/u);
+    assert.match(second, /› Second template.*│/u);
+    assert.match(second, /Explains the second template/u);
+    assert.match(second, /Preview body with plain text/u);
+    assert.match(second, /│ …\s+│/u);
+    assert.doesNotMatch(picker.render(88).join("\n"), /\x1b\[31m/u);
+    assert.deepEqual(f.pasted, []);
+    picker.handleInput("\r");
+  });
+  await f.open();
+  assert.deepEqual(f.pasted, [body]);
+});
+
+test("picker stacks before compacting and still filters with spaces in tight terminals", async (t) => {
+  const f = await fixture(t, { a: "First body", b: "Second body" });
+  f.interact(picker => {
+    assert.match(textOf(picker, 48), /─{40,} +│/u);
+    assert.match(textOf(picker, 48), /First body/u);
+    f.terminal.rows = 7;
+    picker.handleInput("Second");
+    picker.handleInput(" ");
+    picker.handleInput("body");
+    assert.match(textOf(picker, 32), /Second body/u);
+    assert.match(textOf(picker, 32), /› b/u);
+    assert.equal(picker.render(32).length, 5);
+    assert.ok(picker.render(32).join("\n").includes(CURSOR_MARKER));
+    picker.handleInput("\r");
+  });
+  await f.open();
+  assert.deepEqual(f.pasted, ["Second body"]);
 });
 
 test("picker closes without changing the editor on Escape or Ctrl+C", async (t) => {
@@ -181,6 +235,8 @@ test("picker rows fit narrow widths including no matches and multiline names", a
       }
     }
     picker.handleInput("not found");
+    assert.match(textOf(picker, 88), /No matching prompts/u);
+    assert.doesNotMatch(textOf(picker, 88), /Enter.*Insert/u);
     for (const line of picker.render(12)) assert.ok(visibleWidth(line) <= 12);
     picker.handleInput("\r");
     picker.handleInput("\x1b");

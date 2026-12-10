@@ -69,9 +69,7 @@ Run `/slate progress` to set the animation that shows while the model works.
 
 ### Prompt Templates
 
-Run `/prompts` to find a prompt template and insert it into the composer.
-
-![Slate prompt template picker](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-prompts.png)
+Run `/prompts` to find a prompt template by name, description, or body. Use ↑/↓ to browse and preview the selected template. Enter inserts it into the composer without sending it; Esc closes the picker without changing the draft.
 
 ### Claude Code Tool Style
 
