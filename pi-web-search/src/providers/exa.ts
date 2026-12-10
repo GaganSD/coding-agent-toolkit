@@ -10,6 +10,7 @@ import {
 	type SearchResultDetail,
 	type StreamResult,
 	isProviderError,
+	isRecord,
 	providerError,
 } from "./types.ts";
 
@@ -207,7 +208,7 @@ async function keyedSearch(
 		throw searchOutcome.error;
 	}
 	const body = asObject(searchOutcome.value, EXA_SEARCH_URL);
-	const results = toSearchResults(body.results).flatMap((result) => searchDetail(result) ?? []);
+	const results = toResultList<ExaRestResult>(body.results).flatMap((result) => searchDetail(result) ?? []);
 
 	if (fetchPromise) {
 		const fetchOutcome = await fetchPromise;
@@ -220,7 +221,7 @@ async function keyedSearch(
 		} else {
 			try {
 				const contents = asObject(fetchOutcome.value, EXA_CONTENTS_URL);
-				results.push(...requestedContents(toContentsResults(contents.results).map(contentsDetail), fetched.urls, warnings));
+				results.push(...requestedContents(toResultList<ExaContentsResult>(contents.results).map(contentsDetail), fetched.urls, warnings));
 			} catch (error) {
 				if (req.fetchOnly) throw error;
 				warnings.push(describeError("URL fetch", error));
@@ -520,7 +521,7 @@ function parseAdvancedSearch(text: string): { results: SearchResultDetail[]; req
 	try {
 		const body = asObject(JSON.parse(text), EXA_ADVANCED_MCP_URL);
 		if (!Array.isArray(body.results)) return;
-		const results = toSearchResults(body.results).flatMap((result) => searchDetail(result) ?? []);
+		const results = toResultList<ExaRestResult>(body.results).flatMap((result) => searchDetail(result) ?? []);
 		if (body.results.length > 0 && results.length === 0) return;
 		return { results, requestId: typeof body.requestId === "string" ? body.requestId : undefined };
 	} catch {
@@ -545,32 +546,19 @@ function searchDetail(result: ExaRestResult): SearchResultDetail | undefined {
 	};
 }
 
-function toSearchResults(value: unknown): ExaRestResult[] {
-	// An absent or empty `results` array is a successful search with no hits.
-	return toResultList(value) as ExaRestResult[];
-}
-
-function toContentsResults(value: unknown): ExaContentsResult[] {
-	return toResultList(value) as ExaContentsResult[];
-}
-
-function toResultList(value: unknown): Record<string, unknown>[] {
-	if (!Array.isArray(value)) {
-		return [];
-	}
-	return value.filter((entry): entry is Record<string, unknown> =>
-		typeof entry === "object" && entry !== null && !Array.isArray(entry)
-	);
+function toResultList<T extends object>(value: unknown): T[] {
+	// An absent or empty `results` array is a successful response with no hits.
+	return Array.isArray(value) ? value.filter(isRecord) as T[] : [];
 }
 
 function asObject(value: unknown, url: string): Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		throw providerError(
 			"parse_error",
 			`Response from ${url} was not a JSON object.`,
 		);
 	}
-	return value as Record<string, unknown>;
+	return value;
 }
 
 function describeError(prefix: string, error: unknown): string {

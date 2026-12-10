@@ -8,8 +8,8 @@ import { MAX_DOMAINS, RECENCIES, normalizeDomain, type WebFilters } from "./prov
 import { MAX_QUERY_CHARS, resolveSettings } from "./providers/config.ts";
 import type { WebSearchDetails } from "./format.ts";
 import type { RunSearchOptions } from "./providers/index.ts";
-import { isProviderError, providerError } from "./providers/types.ts";
-import { type SearchToolName, formatSearchError, searchDisabledError, trimQuery } from "./utils.ts";
+import { providerError, searchAbortError } from "./providers/types.ts";
+import { type SearchToolName, formatSearchError, searchDisabledError } from "./utils.ts";
 import { searchReadRef } from "./search_read.ts";
 
 export const SEARCH_SCOPES = ["web", "code", "both"] as const;
@@ -98,7 +98,7 @@ function validateSearchParams(params: SearchInput): ValidatedSearch | Error {
 			return providerError("invalid_input", "query accepts 1 to 3 strings.");
 		}
 		const queries = Array.isArray(query) ? query : [query];
-		if (queries.some((part) => typeof part !== "string" || !trimQuery(part))) {
+		if (queries.some((part) => typeof part !== "string" || !part.trim())) {
 			return providerError("invalid_input", "query must not be blank.");
 		}
 		if (queries.some((part) => part.length > MAX_QUERY_CHARS)) {
@@ -214,8 +214,7 @@ async function run(
 	}
 
 	if (signal?.aborted) {
-		const reason = signal.reason;
-		return formatSearchError(SEARCH_TOOL, isProviderError(reason) ? reason : providerError("aborted", "search was aborted."));
+		return formatSearchError(SEARCH_TOOL, searchAbortError(signal.reason));
 	}
 
 	try {

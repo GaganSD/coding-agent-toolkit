@@ -29,8 +29,9 @@ import {
 	type StreamResult,
 	isProviderError,
 	providerError,
+	searchAbortError,
 } from "./providers/types.ts";
-import { type SearchToolName, formatSearchError, searchDisabledError, trimQuery } from "./utils.ts";
+import { type SearchToolName, formatSearchError, searchDisabledError } from "./utils.ts";
 
 export type SearchScope = ProviderFamily | "both";
 
@@ -131,7 +132,7 @@ export async function executeSearch(
 	let thoroughOff = false;
 	let failedQueries: string[] | undefined;
 	try {
-		if (signal?.aborted) throw abortedError(signal.reason);
+		if (signal?.aborted) throw searchAbortError(signal.reason);
 		const resolved = await resolveSettings();
 		if ("error" in resolved) {
 			configIssue = resolved.error.issue?.summary.slice(0, 240);
@@ -150,7 +151,7 @@ export async function executeSearch(
 
 		const queries = Array.isArray(params.query) ? params.query : [params.query];
 		const batched = Array.isArray(params.query);
-		if (queries.some((query) => !trimQuery(query)) && !params.fetchOnly) {
+		if (queries.some((query) => !query.trim()) && !params.fetchOnly) {
 			throw providerError("unknown", "query must not be empty.");
 		}
 
@@ -161,7 +162,7 @@ export async function executeSearch(
 			: normalizeUrls(params.urls);
 
 		if (signal?.aborted) {
-			throw abortedError(signal.reason);
+			throw searchAbortError(signal.reason);
 		}
 		if (params.fetchOnly && urls.urls.length === 0) {
 			throw providerError("invalid_input", "Supply a query or at least one valid HTTP(S) URL.");
@@ -186,7 +187,7 @@ export async function executeSearch(
 				? resolved.offTopicFallback : undefined;
 			const transportLimit = batched ? Math.floor(6 / queries.length) : undefined;
 			const retrieveQuery = async (original: string): Promise<QueryResult> => {
-				const trimmed = trimQuery(original);
+				const trimmed = original.trim();
 				const parsed = family === "web" ? { query: trimmed } : parseLibraryQuery(trimmed);
 				if (parsed.library && !parsed.query) throw providerError("invalid_input", "library: requires search terms.");
 				const req: SearchRequest = {
@@ -214,7 +215,7 @@ export async function executeSearch(
 					: await runSearch(req, { ...options, family: family ?? "web", availability, reviewRelevance });
 				const deadlineExpired = () => composed.signal.aborted &&
 					isProviderError(composed.signal.reason) && composed.signal.reason.code === "timeout";
-				if (composed.signal.aborted && !(reviewRelevance && deadlineExpired())) throw abortedError(composed.signal.reason);
+				if (composed.signal.aborted && !(reviewRelevance && deadlineExpired())) throw searchAbortError(composed.signal.reason);
 
 				const withScope = { ...raw, scope: params.scope, classifierUsage: fastClassifierUsage };
 				const judged = wantJudge ? await augmentResults(req, withScope, {
@@ -225,18 +226,18 @@ export async function executeSearch(
 				}) : withScope;
 				// Preserve retrieved evidence if optional judging exhausted the deadline.
 				if (composed.signal.aborted && !((wantJudge || reviewRelevance) && deadlineExpired())) {
-					throw abortedError(composed.signal.reason);
+					throw searchAbortError(composed.signal.reason);
 				}
 				return { raw, judged, query: parsed.query };
 			};
 			const settled = batched ? await Promise.allSettled(queries.map(retrieveQuery)) : undefined;
 			if (settled?.every((entry) => entry.status === "rejected")) {
-				if (signal?.aborted) throw abortedError(signal.reason);
-				failedQueries = queries.map(trimQuery);
+				if (signal?.aborted) throw searchAbortError(signal.reason);
+				failedQueries = queries.map((query) => query.trim());
 				throw settled[0].reason;
 			}
 			const result = settled ? combineQueryResults(queries, settled) : await retrieveQuery(queries[0]);
-			if (signal?.aborted) throw abortedError(signal.reason);
+			if (signal?.aborted) throw searchAbortError(signal.reason);
 
 			const { raw, judged } = result;
 
@@ -321,7 +322,7 @@ function combineQueryResults(queries: string[], settled: PromiseSettledResult<Qu
 	const warnings: string[] = [];
 	for (let index = 0; index < settled.length; index++) {
 		const entry = settled[index];
-		const group: QueryGroup = { query: trimQuery(queries[index]) };
+		const group: QueryGroup = { query: queries[index].trim() };
 		groups.push(group);
 		if (entry.status === "rejected") {
 			const error = entry.reason;
@@ -409,13 +410,4 @@ function classifierStatus(
 		return "disabled";
 	}
 	return result.classifierStatus ?? (result.classifier ? "ran" : "disabled");
-}
-
-function abortedError(reason: unknown): unknown {
-	// Preserve any ProviderError, including `timeout` from a parent deadline:
-	// an operation timeout must never be reported as a user abort.
-	if (isProviderError(reason)) {
-		return reason;
-	}
-	return providerError("aborted", "search was aborted.");
 }

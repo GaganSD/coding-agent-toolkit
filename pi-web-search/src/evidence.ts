@@ -168,6 +168,7 @@ export class EvidenceStore {
 	private prune(): void { for (const [id, entry] of this.entries) if (entry.expires <= this.now()) this.remove(id); }
 }
 
+/** Clip to a UTF-16 character budget without splitting surrogate pairs. */
 export function sliceText(text: string, limit: number): string {
 	let end = Math.max(0, Math.min(text.length, limit));
 	if (end < text.length && end > 0 && /[\uD800-\uDBFF]/u.test(text[end - 1])) end--;

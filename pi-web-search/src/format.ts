@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { PREVIEW_PASSAGE_CHARS } from "./constants.ts";
+import { sliceText } from "./evidence.ts";
 import { isCodeSource, PROVIDER_KINDS, sourceFamily } from "./providers/types.ts";
 import { providerName } from "./ui/provider-names.ts";
 import type {
@@ -125,11 +126,6 @@ export interface TruncationLimits {
 	maxBytes?: number;
 }
 
-/** Stable one-based hit handle; refs are assigned before preview selection. */
-export function hitRef(resultId: string, index: number): string {
-	return `${resultId}:${index + 1}`;
-}
-
 /** Direct callers receive text; scripts receive evidence once, without renderer diagnostics. */
 export function formatResult(
 	text: string,
@@ -208,7 +204,7 @@ export function formatWebSearchResult(
 			...hit,
 			...(hit.title ? { title: markedClip(hit.title, 120) } : {}),
 			...(hit.ref ? {} : continuation?.resultId && index < (continuation.storedCount ?? 0)
-				? { ref: hitRef(continuation.resultId, index) } : {}),
+				? { ref: `${continuation.resultId}:${index + 1}` } : {}),
 			...previewFields(text, totalChars, effectivePreviewChars),
 		};
 		previewSources.set(rendered, { text, totalChars });
@@ -394,7 +390,7 @@ export function formatWebSearchResult(
 }
 
 function markedClip(text: string, limit: number): string {
-	return text.length > limit ? clipText(text, limit) + CLIP_MARKER : text;
+	return text.length > limit ? sliceText(text, limit) + CLIP_MARKER : text;
 }
 
 function normalizedText(text: string, source?: string): string {
@@ -402,7 +398,7 @@ function normalizedText(text: string, source?: string): string {
 }
 
 function previewFields(text: string, totalChars: number, limit: number): { citedText: string; preview?: EvidenceHit["preview"] } {
-	const shown = clipText(text, limit);
+	const shown = sliceText(text, limit);
 	return {
 		citedText: text.length > shown.length ? shown + CLIP_MARKER : shown,
 		preview: shown.length > 0 && shown.length < totalChars ? { shownChars: shown.length, totalChars } : undefined,
@@ -475,7 +471,7 @@ function compactResult(result: StreamResult): StreamResult {
 	let metadataBudget = METADATA_TOTAL_CHARS;
 	let clippedMetadata = false;
 	const metadata = (value: string): string => {
-		const clipped = clipText(value, Math.min(METADATA_MAX_CHARS, metadataBudget));
+		const clipped = sliceText(value, Math.min(METADATA_MAX_CHARS, metadataBudget));
 		metadataBudget -= clipped.length;
 		clippedMetadata ||= clipped.length < value.length;
 		return clipped;
@@ -484,7 +480,7 @@ function compactResult(result: StreamResult): StreamResult {
 	const searchResults = entries.map((entry, index) => {
 		const compact: SearchResultDetail = { ...entry };
 		if (entry.citedText !== undefined) {
-			compact.citedText = clipText(entry.citedText, Math.min(STRUCTURED_EXCERPT_MAX_CHARS, Math.floor(excerptBudget / (entries.length - index))));
+			compact.citedText = sliceText(entry.citedText, Math.min(STRUCTURED_EXCERPT_MAX_CHARS, Math.floor(excerptBudget / (entries.length - index))));
 			excerptBudget -= compact.citedText.length;
 		}
 		for (const key of ["title", "query", "source", "pageAge", "status", "type"] as const) {
@@ -503,7 +499,7 @@ function compactResult(result: StreamResult): StreamResult {
 	const queryGroups = result.queryGroups?.map((group) => ({ ...group, sources: group.sources?.map(compactSource) }));
 	const requestId = result.requestId === undefined ? undefined : metadata(result.requestId);
 	const usage = result.usage?.map((item) => ({ name: metadata(item.name), count: item.count }));
-	const text = clipText(result.text, PROVIDER_TEXT_MAX_CHARS);
+	const text = sliceText(result.text, PROVIDER_TEXT_MAX_CHARS);
 	let warningBudget = WARNINGS_TOTAL_CHARS;
 	let clippedWarnings = false;
 	const warnings: string[] = [];
@@ -512,7 +508,7 @@ function compactResult(result: StreamResult): StreamResult {
 			clippedWarnings = true;
 			break;
 		}
-		const clipped = clipText(warning, Math.min(METADATA_MAX_CHARS, warningBudget));
+		const clipped = sliceText(warning, Math.min(METADATA_MAX_CHARS, warningBudget));
 		warningBudget -= clipped.length;
 		clippedWarnings ||= clipped.length < warning.length;
 		warnings.push(clipped);
@@ -521,11 +517,4 @@ function compactResult(result: StreamResult): StreamResult {
 	if (clippedMetadata) warnings.push(`Result metadata truncated to ${METADATA_MAX_CHARS} characters per field and ${METADATA_TOTAL_CHARS} in total; citation URLs are unchanged.`);
 	if (clippedWarnings) warnings.push("Provider warnings truncated (100 entries, 1000 characters each, 8000 in total).");
 	return { ...result, text, sources, queryGroups, searchResults, warnings, requestId, usage };
-}
-
-/** Do not split a surrogate pair when clipping a preview. */
-function clipText(text: string, maxChars: number): string {
-	let end = Math.min(text.length, Math.max(0, maxChars));
-	if (end < text.length && end > 0 && /[\uD800-\uDBFF]/u.test(text[end - 1])) end--;
-	return text.slice(0, end);
 }

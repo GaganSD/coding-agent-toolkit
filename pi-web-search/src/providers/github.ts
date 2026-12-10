@@ -2,7 +2,7 @@ import { githubToken } from "../env.ts";
 import { type FetchLike, getJson, normalizeHttpError, retryAfterMs } from "./http.ts";
 import type { SearchRequest } from "./index.ts";
 import { sourcesFromResults } from "./results.ts";
-import { type SearchResultDetail, providerError, type StreamResult } from "./types.ts";
+import { type SearchResultDetail, isRecord, providerError, type StreamResult } from "./types.ts";
 
 export const GITHUB_SEARCH_URL = "https://api.github.com/search/code";
 
@@ -146,8 +146,4 @@ function encodePath(path: string): string {
 function readString(record: Record<string, unknown>, key: string): string | undefined {
 	const value = record[key];
 	return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }

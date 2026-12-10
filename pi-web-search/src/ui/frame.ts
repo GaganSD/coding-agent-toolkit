@@ -16,12 +16,6 @@ export function compactPicker(lines: string[], width: number, height: number): s
 
 export const sectionRow = (th: Theme, label: string) => th.fg("muted", `── ${label}`);
 
-export function selectedRow(th: Theme, text: string, selected: boolean, columns: number): string {
-  // Accent on selectedBg drops below 3:1 on light flavors.
-  const row = fit(`${selected ? "›" : " "} ${text}`, columns);
-  return selected ? th.style(row, { fg: "text", bg: "selectedBg", bold: true }) : row;
-}
-
 export function viewport(th: Theme, title: string, position: number, total: number, selectedRowIndex: number,
   rowCount: number, columns: number, rows: number, row: (index: number) => string): string[] {
   const slots = Math.max(1, rows - 1);

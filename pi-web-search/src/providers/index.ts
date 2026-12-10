@@ -16,6 +16,7 @@ import {
 	isProviderError,
 	providerError,
 	providerFamily,
+	searchAbortError,
 } from "./types.ts";
 
 export interface SearchRequest {
@@ -150,7 +151,7 @@ export async function runSearch(
 	req: SearchRequest,
 	options: RunSearchOptions = {},
 ): Promise<StreamResult> {
-	if (isAborted(req.signal)) throw abortReason(req.signal?.reason);
+	if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 	const chain = req.library && options.family === "code"
 		? ["context7" as const]
 		: resolveProviderChain(req.settings, options.availability, options.family);
@@ -171,7 +172,7 @@ export async function runSearch(
 	for (let i = 0; i < chain.length; i++) {
 		const kind = chain[i];
 		if (isAborted(req.signal)) {
-			const error = abortReason(req.signal?.reason);
+			const error = searchAbortError(req.signal?.reason);
 			if (error.code === "timeout" && firstOffTopic) {
 				notes.push("Search deadline reached before fallback completed.");
 				break;
@@ -217,7 +218,7 @@ export async function runSearch(
 			return notes.length + fallbackNotes.length > 0 ? withNotes(result, [...notes, ...fallbackNotes]) : result;
 		} catch (error) {
 			if (isAborted(req.signal)) {
-				const reason = abortReason(req.signal?.reason);
+				const reason = searchAbortError(req.signal?.reason);
 				if (reason.code === "timeout" && firstOffTopic) {
 					req.onRetrieval?.(retrievalFailure(kind, reason));
 					notes.push(`Search deadline reached while waiting for ${kind}.`);
@@ -291,7 +292,7 @@ async function retrieve(kind: ProviderKind, req: SearchRequest, transport: Searc
 
 /** Loader failures skip transports, but operation cancellation must not degrade. */
 async function searchTransports(req: SearchRequest, options: RunSearchOptions, kinds: readonly ProviderKind[]): Promise<ProviderTransportMap> {
-	if (isAborted(req.signal)) throw abortReason(req.signal?.reason);
+	if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 	const pending = options.transports
 		? Promise.resolve(options.transports)
 		: Promise.resolve().then(() => options.loadTransports?.() ?? loadDefaultTransports(kinds)).catch((error: unknown) => {
@@ -299,18 +300,18 @@ async function searchTransports(req: SearchRequest, options: RunSearchOptions, k
 			throw providerError("unknown", "Provider transport loader failed.", { retryable: true });
 		});
 	const transports = req.signal ? await awaitWithSignal(pending, req.signal) : await pending;
-	if (isAborted(req.signal)) throw abortReason(req.signal?.reason);
+	if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 	return transports;
 }
 
 /** Bound even signal-ignoring transports and stop their late progress updates. */
 async function runTransport(transport: SearchTransport, req: SearchRequest): Promise<StreamResult> {
 	const pending = Promise.resolve().then(() => {
-		if (isAborted(req.signal)) throw abortReason(req.signal?.reason);
+		if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 		return transport(req);
 	});
 	const result = req.signal ? await awaitWithSignal(pending, req.signal) : await pending;
-	if (isAborted(req.signal)) throw abortReason(req.signal?.reason);
+	if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 	return result;
 }
 
@@ -320,15 +321,6 @@ function missingCredentials(kind: ProviderKind, message: string): ProviderError 
 
 function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal !== undefined && signal.aborted;
-}
-
-function abortReason(reason: unknown): ProviderError {
-	// Preserve any ProviderError, including `timeout` from a parent deadline:
-	// an operation timeout must never be reported as a user abort.
-	if (isProviderError(reason)) {
-		return reason;
-	}
-	return providerError("aborted", "search was aborted.");
 }
 
 function toProviderError(error: unknown): ProviderError {
@@ -365,7 +357,7 @@ export async function runParallelSearch(
 	options: RunSearchOptions = {},
 ): Promise<StreamResult> {
 	if (isAborted(req.signal)) {
-		throw abortReason(req.signal?.reason);
+		throw searchAbortError(req.signal?.reason);
 	}
 
 	const availability = options.availability ?? providerAvailability(options.family);
@@ -423,7 +415,7 @@ export async function runParallelSearch(
 	);
 
 	if (isAborted(req.signal)) {
-		throw abortReason(req.signal?.reason);
+		throw searchAbortError(req.signal?.reason);
 	}
 
 	const successes: { kind: ProviderKind; result: StreamResult }[] = [];

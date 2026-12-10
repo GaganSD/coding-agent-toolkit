@@ -10,8 +10,10 @@ import {
 	type SearchResultDetail,
 	type Source,
 	type StreamResult,
+	asRecord,
 	isProviderError,
 	providerError,
+	searchAbortError,
 } from "./types.ts";
 
 export const PARALLEL_MCP_URL = "https://search.parallel.ai/mcp";
@@ -176,7 +178,7 @@ function pipelineFailure(name: string, message: string, status?: number) {
 }
 
 function transportFailure(name: string, error: unknown, signal: AbortSignal | undefined, initialized: boolean) {
-	if (signal?.aborted) return isProviderError(signal.reason) ? signal.reason : providerError("aborted", "Parallel search was aborted.");
+	if (signal?.aborted) return searchAbortError(signal.reason, "Parallel search was aborted.");
 	if (isProviderError(error) && error.code === "aborted") return error;
 	const status = isProviderError(error) ? error.status : undefined;
 	if (!initialized) return pipelineFailure(name, `Tool ${toolName(name)} not found`, status);
@@ -211,13 +213,13 @@ function nativeError(name: string, rawMessage: string) {
 }
 
 function readPayload(result: Record<string, unknown>, tool: string): Record<string, unknown> {
-	const structured = record(result.structuredContent);
+	const structured = asRecord(result.structuredContent);
 	if (structured && Array.isArray(structured.results)) return structured;
 	for (const block of Array.isArray(result.content) ? result.content : []) {
-		const text = record(block)?.text;
+		const text = asRecord(block)?.text;
 		if (typeof text !== "string") continue;
 		try {
-			const parsed = record(JSON.parse(text));
+			const parsed = asRecord(JSON.parse(text));
 			if (parsed && Array.isArray(parsed.results)) return parsed;
 		} catch { /* Prose is not structured source evidence. */ }
 	}
@@ -243,7 +245,7 @@ interface ParallelResult {
 function normalizeResults(value: unknown): ParallelResult[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((entry): ParallelResult[] => {
-		const item = record(entry);
+		const item = asRecord(entry);
 		if (!item || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url)) return [];
 		return [{
 			url: item.url,
@@ -280,14 +282,10 @@ function toSource(entry: ParallelResult): Source {
 	return { title: entry.title ?? entry.url, url: entry.url };
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
 function normalizeWarnings(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item): string[] => {
-		const message = typeof item === "string" ? item : record(item)?.message;
+		const message = typeof item === "string" ? item : asRecord(item)?.message;
 		return typeof message === "string" && message.length ? [message] : [];
 	});
 }
@@ -295,7 +293,7 @@ function normalizeWarnings(value: unknown): string[] {
 function normalizeErrorUrls(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item): string[] => {
-		const url = record(item)?.url;
+		const url = asRecord(item)?.url;
 		return typeof url === "string" ? [url] : [];
 	});
 }
@@ -303,7 +301,7 @@ function normalizeErrorUrls(value: unknown): string[] {
 function normalizeUsage(value: unknown): { name: string; count: number }[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item): { name: string; count: number }[] => {
-		const entry = record(item);
+		const entry = asRecord(item);
 		return typeof entry?.name === "string" && typeof entry.count === "number" && Number.isFinite(entry.count)
 			? [{ name: entry.name, count: entry.count }] : [];
 	});
