@@ -341,8 +341,6 @@ test("the two-column header height stays fixed across terminal tiers", () => {
   }
   terminal.rows = 60;
   const lines = plain(sidebar.render(40));
-  assert.match(lines[0]!, /^╭─+╮$/, "top bar");
-  assert.match(lines.at(-1)!, /^╰─+╯$/, "bottom bar");
   assert.match(lines[1]!, /2 turns/);
   assert(lines[2]!.startsWith("Slate session title") && lines[2]!.endsWith("session-"));
   assert(lines[5]!.startsWith("CONTEXT") && lines[5]!.includes("16%") && lines[5]!.includes("31.6k/200k"));

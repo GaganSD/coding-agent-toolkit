@@ -3,7 +3,7 @@ import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { piLogoLines, piMinimalLogoLines, piWordmark, renderSlateHeader, supportsPiLogo } from "../extensions/pi-slate/header.ts";
+import { piLogoLines, piWordmark, renderSlateHeader, supportsPiLogo } from "../extensions/pi-slate/header.ts";
 
 const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
 
@@ -77,16 +77,6 @@ test("minimal is the default logo style", () => {
   assert.match(plain[0]!, /^ █▀█/);
 });
 
-
-test("logo helpers share the same 4×2 grid", () => {
-  const minimal = piMinimalLogoLines(theme);
-  const stock = piLogoLines(theme);
-  assert.equal(minimal.length, 2);
-  assert(minimal.every(line => visibleWidth(line) === 4));
-  assert.equal(stock.length, 2);
-  assert(stock.every(line => visibleWidth(line) === 4));
-  assert.deepEqual(minimal.map(stripVTControlCharacters), ["█▀█ ", "█▀ █"]);
-});
 
 test("logo helpers keep the official bitmap and skip Apple Terminal", () => {
   const [top, bottom] = piLogoLines(theme);

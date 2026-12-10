@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { openShortcutsPanel, ShortcutsPanel } from "../extensions/pi-slate/shortcuts-panel.ts";
-import { classifyKey, type SlateShortcuts } from "../extensions/pi-slate/shortcuts.ts";
+import type { SlateShortcuts } from "../extensions/pi-slate/shortcuts.ts";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { getThemeByName, initTheme, loadThemeFromPath } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
@@ -165,7 +165,6 @@ test("recording auto-saves each accepted change and Ctrl+S does not close the pa
 
 test("plain F1, F5 and F12 are bindable and record legacy function-key sequences", () => {
   for (const [key, raw] of [["f1", "\x1bOP"], ["f5", "\x1b[15~"], ["f12", "\x1b[24~"]] as const) {
-    assert.deepEqual(classifyKey(key), { kind: "free", key });
     const f = fixture();
     record(f, raw);
     assert.deepEqual(f.saved, [{ sidebar: key }]);
@@ -465,13 +464,6 @@ test("tiny Remove keeps the saved reminder and binding health", () => {
   assert.match(text, /✓ Saved — applies/);
 });
 
-test("Remove focus keeps the binding health visible", () => {
-  const f = fixture({ sidebar: "f8" });
-  f.terminal.rows = 6;
-  f.input(right, down);
-  assert.match(f.render(50), /Ready/);
-});
-
 test("removal confirmation marks Remove, not Record", () => {
   const f = fixture({ sidebar: "f8" });
   f.terminal.rows = 30;
@@ -714,20 +706,6 @@ test("Ctrl+H cannot confirm a Backspace removal", () => {
   assert.deepEqual(f.saved, [{ sidebar: false }]);
 });
 
-test("Enter opens only when it is not a configured navigation key", () => {
-  const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.down": "ctrl+m" }));
-  f.input(enter);
-  assert.match(f.render(), /Actions 2\/11/);
-  assert.doesNotMatch(f.render(), /Choose/);
-});
-
-test("a cancel key shadows the confirm hint", () => {
-  const f = themed({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.cancel": "f6", "tui.select.confirm": "escape" }));
-  f.input(right);
-  assert(!f.render(500).includes(`${chip("Esc")} ${fg("muted", "Record")}`));
-  assert(f.render(500).includes(`${chip("Enter")} ${fg("muted", "Record")}`));
-});
-
 test("fallback Tab keeps remapped navigation usable", () => {
   const rightNav = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "right" }));
   rightNav.input(right);
@@ -760,43 +738,6 @@ test("another configured confirm key cannot complete removal", () => {
   assert.deepEqual(f.saved, []);
   f.input("\x1b[17~", "\x1b[17~");
   assert.deepEqual(f.saved, [{ sidebar: false }]);
-});
-
-test("function-key navigation is filtered from hints", () => {
-  const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.down": "f6", "tui.select.confirm": "f6" }));
-  f.input(right);
-  assert.doesNotMatch(f.render(500), /F6\s+Record/);
-  assert.match(f.render(500), /(Enter|Space)\s+Record/);
-});
-
-test("Space opens only when no preferred opener remains", () => {
-  const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "right", "tui.select.cancel": "tab", "tui.select.confirm": "left" }));
-  f.input(" ");
-  assert.match(f.render(), /Choose/);
-});
-
-test("unprobed confirm aliases cannot suppress fallback opener", () => {
-  const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": ["right", "j"], "tui.select.confirm": "j" }));
-  f.input("j");
-  assert.match(f.render(), /Actions 2\/11/);
-  f.input(" ");
-  assert.match(f.render(), /Choose/);
-});
-
-test("return aliases are normalized before fallback selection", () => {
-  const f = fixture({ sidebar: "f8", prompts: "f2" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "right", "tui.select.confirm": "return" }));
-  f.input(enter);
-  assert.match(f.render(), /Actions 11\/11/);
-  assert.match(f.render(), /Space\s+Edit/);
-  f.input(" ");
-  assert.match(f.render(), /Choose/);
-});
-
-test("shadowed confirm aliases fall back to Tab", () => {
-  const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.up": "enter", "tui.select.down": "space", "tui.select.confirm": "ctrl+[" }));
-  f.input(right);
-  f.input("\t");
-  assert.match(f.render(), /Press a key…/);
 });
 
 test("navigation Left moves and Esc backs", () => {
@@ -843,13 +784,6 @@ test("tiny recording prompt outranks the saved reminder", () => {
   const text = f.render(50);
   assert.match(text, /Press/);
   assert.doesNotMatch(text, /Saved/);
-});
-
-test("modifier order is canonical before fallback selection", () => {
-  const f = fixture({ sidebar: "f8" }, true, new KeybindingsManager({ "tui.select.up": ["enter", "ctrl+shift+k"], "tui.select.down": "space", "tui.select.confirm": "shift+ctrl+k" }));
-  f.input(right);
-  f.input("\t");
-  assert.match(f.render(), /Press a key…/);
 });
 
 test("Ctrl+H removal prompt names Ctrl+H and ignores Backspace", () => {

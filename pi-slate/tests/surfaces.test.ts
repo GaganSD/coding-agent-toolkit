@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FRESH_SURFACES, has, parseSurfaceConfig, SURFACES } from "../extensions/pi-slate/surfaces.ts";
+import { parseSurfaceConfig } from "../extensions/pi-slate/surfaces.ts";
 
 test("missing file selects the fresh three, with sidebar selected but focused", () => {
   const parsed = parseSurfaceConfig(undefined);
   assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.value.surfaces, FRESH_SURFACES);
-  assert.equal((parsed.value as { focused?: boolean }).focused, true);
+  assert.deepEqual(parsed.value.surfaces, ["editor", "sidebar", "tool-cards"]);
+  assert.equal(parsed.value.focused, true);
 });
 
 test("legacy settings migrate to the explicit six and preserve appearance facts", () => {
   const old = { density: "compact", footer: "minimal", sidebarPercent: 40, showPid: true, messageLength: "all", focused: false, modelDisplay: { stripPrefixes: ["us."] } };
   const parsed = parseSurfaceConfig(JSON.stringify(old));
   assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.value.surfaces, SURFACES);
+  assert.deepEqual([...parsed.value.surfaces].sort(), ["editor", "footer", "header", "sidebar", "tool-cards", "transcript"]);
   assert.equal(parsed.value.composerMetadata, "minimal");
   for (const [key, value] of Object.entries(old)) assert.deepEqual(Reflect.get(parsed.value, key), value);
-  assert.equal(parsed.ok && parsed.migrated, true);
+  assert.equal(parsed.migrated, true);
 });
 
 test("explicit composerMetadata takes precedence over its legacy footer alias", () => {
@@ -29,7 +29,6 @@ test("none and focused do not enable a disabled sidebar", () => {
     const parsed = parseSurfaceConfig(JSON.stringify({ version: 1, surfaces: [], focused }));
     assert.equal(parsed.ok, true);
     assert.deepEqual(parsed.value.surfaces, []);
-    assert.equal(has(parsed.value.surfaces, "sidebar"), false);
   }
 });
 

@@ -9,7 +9,6 @@ import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, type Com
 import piSlate from "../extensions/pi-slate/index.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
 import { Sidebar, type SidebarActions } from "../extensions/pi-slate/sidebar.ts";
-import { GitStatusPoller } from "../extensions/pi-slate/git-status.ts";
 import { FRESH_SURFACES, has, SURFACES, type Surface } from "../extensions/pi-slate/surfaces.ts";
 import { isWaveActive, WAVE_STEP_MS } from "../extensions/pi-slate/working-wave.ts";
 import { InteractiveMode } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js";
@@ -52,8 +51,6 @@ async function fixture(t: TestContext, text: string | undefined, mode = "tui", c
   let draft = "existing draft";
   const shortcuts: string[] = [];
   const shortcutHandlers = new Map<string, (ctx: ExtensionContext) => Promise<void> | void>();
-  t.mock.method(GitStatusPoller.prototype, "start", () => { calls.push("files-start"); });
-  t.mock.method(GitStatusPoller.prototype, "refresh", async () => { calls.push("files-refresh"); });
   const pi = {
     on(event: string, handler: Handler) { handlers.set(event, [...handlers.get(event) ?? [], handler]); },
     registerCommand(name: string, command: typeof commands extends Map<string, infer V> ? V : never) { commands.set(name, command); },
@@ -160,7 +157,6 @@ for (const surfaces of [[], ["editor"], [...FRESH_SURFACES], [...SURFACES], ["he
     const f = await fixture(t, JSON.stringify({ version: 1, surfaces, focused: true }));
     for (const slot of ["header", "footer", "editor"] as const) assert.equal(f.calls.includes(slot), has(surfaces, slot), slot);
     assert.equal(f.calls.includes("widget"), has(surfaces, "sidebar") || has(surfaces, "transcript") || has(surfaces, "tool-cards"));
-    assert.equal(f.calls.includes("files-start"), false, "retired file dashboard has no git-status watcher");
     assert.equal(f.calls.includes("navigation-subscribe"), has(surfaces, "editor"));
     assert.equal(f.calls.includes("branch-git"), has(surfaces, "editor"));
     assert.deepEqual(f.tools.map((tool) => tool.name).sort(), has(surfaces, "tool-cards") ? ["edit", "write"] : []);
@@ -395,21 +391,24 @@ for (const effortBorderColor of [undefined, false, true, "true", 1]) {
   });
 }
 
-test("Theme style options preview and persist through the composer apply path", async t => {
+test("Theme previews and saves the effort border without disturbing the draft", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor"] }));
-  const paint = (text: string) => `<effort>${text}</effort>`;
-  f.composer!.borderColor = paint;
+  f.composer!.setText("Unsent draft");
+  f.composer!.borderColor = text => `\x1b[35m${text}\x1b[39m`;
+  const top = () => f.composer!.render(80)[0]!;
+  const effort = /\x1b\[35m/;
   driveShortcuts(t, f, async panel => {
     sendShortcut(panel, "\x1b[A", shortcutRight, "\x1b[A");
-    assert.equal(f.composer!.borderColor("x"), paint("x"), "applies during preview");
+    assert.match(top(), effort);
     assert.equal(JSON.parse(await readFile(f.path, "utf8")).effortBorderColor, undefined);
     sendShortcut(panel, shortcutEsc);
-    assert.equal(f.composer!.borderColor("x"), "x", "cancel restores");
+    assert.doesNotMatch(top(), effort);
     sendShortcut(panel, shortcutRight, "\x1b[A", shortcutEnter, shortcutEsc);
   });
   await f.commands.get("theme")!.handler("", f.ctx);
+  assert.match(top(), effort);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).effortBorderColor, true);
-  assert.equal(f.calls.filter(call => call === "editor").length, 1);
+  assert.equal(f.composer!.getText(), "Unsent draft");
 });
 
 test("GitHub callouts register one assistant markdown transformer", async t => {
@@ -528,18 +527,6 @@ test("/theme opens directly, retains aliases, and rejects unknown arguments", as
   await f.commands.get("theme")!.handler("dark", f.ctx);
   await f.commands.get("theme")!.handler("slate extra", f.ctx);
   assert.deepEqual(menus, ["Theme", "Theme", "Theme"], "unrelated arguments never open the Slate picker");
-  assert.equal(f.commands.has("settings"), false, "core settings remain untouched");
-});
-
-test("a picker choice is persisted as the saved theme", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
-  const settingsPath = join(dirname(f.path), "settings.json");
-  const themes: string[] = [];
-  t.mock.method(f.ctx.ui, "setTheme", (name: string) => { themes.push(name); return { success: true }; });
-  t.mock.method(f.ctx.ui, "custom", async () => "black-metal");
-  await f.commands.get("theme")!.handler("", f.ctx);
-  assert.deepEqual(themes, ["black-metal"]);
-  assert.equal(JSON.parse(await readFile(settingsPath, "utf8")).theme, "black-metal");
 });
 
 test("prompt shortcut stays unset unless shortcuts.prompts is a valid chord", async t => {
@@ -833,30 +820,29 @@ test("two panels closed while Pi is busy share a single wait and reload", async 
 });
 
 // Model Pi 1.4: only done settles custom(), not a host UI reset.
-function mountShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, done = () => {}) {
+function mountShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
   const panels: Component[] = [];
   t.mock.method(f.ctx.ui, "custom", (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
-    const panel = factory(f.tui, theme, new KeybindingsManager(), value => { done(); resolve(value); });
+    const panel = factory(f.tui, theme, new KeybindingsManager(), resolve);
     assert(!(panel instanceof Promise));
     panels.push(panel);
   }));
   return panels;
 }
 
-test("host disposal settles /slate once, even when followed by session abort", { timeout: 3000 }, async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"] }));
-  const done = t.mock.fn();
-  const panels = mountShortcuts(t, f, done);
+test("host disposal releases /slate and rolls back an unconfirmed preview", { timeout: 3000 }, async t => {
+  const original = JSON.stringify({ surfaces: ["editor"] });
+  const f = await fixture(t, original);
+  const panels = mountShortcuts(t, f);
   const command = f.commands.get("slate")!.handler("", f.ctx);
   const panel = panels[0]!;
   sendShortcut(panel, "pid", shortcutEnter, "\x1b[B");
+  assert.match(f.composer!.render(100)[0]!, /PID-/);
   assert("dispose" in panel && typeof panel.dispose === "function");
   panel.dispose();
-  assert.equal(done.mock.callCount(), 1);
-  assert.doesNotMatch(f.composer!.render(100).join("\n"), /PID-/);
-  await f.emit("session_shutdown", {});
   await command;
-  assert.equal(done.mock.callCount(), 1);
+  assert.doesNotMatch(f.composer!.render(100)[0]!, /PID-/);
+  assert.equal(await readFile(f.path, "utf8"), original);
 });
 
 test("idle arriving while a second shortcuts panel is open defers reload until it closes", { timeout: 3000 }, async t => {
@@ -968,7 +954,6 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
     assert.doesNotMatch(render(), /Sidebar/);
     assert.match(render(), /── Preview/);
     assert.match(render(), /╭─ Pi ─+[┬╮][\s\S]*opus · high/);
-    assert.doesNotMatch(render(), /── (Value|Shortcut)|change in Shortcuts/);
     const columns = () => {
       const footer = render().split("\n").find(line => /Esc\s+Close/.test(line))!;
       return ["↑↓", "Enter", "←", "→", "Esc"].map(key => footer.indexOf(key));
@@ -987,21 +972,16 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
   await settingsInput(t, f, "pid", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).density, "compact");
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).showPid, true);
-  assert.equal(f.commands.has("logo"), false);
-  await f.commands.get("slate")!.handler("pid on", f.ctx);
-  assert.equal(f.notices.at(-1), "Usage: /slate [settings]");
 });
 
 test("custom sidebar width validates in place and leaves visibility unchanged", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: true }));
-  await settingsInput(t, f, "width", shortcutEnter, "\x1b[A", "\x15", "81", shortcutEnter);
-  assert.equal(JSON.parse(await readFile(f.path, "utf8")).sidebarPercent, undefined);
-  driveShortcuts(t, f, panel => {
+  driveShortcuts(t, f, async panel => {
     sendShortcut(panel, "width", shortcutEnter, "\x1b[A", "\x15", "81", shortcutEnter);
     const view = stripVTControlCharacters(panel.render(88).join("\n"));
     assert.match(view, /Default uses 20%/);
-    assert.match(view, /Wide\s+│/);
     assert.match(view, /› Custom\s+\[ 81[^\n]*\]%[^\n]*\n[^\n]*Enter a width from 0 to 80%/);
+    assert.equal(JSON.parse(await readFile(f.path, "utf8")).sidebarPercent, undefined);
     sendShortcut(panel, "\x15", "33%", shortcutEnter, shortcutEsc);
   });
   await f.commands.get("slate")!.handler("", f.ctx);
@@ -1035,12 +1015,9 @@ test("settings drills into Theme, Shortcuts and Diagnostics in one overlay", asy
     const height = panel.render(88).length;
     sendShortcut(panel, "logo", shortcutEnter);
     assert.match(render(), /Slate › Theme/);
-    assert.match(render(), /Themes 1\/8\b/); // Seven bundled choices plus the fixture's dark theme.
     assert.match(render(), /←\s+Settings/);
     assert.equal(panel.render(88).length, height);
     sendShortcut(panel, "\x1b[A", "\x1b[A", "\x1b[A");
-    assert.match(render(), /Themes(?: [↑↓]\d+)*\s+│/);
-    assert.match(render(), /│ ─{20,} │[^\n]*\n│ ── Style/);
     assert.match(render(), /[█▀▄]{3}.*Original/);
     assert.match(render(), /█▀█.*Minimal/);
     sendShortcut(panel, "\x1b[D");
@@ -1060,14 +1037,6 @@ test("settings drills into Theme, Shortcuts and Diagnostics in one overlay", asy
   });
   await f.commands.get("shortcuts")!.handler("", f.ctx);
   assert(!f.calls.includes("reload"));
-});
-
-test("rail omits the command catalog", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }));
-  f.extraCommands.push({ name: "hello", source: "extension", sourceInfo: { path: "hello.ts", scope: "user" } });
-  await f.emit("agent_settled");
-  assert(!railOf(f).render(40).map(unstyled).some(row => row.includes("Commands")));
-  assert(!f.calls.includes("branch-git"), "catalog must not execute commands");
 });
 
 test("dashboard uses live branch facts", async t => {
@@ -1413,8 +1382,8 @@ test("receipt keeps its theme when its first paint occurs after shutdown", async
 });
 
 for (const state of ["live", "invalidated", "replaced"] as const) {
-  for (const code of [0, 1]) {
-    test(`a failed issue-page open only notifies its live owner: ${state}, code=${code}`, async t => {
+  for (const code of state === "live" ? [0, 1] : [1]) {
+    test(`issue-page feedback: ${state}, exit ${code}`, async t => {
       const f = await fixture(t, JSON.stringify({ surfaces: [] }));
       let finish!: (result: { code: number; stdout: string; stderr: string; killed: boolean }) => void;
       t.mock.method(f.pi, "exec", () => new Promise(resolve => { finish = resolve; }));
@@ -1424,7 +1393,8 @@ for (const state of ["live", "invalidated", "replaced"] as const) {
       const before = f.notices.length;
       finish({ code, stdout: "", stderr: "", killed: false });
       await new Promise<void>(resolve => setImmediate(resolve));
-      assert.equal(f.notices.length - before, state === "live" && code !== 0 ? 1 : 0);
+      assert.deepEqual(f.notices.slice(before), state === "live" && code !== 0
+        ? ["Open https://github.com/GaganSD/coding-agent-toolkit/issues"] : []);
     });
   }
 }

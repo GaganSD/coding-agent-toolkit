@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, keyTaken, loadShortcuts, mergeShortcuts, parseShortcut, sameKeyName, SHORTCUT_ACTIONS, shortcutKey } from "../extensions/pi-slate/shortcuts.ts";
+import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, keyTaken, loadShortcuts, mergeShortcuts, parseShortcut, sameKeyName, shortcutKey } from "../extensions/pi-slate/shortcuts.ts";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 
 test("parseShortcut normalizes Pi chords without deciding which keys may be registered", () => {
@@ -60,7 +60,6 @@ test("loadShortcuts parses every catalog action and drops unknown or invalid val
     sidebar: "F8", prompts: "none", skills: "Alt+K", theme: "F2", pid: "Alt+P", "effort-border": "alt+e", density: "f9", footer: "f10",
     "clear-prompt": "alt+1", "copy-prompt": "alt+2", "select-all": "alt+3",
   };
-  assert.deepEqual(SHORTCUT_ACTIONS.map(({ id }) => id), Object.keys(saved));
   assert.deepEqual(loadShortcuts({ ...saved, unknown: "f1" }), {
     sidebar: "f8", prompts: false, skills: "alt+k", theme: "f2", pid: "alt+p", "effort-border": "alt+e", density: "f9", footer: "f10",
     "clear-prompt": "alt+1", "copy-prompt": "alt+2", "select-all": "alt+3",

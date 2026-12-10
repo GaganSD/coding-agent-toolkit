@@ -126,13 +126,8 @@ export function footerVisibility(width: number): {
   };
 }
 
-export function centerOffset(viewportWidth: number, contentWidth: number): number {
-  return Math.max(0, Math.floor((viewportWidth - contentWidth) / 2));
-}
-
 export const SIDEBAR_MIN_TERMINAL_WIDTH = 60;
 export const SIDEBAR_MIN_WIDTH = 28;
-export const SIDEBAR_EDITOR_RESERVE = 5;
 export const SIDEBAR_DEFAULT_RATIO = 0.2;
 /** The default rail stops growing on very wide terminals; an explicit width is not capped. */
 export const SIDEBAR_DEFAULT_MAX_WIDTH = 40;
@@ -238,14 +233,6 @@ export function sidebarPercentFromColumns(totalWidth: number, columns: number): 
   if (clampSidebarColumns(totalWidth, columns) === fallback) return undefined;
   if (percent === SIDEBAR_PERCENT_MEDIUM || percent === SIDEBAR_PERCENT_WIDE) return percent;
   return percent;
-}
-
-export function mainColumnWidth(totalWidth: number, preferred?: number): number {
-  return Math.max(1, totalWidth - workspaceColumnWidth(totalWidth, preferred));
-}
-
-export function sidebarWidthFromScreenX(totalWidth: number, screenX: number): number {
-  return clampSidebarColumns(totalWidth, totalWidth - screenX);
 }
 
 export function sidebarHandleColumn(totalWidth: number, sidebarWidth: number): number {

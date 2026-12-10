@@ -43,38 +43,28 @@ test("picker sorts names naturally and searches ids, names, and descriptions", a
   }
 });
 
-test("picker uses Slate's split frame and previews only the selected template", async (t) => {
-  const body = "Preview body with \x1b[31mplain text\x1b[0m\n" + Array(24).fill("long line").join("\n");
+test("picker shows the selected template's command, description and preview", async t => {
   const f = await fixture(t, {
     first: "Opening template",
-    second: `---\nname: Second template\ndescription: Explains the second template\n---\n${body}`,
+    second: "---\nname: Second template\ndescription: Explains the second template\n---\nPreview body with \x1b[31mplain text\x1b[0m",
   });
   f.interact(picker => {
     const initial = textOf(picker, 96);
-    assert.match(initial, /^╭─+╮/u);
-    assert.match(initial.split("\n")[1]!, /^│ Prompts +│$/u);
-    assert.match(initial, /│ Search {2,}\x1b_pi:c\x07/u);
-    assert.doesNotMatch(initial, /Search templates|Filter/u);
-    assert.match(initial, /Templates 1\/2/u);
+    assert.match(initial, /│ › first +│/u);
     assert.match(initial, /│ Opening template/u);
     assert.match(initial, /│ \/first/u);
-    assert.match(initial, /── Preview/u);
-    assert.match(initial, /› first.*│/u);
-    assert.match(initial, /↑↓ +Scroll +Enter +Insert +· +← +Back +→ +Preview +· +o +Open +c +Copy +Esc +Close/u);
     assert.doesNotMatch(initial, /Preview body|Explains the second template/u);
     picker.handleInput("\x1b[B");
-    const second = textOf(picker, 96);
-    assert.match(second, /Templates 2\/2/u);
-    assert.match(second, /› Second template.*│/u);
+    const preview = picker.render(96).join("\n");
+    const second = stripVTControlCharacters(preview);
+    assert.match(second, /│ › Second template.*│/u);
     assert.match(second, /Explains the second template/u);
     assert.match(second, /Preview body with plain text/u);
-    assert.match(second, /│ …\s+│/u);
-    assert.doesNotMatch(picker.render(96).join("\n"), /\x1b\[31m/u);
-    assert.deepEqual(f.pasted, []);
-    picker.handleInput("\r");
+    assert.doesNotMatch(second, /Opening template/u);
+    assert.doesNotMatch(preview, /\x1b\[31m/u, "template ANSI must not reach the terminal");
+    picker.handleInput("\x1b");
   });
   await f.open();
-  assert.deepEqual(f.pasted, [body]);
 });
 
 test("previews render light markdown without changing literal globs or fenced code", async (t) => {
@@ -98,48 +88,35 @@ test("previews render light markdown without changing literal globs or fenced co
   assert.deepEqual(f.pasted, [body]);
 });
 
-test("Right keeps the prompt name visible, arrows scroll it, and Left returns to search", async (t) => {
-  const body = Array.from({ length: 35 }, (_, i) => `Excerpt line ${i + 1}`).join("\n") + "\nFinal sentinel";
-  const f = await fixture(t, { a: `---\nname: Excerpt template\n---\n${body}`, b: "Other template" });
+test("the preview scrolls without losing the template or the search query", async t => {
+  const body = Array.from({ length: 35 }, (_, i) => "Excerpt line " + (i + 1)).join("\n") + "\nFinal sentinel";
+  const f = await fixture(t, { a: "---\nname: Excerpt template\n---\n" + body, b: "Other template" });
   f.interact(picker => {
     picker.handleInput("Excerpt");
-    assert.match(textOf(picker, 96), /→.*Preview/u);
-    assert.doesNotMatch(textOf(picker, 96), /Final sentinel/u);
-    const footer = () => textOf(picker, 96).split("\n").find(line => /Esc +Close/u.test(line))!;
-    const columns = (line: string) => ["Scroll", "Enter", "←", "→", "Open", "Esc"].map(key => line.indexOf(key));
-    const listFooter = footer();
+    const render = (width = 96) => textOf(picker, width);
+    const hints = () => render().split("\n").find(line => /Esc +Close/u.test(line))!;
+    const columns = () => ["Scroll", "Enter", "←", "→", "Open", "Esc"].map(key => hints().indexOf(key));
+    assert.match(hints(), /→ +Preview/u);
+    const before = columns();
+    assert.doesNotMatch(render(), /Final sentinel/u);
     picker.handleInput("\x1b[C");
-    // Shared hints keep their columns when focus moves; only their labels change.
-    assert.deepEqual(columns(footer()), columns(listFooter));
-    assert.match(listFooter, /Close +│$/u);
-    const focused = picker.render(96).join("\n");
-    assert.match(focused, /^\x1b\[34m╭/u);
-    assert.doesNotMatch(focused, /\x1b\[33m|\x1b_pi:(?:c|fc)\x07/u);
-    assert.doesNotMatch(focused, /\x1b\[46mExcerpt template/u);
-    assert.match(focused, /│ \x1b\[39mExcerpt template/u);
-    assert.match(textOf(picker, 96), /│ Excerpt template +1–13 \/ 36 ↓/u);
-    assert.match(textOf(picker, 96), /↑↓ +Scroll +Enter +Insert +· +← +Back +→ +Preview +· +o +Open +c +Copy +Esc +Close +│$/mu);
-    picker.handleInput("\x1b[6~");
-    assert.match(textOf(picker, 96), /Excerpt template +1–13 \/ 36 ↓/u);
-    picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 96), /Excerpt template +2–14 \/ 36 ↓/u);
+    assert.match(hints(), /← +Back/u);
+    assert.deepEqual(columns(), before);
+    assert.ok(!picker.render(96).join("\n").includes(CURSOR_MARKER));
     for (let i = 0; i < 36; i++) picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 96), /Excerpt template +24–36 \/ 36/u);
-    assert.match(textOf(picker, 96), /Final sentinel/u);
-    picker.handleInput("\x1b[5~");
-    assert.match(textOf(picker, 96), /Final sentinel/u);
+    assert.match(render(), /Excerpt template +\d+–36 \/ 36/u);
+    assert.match(render(), /Final sentinel/u);
     picker.handleInput("\x1b[A");
-    assert.doesNotMatch(textOf(picker, 96), /Final sentinel/u);
+    assert.doesNotMatch(render(), /Final sentinel/u);
     picker.handleInput("\x1b[D");
     assert.ok(picker.render(96).join("\n").includes(CURSOR_MARKER));
-    assert.match(textOf(picker, 96), /Search {2,}Excerpt/u);
-    assert.match(textOf(picker, 96), /Templates 1\/1/u);
-    assert.deepEqual(f.pasted, []);
+    assert.match(render(), /Search {2,}Excerpt/u);
+    assert.match(render(), /Templates 1\/1/u);
     picker.handleInput("\x1b[C");
     f.terminal.rows = 7;
-    textOf(picker, 20);
+    render(20);
     for (let i = 0; i < 36; i++) picker.handleInput("\x1b[B");
-    assert.match(textOf(picker, 20), /Final sentinel/u);
+    assert.match(render(20), /Final sentinel/u);
     picker.handleInput("\r");
   });
   await f.open();
@@ -231,15 +208,13 @@ test("unreadable prompts are reported without hiding readable templates", async 
   assert.match(f.notices.join("\n"), /1.*prompt/i);
 });
 
-test("no templates or all unreadable templates produce a notice, not an empty modal", async (t) => {
+test("an entirely unreadable prompt catalog shows a notice instead of an empty modal", async t => {
   const f = await fixture(t, { gone: "Deleted" });
   f.interact((_picker, done) => done(undefined));
   await rm(f.path("gone"));
   await f.open();
-  f.commands([]);
-  await f.open();
   assert.equal(f.opened, 0);
-  assert.ok(f.notices.length >= 2);
+  assert.ok(f.notices.includes("No readable prompt templates. Add templates and run /reload."));
 });
 
 test("picker is terminal-only and suppresses repeated opens until dismissal", async (t) => {
@@ -292,16 +267,11 @@ test("picker reads only prompt commands and uses the current resource list", asy
     picker.handleInput("\x1b");
   });
   await f.open();
-  f.commands([]);
+  await writeFile(f.path("template"), "From the refreshed catalog");
+  f.commands([{ name: "replacement", source: "prompt", sourceInfo: { path: f.path("template") } }]);
+  f.interact(picker => picker.handleInput("\r"));
   await f.open();
-  assert.equal(f.opened, 1);
-});
-
-test("optional prompt shortcut registers only when configured", async (t) => {
-  const unset = await fixture(t, { example: "Body" });
-  assert.equal(unset.shortcut, undefined);
-  const bound = await fixture(t, { example: "Body" }, new KeybindingsManager(), "ctrl+alt+.");
-  assert.equal(bound.shortcut, "ctrl+alt+.");
+  assert.deepEqual(f.pasted, ["From the refreshed catalog"]);
 });
 
 test("picker can reopen after a failed custom UI interaction", async (t) => {
@@ -313,43 +283,44 @@ test("picker can reopen after a failed custom UI interaction", async (t) => {
   assert.equal(f.opened, 2);
 });
 
-for (const guarded of [false, true]) {
-  for (const missing of [false, true]) {
-    test(`shutdown cancels pending prompt reads: guarded=${guarded}, missing=${missing}`, async t => {
-      const f = await fixture(t, { example: "Body" });
-      f.interact((_picker, done) => done(undefined));
-      if (missing) await rm(f.path("example"));
-      let stale = false;
-      const ctx = guarded ? new Proxy(f.ctx, { get(target, key, receiver) {
-        if (stale) throw new Error("This extension ctx is stale");
-        return Reflect.get(target, key, receiver);
-      } }) : f.ctx;
-      const pending = f.open(ctx);
-      f.shutdown(); stale = true;
-      await pending;
-      assert.equal(f.opened, 0);
-      assert.deepEqual(f.notices, []);
-      assert.deepEqual(f.pasted, []);
-    });
-  }
-
-  test(`shutdown prevents a pending prompt choice from reaching the next editor: guarded=${guarded}`, async t => {
-    const f = await fixture(t, { example: "Body" });
-    let stale = false, picker!: Picker, opened!: () => void;
-    const ready = new Promise<void>(resolve => { opened = resolve; });
-    const ctx = guarded ? new Proxy(f.ctx, { get(target, key, receiver) {
+function staleContext<T extends object>(target: T) {
+  let stale = false;
+  return {
+    proxy: new Proxy(target, { get(target, key, receiver) {
       if (stale) throw new Error("This extension ctx is stale");
       return Reflect.get(target, key, receiver);
-    } }) : f.ctx;
-    f.interact(component => { picker = component; opened(); });
-    const pending = f.open(ctx);
-    await ready;
-    f.shutdown(); stale = true;
-    picker.handleInput("\r");
+    } }),
+    invalidate: () => { stale = true; },
+  };
+}
+
+for (const missing of [false, true]) {
+  test("shutdown cancels pending reads of a " + (missing ? "missing" : "readable") + " prompt", async t => {
+    const f = await fixture(t, { example: "Body" });
+    f.interact((_picker, done) => done(undefined));
+    if (missing) await rm(f.path("example"));
+    const ctx = staleContext(f.ctx);
+    const pending = f.open(ctx.proxy);
+    f.shutdown();
+    ctx.invalidate();
     await pending;
-    assert.deepEqual(f.pasted, []);
-    f.interact(picker => picker.handleInput("\r"));
-    await f.open();
-    assert.deepEqual(f.pasted, ["Body"], "replacement picker can open normally");
+    assert.equal(f.opened, 0);
+    assert.deepEqual(f.notices, []);
   });
 }
+
+test("a pending prompt choice cannot paste after shutdown, but the next session can open", async t => {
+  const f = await fixture(t, { example: "Body" });
+  const ctx = staleContext(f.ctx);
+  const ready = new Promise<Picker>(resolve => f.interact(resolve));
+  const pending = f.open(ctx.proxy);
+  const picker = await ready;
+  f.shutdown();
+  ctx.invalidate();
+  picker.handleInput("\r");
+  await pending;
+  assert.deepEqual(f.pasted, []);
+  f.interact(picker => picker.handleInput("\r"));
+  await f.open();
+  assert.deepEqual(f.pasted, ["Body"]);
+});

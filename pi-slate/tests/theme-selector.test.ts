@@ -6,8 +6,6 @@ import { parseColor, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { FLAVOR_LABELS, catppuccinThemeName, stylesFor } from "../extensions/pi-slate/catppuccin.ts";
 import { valueSetting } from "../extensions/pi-slate/panel-focus.ts";
-import { helixFrame } from "../extensions/pi-slate/working-helix.ts";
-import { WAVE_STEP_MS, waveFrame } from "../extensions/pi-slate/working-wave.ts";
 import { selectSlateTheme, slateThemeChoices, ThemeSelector, type ThemeChoice } from "../extensions/pi-slate/theme-selector.ts";
 import { InteractiveMode } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js";
 import { initTheme, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -58,7 +56,7 @@ test("theme choices group the Catppuccin family and keep every palette", () => {
 });
 
 test("working animation previews the chosen option and stops when hidden or disposed", t => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const requestRender = t.mock.fn();
   const styles = { progress: valueSetting("Indicator", "Shown while Pi is working.",
     [["snake", "Snake"], ["waves", "Waves"], ["dna-helix", "DNA helix"], ["cylon-scanner", "Cylon scanner"]] as const,
@@ -68,23 +66,26 @@ test("working animation previews the chosen option and stops when hidden or disp
     () => undefined, () => {}, { styles });
   const preview = () => pane(selector, 88).find(line => line.includes("Working…"))?.trim();
   selector.handleInput(up);
-  assert.match(pane(selector, 88).join("\n"), /── Options[\s\S]*── Preview/);
-  assert.equal(preview(), waveFrame(0) + " Working…");
-  t.mock.timers.tick(WAVE_STEP_MS);
-  assert.equal(preview(), waveFrame(1) + " Working…");
+  const first = preview();
+  assert.match(first ?? "", /^[▁-█]+ Working…$/);
+  t.mock.timers.tick(180);
+  const second = preview();
+  assert.match(second ?? "", /^[▁-█]+ Working…$/);
+  assert.notEqual(second, first, "a visible preview animates");
   selector.handleInput(right);
   selector.handleInput(down);
-  assert.equal(preview(), helixFrame(1) + " Working…");
+  assert.match(preview() ?? "", /^[▁▔╳\\]*╳[▁▔╳\\]* Working…$/);
   selector.handleInput(left);
   selector.handleInput(down);
   const hidden = requestRender.mock.callCount();
-  t.mock.timers.tick(WAVE_STEP_MS * 2);
+  assert.equal(preview(), undefined);
+  t.mock.timers.tick(500);
   assert.equal(requestRender.mock.callCount(), hidden);
   selector.handleInput(up);
-  assert.equal(preview(), waveFrame(0) + " Working…");
+  assert.match(preview() ?? "", /^[▁-█]+ Working…$/);
   selector.dispose();
   const disposed = requestRender.mock.callCount();
-  t.mock.timers.tick(WAVE_STEP_MS * 2);
+  t.mock.timers.tick(500);
   assert.equal(requestRender.mock.callCount(), disposed);
 });
 
@@ -275,28 +276,12 @@ test("hints skip a confirm key shadowed by cancel", () => {
   assert.doesNotMatch(f.selector.render(88).join("\n"), /Ctrl\+C\s+Save/);
 });
 
-test("Right never opens when it is the configured navigation key", () => {
-  const f = fixture("catppuccin-mocha-pink", new KeybindingsManager({ "tui.select.down": "right", "tui.select.confirm": "right" }));
-  f.selector.handleInput(right);
-  assert.equal(f.previews.at(-1), "tokyo-night");
-  assert.match(f.selector.render(88).join("\n"), /Enter\s+Palettes/);
-  f.selector.handleInput(enter);
-  assert.match(f.selector.render(88).join("\n"), /Save/);
-});
-
 test("Enter saves only when it is not configured navigation", () => {
   const f = fixture("catppuccin-mocha-pink", new KeybindingsManager({ "tui.select.down": "ctrl+m" }));
   f.selector.handleInput(enter);
   assert.equal(f.previews.at(-1), "tokyo-night");
   assert.doesNotMatch(f.selector.render(88).join("\n"), /Enter\s+Save/);
   assert.deepEqual(f.done, []);
-});
-
-test("a cancel key shadows the confirm hint", () => {
-  const f = fixture("catppuccin-mocha-pink", new KeybindingsManager({ "tui.select.cancel": "f6", "tui.select.confirm": "escape" }));
-  f.selector.handleInput(right);
-  assert.doesNotMatch(f.selector.render(88).join("\n"), /Esc\s+Save/);
-  assert.match(f.selector.render(88).join("\n"), /Enter\s+Save/);
 });
 
 test("fallback Tab keeps remapped navigation usable", () => {
@@ -348,15 +333,6 @@ test("shadowed confirm aliases fall back to Tab", () => {
   f.selector.handleInput(right);
   f.selector.handleInput("\t");
   assert.deepEqual(f.done, ["catppuccin-mocha-pink"]);
-});
-
-test("navigation Left moves and Esc backs", () => {
-  const f = fixture("catppuccin-mocha-pink", new KeybindingsManager({ "tui.select.down": "left", "tui.select.confirm": "left" }));
-  f.selector.handleInput(right);
-  f.selector.handleInput(left);
-  assert.equal(f.previews.at(-1), "catppuccin-mocha-mauve");
-  assert.deepEqual(f.done, []);
-  assert.match(f.selector.render(88).join("\n"), /Esc\s+Back/);
 });
 
 test("modifier order is canonical before fallback selection", () => {

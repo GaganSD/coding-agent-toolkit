@@ -23,12 +23,6 @@ export function bottomAligned(top: string[], bottom: string[], width: number, he
 export const sectionRow = (th: Theme, label: string) => th.fg("muted", `── ${label}`);
 export const pickerRule = (th: Theme, columns: number) => th.fg("border", "─".repeat(columns));
 
-export function selectedRow(th: Theme, text: string, selected: boolean, columns: number): string {
-  // Accent on selectedBg drops below 3:1 on light flavors.
-  const row = fit(`${selected ? "›" : " "} ${text}`, columns);
-  return selected ? th.style(row, { fg: "text", bg: "selectedBg", bold: true }) : row;
-}
-
 export function viewport(th: Theme, title: string, position: number | undefined, total: number, selectedRowIndex: number,
   rowCount: number, columns: number, rows: number, row: (index: number) => string, overflowAtBottom = false): string[] {
   const slots = Math.max(1, rows - 1);

@@ -11,7 +11,7 @@ import {
   type Terminal,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import { isSidebarResizeHandle, percentFromColumns, sidebarWidthFromScreenX, workspaceColumnWidth } from "../extensions/pi-slate/layout.ts";
+import { isSidebarResizeHandle, percentFromColumns, workspaceColumnWidth } from "../extensions/pi-slate/layout.ts";
 import { Sidebar } from "../extensions/pi-slate/sidebar.ts";
 
 function theme(): Theme {
@@ -117,8 +117,8 @@ test("dragging the gutter moves a ghost guide and only commits width on release"
     handled: true,
     render: true,
   });
-  assert.equal(sidebar.preferredWidth, percentFromColumns(140, sidebarWidthFromScreenX(140, 92)));
-  assert.deepEqual(persisted, [sidebar.preferredWidth]);
+  assert.equal(sidebar.preferredWidth, 34);
+  assert.deepEqual(persisted, [34]);
   assert.equal(hidden.length, 1);
 });
 

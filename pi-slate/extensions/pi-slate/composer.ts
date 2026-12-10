@@ -112,17 +112,7 @@ export function paintImageTokenAtCaretLines(lines: string[]): string[] {
   return out;
 }
 
-export const COMPOSER_SHELF_LINES = 4;
-
-let lastComposerFrameLines = COMPOSER_SHELF_LINES;
-
-export function composerFrameLineCount(): number {
-  return lastComposerFrameLines;
-}
-
-export function noteComposerFrameLines(count: number): void {
-  lastComposerFrameLines = Math.max(COMPOSER_SHELF_LINES, Math.floor(count));
-}
+const COMPOSER_SHELF_LINES = 4;
 
 export function padComposerFrame(
   lines: string[],
@@ -146,7 +136,7 @@ export function padComposerFrame(
   return out;
 }
 
-export function frameRow(body: string, width: number, paint: (text: string) => string): string {
+function frameRow(body: string, width: number, paint: (text: string) => string): string {
   if (width <= 0) return "";
   if (width === 1) return paint("│");
   const inner = Math.max(0, width - 2);
@@ -155,20 +145,7 @@ export function frameRow(body: string, width: number, paint: (text: string) => s
   return `${paint("│")}${text}${" ".repeat(gap)}${paint("│")}`;
 }
 
-export function inscribedTitle(
-  title: string,
-  width: number,
-  paint: (text: string) => string,
-  kind: "top" | "mid" | "bottom",
-  right = "",
-): string {
-  const ends = { top: ["╭", "╮"], mid: ["├", "┤"], bottom: ["╰", "╯"] }[kind];
-  const left = title ? `─ ${title} ` : "";
-  const tail = right ? ` ${right} ` : "";
-  return inscribedBorder(left, tail, width, paint, ends[0]!, ends[1]!);
-}
-
-export function inscribedBorder(
+function inscribedBorder(
   left: string,
   right: string,
   width: number,
@@ -289,16 +266,6 @@ export type ComposerSource = {
   dashboardVisible?: boolean;
   paddingX?: number;
 };
-
-export function composerContextEdge(
-  resources: string,
-  width: number,
-  paint: (text: string) => string,
-  hiddenLineCount = 0,
-): string {
-  const more = hiddenLineCount > 0 ? ` ↑ ${hiddenLineCount} more ` : "";
-  return inscribedBorder(more, resources ? ` ${resources} ` : "", width, paint, "╭", "╮");
-}
 
 export type ComposerStatusIndicator = {
   kind?: string;
@@ -566,7 +533,6 @@ export class ComposerEditor extends CustomEditor {
       width,
       paint,
     );
-    noteComposerFrameLines(lines.length);
     return lines;
   }
 }
