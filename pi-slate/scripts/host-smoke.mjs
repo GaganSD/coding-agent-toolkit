@@ -172,7 +172,7 @@ try {
         assert(paints > 0, "a content frame must render the chat");
         paints = 0;
         const before = chunks.length;
-        sidebar.setSession({ ...Reflect.get(sidebar, "session"), name: `probe-${phase}` });
+        sidebar.setSession({ ...Reflect.get(sidebar, "session"), id: `probe-${phase}` });
         await waitForWrite(before, /probe-/, "the scheduled sidebar change did not reach the terminal");
         assert.equal(paints > 0, typeof ui.requestViewRender !== "function", "view-only hosts must reuse the transcript");
       } finally { chat.render = originalRender; }

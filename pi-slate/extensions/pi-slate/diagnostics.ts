@@ -1,3 +1,5 @@
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
 export type SlateFeature =
   | "tool-style" | "tool-ownership" | "tool-groups" | "sidebar" | "sidebar-view" | "transcript"
   | "surface-host" | "session-notices" | "command-catalog" | "mcp-catalog" | "resource-refresh" | "dashboard" | "paste-preview" | "configuration" | "theme-fallback";
@@ -32,17 +34,31 @@ export class SlateDiagnostics {
   snapshot(): SlateDiagnostic[] {
     return [...this.entries.values()].map(entry => ({ ...entry })).sort((a, b) => a.feature.localeCompare(b.feature));
   }
-  report(slateVersion: string, piVersion: string, surfaces: readonly string[]): string {
+  report(slateVersion: string, piVersion: string, surfaces: readonly string[], columns = Infinity,
+    tone = (glyph: string, _active: boolean) => glyph): string {
+    const entries = this.snapshot();
+    const nameWidth = Math.max(0, ...entries.map(entry => entry.feature.length));
+    const noteStart = nameWidth + 5; // Two spaces on either side of the glyph.
+    const stacked = columns - noteStart < 12;
+    const indent = " ".repeat(stacked ? Math.min(2, Math.max(0, columns - 1)) : noteStart);
+    const wrap = (text: string, width = columns) => width === Infinity ? [text] : wrapTextWithAnsi(text, Math.max(1, width));
     return [
-      `Slate ${slateVersion} · Pi ${piVersion}`,
-      `Selected surfaces: ${surfaces.join(", ") || "none"}`,
+      ...wrap(`Slate ${slateVersion} · Pi ${piVersion}`),
+      "Surfaces",
+      ...wrap(surfaces.join(", ") || "none"),
       "",
-      "Optional presentation features (not MCP/server health):",
-      ...this.snapshot().map(entry => `${entry.feature}: ${entry.state} — ${entry.detail}`),
-      ...(this.entries.size ? [] : ["No optional integrations selected or probed."]),
-      "",
-      "Fallbacks preserve native behavior; no preferences are changed. /reload retries failed adapters.",
-      "MCP is configuration-only in Slate. Use /mcp for validation and live connection status.",
+      "Features",
+      ...entries.flatMap(({ feature, state, detail }) => {
+        const active = state === "active";
+        const glyph = tone(active ? "●" : "○", active);
+        const note = active ? detail : "fallback in use";
+        const [first, ...rest] = wrap(note, columns - indent.length);
+        const row = stacked ? [...wrap(feature), ...(columns > 2 ? [`${glyph} ${first}`] : [glyph, indent + first])]
+          : [`${feature.padEnd(nameWidth)}  ${glyph}  ${first}`];
+        if (!active) rest.push(...wrap(detail, columns - indent.length));
+        return [...row, ...rest.map(line => indent + line)];
+      }),
+      ...(entries.length ? [] : ["None recorded"]),
     ].join("\n");
   }
 }

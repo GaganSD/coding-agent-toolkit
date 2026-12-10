@@ -84,13 +84,13 @@ test("empty perf keeps the chart and footer shape, with muted placeholders", () 
   const emptyUsage = sidebarUsage([]);
   const compact = stacked(input(EMPTY_PERF, inner, "compact", 1000, emptyUsage));
   assert.match(compact.speed[0]!, /^SPEED\s+— tok\/s$/);
-  assert.deepEqual(compact.speed.slice(1), ["─".repeat(inner), "avg — · peak —"]);
+  assert.deepEqual(compact.speed.slice(1), ["─".repeat(inner), "avg — · peak — · out 0"]);
   assert.match(compact.cache[0]!, /^CACHE\s+—% hit$/);
-  assert.deepEqual(compact.cache.slice(1), ["─".repeat(inner), "read 0 · new 0"]);
+  assert.deepEqual(compact.cache.slice(1), ["─".repeat(inner), "read 0 · write 0 · new 0"]);
 
   const full = stacked(input(EMPTY_PERF, inner, "full", 1000, emptyUsage));
-  assert.deepEqual(full.speed.slice(1), ["", "— tok/s", "", "", "─".repeat(inner), "avg — · peak —"]);
-  assert.deepEqual(full.cache.slice(1), ["─".repeat(inner), "read 0 · new 0"]);
+  assert.deepEqual(full.speed.slice(1), ["", "— tok/s", "", "", "─".repeat(inner), "avg — · peak — · out 0"]);
+  assert.deepEqual(full.cache.slice(1), ["─".repeat(inner), "read 0 · write 0 · new 0"]);
 
   const paint = (t: string, x: string) => t === "muted" ? `\x1b[90m${x}\x1b[0m` : x;
   const i = { ...input(EMPTY_PERF, inner, "compact", 1000, emptyUsage), paint };
@@ -111,8 +111,8 @@ test("CACHE distinguishes a failed first reply with missing usage from an empty 
   const failed = { type: "message", id: "failed", parentId: null, timestamp: "2026-01-01T00:00:00Z",
     message: { role: "assistant", stopReason: "error" } } as SessionEntry;
   for (const [entries, details] of [
-    [[], "read 0 · new 0"],
-    [[failed], "read — · new —"],
+    [[], "read 0 · write 0 · new 0"],
+    [[failed], "read — · write — · new —"],
   ] as const) {
     const { cache } = stacked(input(branchPerf(entries), 40, "compact", 1000, sidebarUsage(entries)));
     assert.match(cache[0]!, /CACHE\s+—% hit$/);
@@ -123,7 +123,7 @@ test("CACHE distinguishes a failed first reply with missing usage from an empty 
 test("an uncached reply shows its actual usage", () => {
   const { cache } = stacked(input(perfFixture(1000), 40, "compact", 1000, uncachedUsage));
   assert.match(cache[0]!, /CACHE\s+0% hit$/);
-  assert.deepEqual(cache.slice(1), ["━".repeat(40), "read 0 · new 100"]);
+  assert.deepEqual(cache.slice(1), ["━".repeat(40), "read 0 · write 0 · new 100"]);
 });
 
 test("compact SPEED: heading, right-aligned sparkline, labelled detail row; padding is spaces", () => {
@@ -133,7 +133,7 @@ test("compact SPEED: heading, right-aligned sparkline, labelled detail row; padd
   assert.match(speed[0]!, /^SPEED\s+23\.5 tok\/s$/);
   assert.equal(speed[1], "▄▇▅▆█".padStart(40));
   assert.equal(stacked(input(perf, 3, "compact")).speed[2], "▅▆█", "show the newest sample per column");
-  assert.equal(speed[2], "avg 13.9 · peak 23.5");
+  assert.equal(speed[2], "avg 13.9 · peak 23.5 · out 214");
 });
 
 test("a single rate renders one block at the right", () => {
@@ -147,7 +147,7 @@ test("full SPEED: big digits, two block-bar rows, then the same detail row", () 
   assert.match(rows[0]!, /^SPEED\s+last timed reply$/);
   assert.equal(rows[2], " █  ▀▀█   █▀█ tok/s");
   assert.match(rows[4]!, /[▁-█]/); assert.match(rows[5]!, /[▁-█]/);
-  assert.equal(rows[6], "avg 26.7 · peak 45.0");
+  assert.equal(rows[6], "avg 26.7 · peak 45.0 · out 12k");
   assert(!rows.join("").includes("Turn avg"), "the 3-column table is gone");
 });
 
@@ -155,7 +155,7 @@ test("untimed replies show unknown rates rather than zeros", () => {
   const legacy: SidebarPerf = { ...EMPTY_PERF, turn: { output: 10, rate: null } };
   const { speed } = stacked(input(legacy, 40, "compact"));
   assert.match(speed[0]!, /— tok\/s$/);
-  assert.equal(speed[2], "avg — · peak —");
+  assert.equal(speed[2], "avg — · peak — · out 10");
 });
 
 test("huge numbers and tiny widths stay inside the width", () => {
@@ -177,8 +177,8 @@ test("narrow full-tier SPEED wraps its caption, drops the graph, and keeps the r
   assert.equal(narrow[2]!.trim(), "14.6 tok/s", "big digits need more than 12 columns");
   const tinyRows = stacked(input(perf, 20, "full")).speed;
   assert.deepEqual(tinyRows.slice(0, 2).map(row => row.trim()), ["SPEED", "last timed reply"]);
-  assert.equal(tinyRows.length, 6, "two heading, three digit, and one detail row: no graph rows");
-  assert.deepEqual(tinyRows.slice(5), ["avg 26.7 · peak 45.0"]);
+  assert.equal(tinyRows.length, 7, "two heading, three digit, and two detail rows: no graph rows");
+  assert.deepEqual(tinyRows.slice(5), ["avg 26.7 · peak 45.0", "out 12k"]);
   assert.match(stacked(input(perf, 40, "full")).speed.join("\n"), /[▁-█]/);
 });
 
@@ -203,11 +203,10 @@ test("CACHE uses one track color for non-hits and shows no savings estimate", ()
   const full = stacked({ ...input(perfFixture(1000), 40, "full"), ...paint }).cache;
   assert.equal(full[1], "━".repeat(40));
   assert.deepEqual(themed.filter(t => /:━/.test(t)), [`accent:${"━".repeat(34)}`, `muted:${"━".repeat(6)}`]);
-  assert.equal(full[2], "read 1.3M · new 141k");
+  assert.equal(full[2], "read 1.3M · write 108k · new 141k");
   assert.equal(full.length, 3);
   assert.doesNotMatch(full.join("\n"), /\bsaved\b/);
-  assert.equal(stacked(input(perfFixture(1000), 40, "compact")).cache[2], "read 1.3M · new 141k");
-  assert.doesNotMatch(full.join("\n"), /\bwrite\b/);
+  assert.equal(stacked(input(perfFixture(1000), 40, "compact")).cache[2], full[2]);
 });
 
 test("narrow stats wrap at segment boundaries, including right-aligned heading stats", () => {
@@ -217,28 +216,48 @@ test("narrow stats wrap at segment boundaries, including right-aligned heading s
   const totals = { ...usage, input: 117_800, cacheRead: 87_600, cacheWrite: 0, uncached: 30_200, cost: 0.09 };
   const i = input(perf, 20, "compact", now, totals);
   const { cache, speed } = stacked(i);
-  assert.deepEqual(cache, ["CACHE     74.36% hit", "━".repeat(20), "read 87.6k", "new 30.2k"]);
-  assert.deepEqual(speed.slice(2), ["avg 26.7 · peak 45.0"]);
-  assert.deepEqual(stacked({ ...i, tier: "full" }).cache.slice(2), ["read 87.6k", "new 30.2k"]);
+  assert.deepEqual(cache, ["CACHE     74.36% hit", "━".repeat(20), "read 87.6k", "write 0", "new 30.2k"]);
+  assert.deepEqual(speed.slice(2), ["avg 26.7 · peak 45.0", "out 12k"]);
+  assert.deepEqual(stacked({ ...i, tier: "full" }).cache.slice(2), cache.slice(2));
   const context = contextRows(i, { percent: 11, tokens: 30_200, window: 272_000, estimated: false });
   assert.deepEqual(context.slice(0, 2), ["CONTEXT          11%", "          30.2k/272k"]);
 });
 
 test("a segment is ellipsized only when it cannot fit even on its own line", () => {
   const perf = perfFixture(1000);
-  assert.deepEqual(stacked(input(perf, 10, "compact")).cache, ["CACHE", "84.03% hit", "━━━━━━━━━━", "read 1.3M", "new 141k"]);
+  assert.deepEqual(stacked(input(perf, 10, "compact")).cache, ["CACHE", "84.03% hit", "━━━━━━━━━━", "read 1.3M", "write 108k", "new 141k"]);
   const paint = (_t: string, x: string) => `\x1b[90m${x}\x1b[0m`;
   const rows = stacked({ ...input(perf, 6, "compact"), paint }).cache;
-  assert.deepEqual(rows.map(strip), ["CACHE", "84.03…", "━━━━━━", "read …", "new 1…"]);
+  assert.deepEqual(rows.map(strip), ["CACHE", "84.03…", "━━━━━━", "read …", "write…", "new 1…"]);
   assert(rows.every(row => visibleWidth(row) <= 6));
+});
+
+test("default stacks full-width sections at 40 columns, and compact keeps the cards", () => {
+  const perf = { ...perfFixture(1000), rates: [94, 131], peak: 131, turn: { output: 2700, rate: 86.6 } };
+  const totals = { ...usage, input: 433_000, cacheRead: 404_000, cacheWrite: 0, uncached: 29_000 };
+  const i = input(perf, 40, "compact", 1000, totals);
+  const [speed, cache] = perfRows(i);
+  assert.match(speed![0]!, /^SPEED +131 tok\/s$/);
+  assert.equal(visibleWidth(speed![1]!), 40);
+  assert.equal(speed![2], "avg 86.6 · peak 131 · out 2.7k");
+  assert.match(cache![0]!, /^CACHE +93\.3% hit$/);
+  assert.equal(cache![1], "━".repeat(40));
+  assert.equal(cache![2], "read 404k · write 0 · new 29k");
+  const full = perfRows({ ...i, tier: "full" }, "default");
+  assert.match(full[0]![0]!, /^SPEED +last timed reply$/);
+  assert.equal(full[0]![6], speed![2]);
+  assert.deepEqual(full[1], cache);
+  const cards = perfRows(i, "compact");
+  assert.equal(cards.length, 1);
+  assert.match(cards[0]![0]!, /^SPEED +CACHE$/);
 });
 
 test("two-column height is stable across speed and cache activity", () => {
   const perf = perfFixture(1000);
   for (const inner of [47, 48, 52, 62, 67, 72, 95]) for (const tier of ["compact", "full"] as const) {
-    const [empty] = perfRows(input(EMPTY_PERF, inner, tier, 1000, sidebarUsage([])));
+    const [empty] = perfRows(input(EMPTY_PERF, inner, tier, 1000, sidebarUsage([])), "compact");
     for (const [current, totals] of [[perf, usage], [EMPTY_PERF, uncachedUsage]] as const) {
-      const [rows] = perfRows(input(current, inner, tier, 1000, totals));
+      const [rows] = perfRows(input(current, inner, tier, 1000, totals), "compact");
       assert.equal(rows?.length, empty?.length, `${inner} (${tier})`);
       assert.equal(rows?.at(-1), null);
     }
@@ -246,11 +265,11 @@ test("two-column height is stable across speed and cache activity", () => {
 });
 
 test("cards put SPEED and CACHE side by side with one aligned stat per row", () => {
-  assert.equal(perfRows(input(perfFixture(1000), 27, "compact")).length, 1, "27 columns stay side by side");
-  const [full] = perfRows(input(perfFixture(1000), 28, "full"));
+  assert.equal(perfRows(input(perfFixture(1000), 27, "compact"), "compact").length, 1, "27 columns stay side by side");
+  const [full] = perfRows(input(perfFixture(1000), 28, "full"), "compact");
   assert.deepEqual(full, ["SPEED         CACHE", "14.6 tok/s    84.03% hit", "▆▇▇█▇▆▅▆▅▄▅▆▃ ━━━━━━━━━━━━━",
     "avg  26.7     read  1.3M", "peak 45.0     new   141k", null]);
-  const [empty] = perfRows(input(EMPTY_PERF, 28, "compact", 1000, sidebarUsage([])));
+  const [empty] = perfRows(input(EMPTY_PERF, 28, "compact", 1000, sidebarUsage([])), "compact");
   assert.deepEqual(empty, ["SPEED         CACHE", "— tok/s       —% hit", "───────────── ─────────────",
     "avg  —        read  0", "peak —        new   0", null]);
 });
@@ -260,10 +279,10 @@ test("narrow rails keep SPEED and CACHE equal and side by side", () => {
     const columns = sidebarPerfColumns(inner)!;
     assert.equal(columns.speed, columns.cache, `${inner} equal halves`);
     assert(columns.speed + columns.gap.length + columns.cache <= inner, `${inner} fits width`);
-    const [rows] = perfRows(input(perfFixture(1000), inner, "full"));
+    const [rows] = perfRows(input(perfFixture(1000), inner, "full"), "compact");
     assert.match(rows[0]!, /SPEED +CACHE/, `${inner} side by side`);
   }
-  const [stackedRows] = perfRows(input(perfFixture(1000), 22, "full"));
+  const [stackedRows] = perfRows(input(perfFixture(1000), 22, "full"), "compact");
   assert.doesNotMatch(stackedRows[0]!, /CACHE/, "22 columns stack");
   assert.doesNotMatch(stackedRows.join("\n"), /█▀█/, "stacked rail uses text, not huge digits");
 });
@@ -271,9 +290,9 @@ test("narrow rails keep SPEED and CACHE equal and side by side", () => {
 test("cards keep empty and populated heights equal and stay within width", () => {
   const base = perfFixture(1000);
   for (const inner of [28, 29, 32, 36, 40, 60]) for (const tier of ["compact", "full"] as const) {
-    const [empty] = perfRows(input(EMPTY_PERF, inner, tier, 1000, sidebarUsage([])));
+    const [empty] = perfRows(input(EMPTY_PERF, inner, tier, 1000, sidebarUsage([])), "compact");
     for (const totals of [usage, uncachedUsage]) {
-      const [rows] = perfRows(input(base, inner, tier, 1000, totals));
+      const [rows] = perfRows(input(base, inner, tier, 1000, totals), "compact");
       assert.equal(rows?.length, empty?.length, `${inner} (${tier})`);
       for (const row of rows ?? []) if (row !== null) assert(visibleWidth(row) <= inner, `${inner}: ${row}`);
     }
@@ -322,7 +341,9 @@ test("every tier and width keeps rows bounded, during working turns and long ses
 
 test("narrow sidebars keep SPEED and CACHE side by side", () => {
   const clock = { now: 1_000_000 };
-  const text = sidebarWith(30, perfFixture(clock.now), clock).render(27).map(strip).join("\n");
+  const sidebar = sidebarWith(30, perfFixture(clock.now), clock);
+  sidebar.setStyle("compact");
+  const text = sidebar.render(27).map(strip).join("\n");
   assert.match(text, /SPEED +CACHE/);
   assert.doesNotMatch(text, /█▀█/);
 });
@@ -332,7 +353,7 @@ test("details distinguish branch and last-request cache rates", () => {
   const base = perfFixture(clock.now);
   const s = sidebarWith(30, { ...base, cache: { ...base.cache, lastHit: 0.9956 } }, clock);
   const text = s.render(40).map(strip).join("\n");
-  assert.match(text, /SPEED +CACHE/); assert.match(text, /84\.03% hit/);
+  assert.match(text, /CACHE +84\.03% hit/);
   assert.match(s.sessionDetails(), /Speed & cache/);
   assert.match(s.sessionDetails(), /300 ms/);
   assert.match(s.sessionDetails(), /Cache-hit share: 84\.03%/);

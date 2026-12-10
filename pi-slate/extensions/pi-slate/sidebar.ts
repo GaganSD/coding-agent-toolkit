@@ -12,6 +12,7 @@ import { sessionSidebarSlots, sidebarCost, sidebarDuration, sidebarListOffset, t
 import { contextRows, formatCacheHit, formatCountdown, formatRate, perfRows, type PerfInput } from "./perf-graphics.ts";
 import { EMPTY_PERF } from "./perf-stats.ts";
 import { sameLines } from "./render-lines.ts";
+import type { SessionLabel, SidebarStyle } from "./surfaces.ts";
 
 export const DOUBLE_CLICK_MS = 400;
 const MCP_HINT_MS = 3_000;
@@ -57,6 +58,8 @@ export class Sidebar implements Component {
   private resizeStartScreenX = 0;
   private resizeStartWidth = 0;
   private _preferredWidth?: number;
+  private style: SidebarStyle = "default";
+  private sessionLabel: SessionLabel = "id";
   hidden = false;
   get splitActive(): boolean { return this.splitDispose?.active() === true; }
   private session: SidebarSession = EMPTY_SESSION;
@@ -106,6 +109,16 @@ export class Sidebar implements Component {
     const previousWidth = this.displayedWidth();
     this._preferredWidth = next;
     if (this.displayedWidth() !== previousWidth) this.splitDispose?.requestRender("layout");
+  }
+  setStyle(style: SidebarStyle = "default"): void {
+    if (this.style === style) return;
+    this.style = style;
+    this.changed();
+  }
+  setSessionLabel(label: SessionLabel = "id"): void {
+    if (this.sessionLabel === label) return;
+    this.sessionLabel = label;
+    this.changed();
   }
   setHidden(hidden: boolean): void {
     if (this.hidden === hidden) return;
@@ -307,16 +320,24 @@ export class Sidebar implements Component {
     };
   }
 
+  private identityRow(width: number): Row | undefined {
+    const { id, name } = this.session;
+    if (this.sessionLabel === "off") return undefined;
+    if (this.sessionLabel === "name") return name ? { text: this.heading(name, "accent"), action: () => this.actions?.copy(name) } : { text: this.paint("muted", "Untitled Session") };
+    const heading = this.heading("Session");
+    const shortId = sidebarText(id).slice(0, 8) || "—";
+    const idWidth = visibleWidth(shortId);
+    if (width < idWidth + 13) return { text: heading };
+    return {
+      text: this.pair(heading, this.paint("dim", shortId), width),
+      extra: id ? [{ x0: width - idWidth, x1: width, action: () => this.actions?.copy(id) }] : undefined,
+    };
+  }
   private headerRows(width: number, tier: SidebarTier): Row[] {
     const s = this.session;
     const percent = s.percent !== null && Number.isFinite(s.percent) ? s.percent : null;
     const branchUsage = () => this.actions?.inspect?.("Branch usage", this.sessionDetails());
-    const name = s.name || "";
-    const shortId = sidebarText(s.id).slice(0, 8) || "—";
-    const idWidth = visibleWidth(shortId);
-    const showId = width >= idWidth + 13;
-    const copyName = () => { if (s.name) this.actions?.copy(s.name); };
-    const copyId = () => { if (s.id) this.actions?.copy(s.id); };
+    const identity = this.identityRow(width);
     const status: Row = (() => {
       const turns = s.turns === 1 ? "1 turn" : `${s.turns} turns`;
       const left = this.paint("muted", turns);
@@ -338,18 +359,13 @@ export class Sidebar implements Component {
       const middle = fits(timing) ? timing : compactTiming;
       return { text: this.trio(left, middle, spend, width) };
     })();
-    const identity: Row = {
-      text: this.pair(this.heading(name || "Session", name ? "accent" : "mdHeading"), showId ? this.paint("dim", shortId) : "", width),
-      action: name ? copyName : undefined,
-      extra: showId ? [{ x0: width - idWidth, x1: width, action: copyId }] : undefined,
-    };
     const model: Row = { text: this.pair(this.paint("text", sidebarText(s.model)), this.paint("dim", sidebarText(s.thinking)), width) };
     const divider: Row = { text: "", divider: true };
     const input: PerfInput = { perf: s.perf, usage: s.usage, inner: width, tier, paint: (t, x) => this.paint(t, x), heading: x => this.heading(x) };
     const context: Row[] = contextRows(input, { percent, tokens: s.tokens, window: s.contextWindow, estimated: s.estimated })
       .map(text => ({ text, action: branchUsage }));
-    const performance = perfRows(input).flat().map(text => text === null ? HEADER_GAP : { text });
-    return [status, identity, model, HEADER_GAP, ...context, HEADER_GAP, ...performance, divider];
+    const performance = perfRows(input, this.style).flat().map(text => text === null ? HEADER_GAP : { text });
+    return [status, ...(identity ? [identity] : []), model, HEADER_GAP, ...context, HEADER_GAP, ...performance, divider];
   }
   private middle(width: number, now: number): Row[] {
     const enabled = this.resources.mcp.filter(x => x.enabled === true).length;

@@ -5,8 +5,10 @@ import { basename, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { ExtensionRunner, SessionManager, VERSION, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionEvent, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
+import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, visibleWidth, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import piSlate from "../extensions/pi-slate/index.ts";
+import { SLATE_ISSUES_URL, SLATE_REPO_URL } from "../extensions/pi-slate/layout.ts";
+import type { SettingsRow } from "../extensions/pi-slate/settings-panel.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
 import { Sidebar, type SidebarActions } from "../extensions/pi-slate/sidebar.ts";
 import { FRESH_SURFACES, has, SURFACES, type Surface } from "../extensions/pi-slate/surfaces.ts";
@@ -398,7 +400,7 @@ test("Theme previews and saves the effort border without disturbing the draft", 
   const top = () => f.composer!.render(80)[0]!;
   const effort = /\x1b\[35m/;
   driveShortcuts(t, f, async panel => {
-    sendShortcut(panel, "\x1b[A", shortcutRight, "\x1b[A");
+    sendShortcut(panel, "\x1b[A", "\x1b[A", "\x1b[A", shortcutRight, "\x1b[A");
     assert.match(top(), effort);
     assert.equal(JSON.parse(await readFile(f.path, "utf8")).effortBorderColor, undefined);
     sendShortcut(panel, shortcutEsc);
@@ -462,8 +464,8 @@ test("unsupported optional UI capabilities are quiet, preserve settings and expl
   assert.deepEqual(f.notifications, []);
   assert.equal(f.chat.children.length, 105);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /sidebar: fallback/);
-  assert.match(f.inspected.join("\n"), /transcript: fallback/);
+  assert.match(f.inspected.join("\n"), /sidebar\s+○\s+fallback in use/);
+  assert.match(f.inspected.join("\n"), /transcript\s+○\s+fallback in use/);
   assert.equal(await readFile(f.path, "utf8"), text);
 });
 
@@ -940,16 +942,53 @@ test("a failed shortcut save displays the reason and does not reload", async t =
   assert(!f.calls.includes("reload"));
 });
 
+test("Slate settings sections list labels alphabetically", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: [] }));
+  driveShortcuts(t, f, panel => {
+    const rows = Reflect.get(panel, "rows") as SettingsRow[];
+    sendShortcut(panel, "logo", shortcutEnter);
+    const styles = Reflect.get(Reflect.get(panel, "page").component, "styleRows") as SettingsRow[];
+    const previous = new Map<string, string>();
+    for (const { section, label } of [...rows, ...styles]) {
+      if (!section) continue; // Top-level navigation has its own order.
+      const before = previous.get(section);
+      assert(!before || before.toLowerCase().localeCompare(label.toLowerCase()) <= 0,
+        `${section}: "${label}" should appear before "${before}"`);
+      previous.set(section, label);
+    }
+    sendShortcut(panel, shortcutEsc, shortcutEsc);
+    sendShortcut(panel, shortcutEsc, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+});
+
+test("the bug report shows clickable Repo and Issues links", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: [] }));
+  driveShortcuts(t, f, panel => {
+    sendShortcut(panel, "report a bug");
+    const link = (url: string, text: string) => "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\";
+    for (const width of [40, 88]) {
+      const lines = panel.render(width);
+      assert(lines.every(line => visibleWidth(line) <= width));
+      assert.match(unstyled(lines.join(" ")).replace(/[│\s]+/g, " "), /Something not working or feature request\? Open an issue on GitHub!/);
+      const row = lines.find(line => line.includes(link(SLATE_REPO_URL, "Repo")));
+      assert(row?.includes(link(SLATE_REPO_URL, "Repo") + " · " + link(SLATE_ISSUES_URL, "Issues")), "Repo · Issues on one line");
+    }
+    sendShortcut(panel, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+});
+
 test("Slate settings keeps values out of the list, filters aliases, and restores edits with stable hints", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts: { density: "f6" } }));
   driveShortcuts(t, f, async panel => {
     const render = () => stripVTControlCharacters(panel.render(88).join("\n"));
     assert.match(render(), /Theme\s+›\s+│/);
-    assert.match(render(), / {2}Spacing\s+│/);
-    assert.doesNotMatch(render(), /Spacing\s+Comfortable/);
+    assert.match(render(), / {2}Message Spacing\s+│/);
+    assert.doesNotMatch(render(), /Message Spacing\s+Comfortable/);
     assert.match(render(), /Surfaces · requires \/reload/);
     sendShortcut(panel, "density");
-    assert.match(render(), /› Spacing\s+│/);
+    assert.match(render(), /› Message Spacing\s+│/);
     assert.match(render(), /● Comfortable/);
     assert.doesNotMatch(render(), /Sidebar/);
     assert.match(render(), /── Preview/);
@@ -972,6 +1011,97 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
   await settingsInput(t, f, "pid", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).density, "compact");
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).showPid, true);
+});
+
+test("Sidebar styling precedes width, previews live, and round-trips through config", async t => {
+  const original = { surfaces: ["sidebar"], focused: false, sidebarPercent: 15, customPreference: "keep" };
+  const f = await fixture(t, JSON.stringify(original));
+  const headings = (fixture: typeof f) => unstyled(railOf(fixture).render(44).join("\n"));
+  assert.match(headings(f), /SPEED[^\n]*\n[\s\S]*CACHE/);
+  driveShortcuts(t, f, async panel => {
+    const render = () => unstyled(panel.render(88).join("\n"));
+    assert.match(render(), /Sidebar styling[^\n]*\n[^\n]*Sidebar width/);
+    sendShortcut(panel, "sidebar styling");
+    assert.match(render(), /● Default/);
+    assert.match(render(), /Default stacks speed and cache\./);
+    const sketchRail = (width: number) => {
+      const lines = panel.render(width);
+      assert(lines.every(line => visibleWidth(line) <= width));
+      const sketch = lines.findIndex(line => unstyled(line).includes("╭─ Pi "));
+      assert(sketch >= 0);
+      return lines.slice(sketch + 1, sketch + 3).map(line => {
+        const rail = /│([^│]*)│ │$/.exec(unstyled(line));
+        assert(rail);
+        return rail[1]!.trim();
+      });
+    };
+    const stacked = [68, 88].map(sketchRail);
+    assert.deepEqual(stacked, [["━", "━"], ["━━", "━━"]]);
+    sendShortcut(panel, shortcutEnter, "\x1b[B");
+    const compact = [68, 88].map(sketchRail);
+    assert.deepEqual(compact, [["━ ━", ""], ["━━ ━━", ""]]);
+    assert.match(headings(f), /SPEED +CACHE/);
+    assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
+    sendShortcut(panel, shortcutEsc);
+    assert.doesNotMatch(headings(f), /SPEED +CACHE/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  const saved = await readFile(f.path, "utf8");
+  assert.deepEqual(JSON.parse(saved), { ...original, sidebarStyle: "compact" });
+  const reloaded = await fixture(t, saved);
+  assert.match(headings(reloaded), /SPEED +CACHE/);
+  await settingsInput(t, reloaded, "sidebar styling", shortcutEnter, "\x1b[A", shortcutEnter);
+  assert.deepEqual(JSON.parse(await readFile(reloaded.path, "utf8")), { ...original, sidebarStyle: "default" });
+  assert.doesNotMatch(headings(reloaded), /SPEED +CACHE/);
+});
+
+test("Session Name previews live and round-trips through config", async t => {
+  const original = { surfaces: ["sidebar"], focused: false, customPreference: "keep" };
+  const f = await fixture(t, JSON.stringify(original));
+  const identity = (fixture: typeof f) => unstyled(railOf(fixture).render(40)[2]!);
+  const idRow = identity(f);
+  assert.ok(idRow.includes(f.manager.getSessionId().slice(0, 8)));
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "session name");
+    const render = () => unstyled(panel.render(88).join("\n"));
+    const sketchRail = (width = 120) => {
+      const lines = panel.render(width).map(unstyled);
+      assert(lines.every(line => visibleWidth(line) <= width));
+      const sketch = lines.findIndex(line => line.includes("╭─ Pi "));
+      assert(sketch >= 0);
+      return lines.slice(sketch + 1, sketch + 3).map(line => {
+        const rail = /│([^│]*)│ │$/.exec(line);
+        assert(rail);
+        return rail[1]!.trim();
+      });
+    };
+    assert.match(render(), /● Session ID/);
+    assert.match(render().replace(/[│\s]+/g, " "), /Show the session ID or the name set with \/name\./);
+    const [id, bar] = sketchRail();
+    assert.equal(id, "01a26057");
+    assert.match(bar!, /^━+$/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B");
+    assert.match(identity(f), /^│ Untitled Session\s+│$/, "an unnamed session shows a placeholder");
+    assert.deepEqual(sketchRail(), ["fix login bug", bar], "the preview still shows a sample name");
+    assert.equal(sketchRail(88)[0], "fix logi…");
+    sendShortcut(panel, "\x1b[B");
+    assert.doesNotMatch(identity(f), /Session|\/name/);
+    assert.deepEqual(sketchRail(), ["", bar]);
+    assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
+    sendShortcut(panel, shortcutEsc);
+    assert.ok(identity(f).includes(f.manager.getSessionId().slice(0, 8)));
+    sendShortcut(panel, shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  const saved = await readFile(f.path, "utf8");
+  assert.deepEqual(JSON.parse(saved), { ...original, sessionLabel: "name" });
+  const reloaded = await fixture(t, saved);
+  assert.match(identity(reloaded), /^│ Untitled Session\s+│$/);
+  await settingsInput(t, reloaded, "session name", shortcutEnter, "\x1b[B", shortcutEnter);
+  const off = await readFile(reloaded.path, "utf8");
+  assert.deepEqual(JSON.parse(off), { ...original, sessionLabel: "off" });
+  assert.doesNotMatch(identity(await fixture(t, off)), /Session|\/name/);
 });
 
 test("custom sidebar width validates in place and leaves visibility unchanged", async t => {
@@ -1017,7 +1147,7 @@ test("settings drills into Theme, Shortcuts and Diagnostics in one overlay", asy
     assert.match(render(), /Slate › Theme/);
     assert.match(render(), /←\s+Settings/);
     assert.equal(panel.render(88).length, height);
-    sendShortcut(panel, "\x1b[A", "\x1b[A", "\x1b[A");
+    sendShortcut(panel, "\x1b[A", "\x1b[A");
     assert.match(render(), /[█▀▄]{3}.*Original/);
     assert.match(render(), /█▀█.*Minimal/);
     sendShortcut(panel, "\x1b[D");
@@ -1027,7 +1157,7 @@ test("settings drills into Theme, Shortcuts and Diagnostics in one overlay", asy
     assert.match(render(), /Esc\s+Back/);
     sendShortcut(panel, shortcutEsc, "\x15", "diagnostics", shortcutEnter);
     assert.match(render(), /Slate › Diagnostics/);
-    assert.match(render(), /Selected surfaces: sidebar/);
+    assert.match(render(), /Surfaces[^\n]*\n│ sidebar/);
     sendShortcut(panel, shortcutEsc, shortcutEsc);
   });
   await f.commands.get("slate")!.handler("", f.ctx);
@@ -1048,8 +1178,8 @@ test("dashboard uses live branch facts", async t => {
   f.manager.appendMessage({ role: "user", content: "hi", timestamp: 0 });
   f.manager.appendMessage({ role: "assistant", api: "anthropic-messages", provider: "anthropic", model: "fixture", timestamp: 1, stopReason: "stop", content: [{ type: "text", text: "done" }], usage: { input: 100, output: 20, cacheRead: 300, cacheWrite: 50, totalTokens: 470, cost: { input: .1, output: .2, cacheRead: .03, cacheWrite: .02, total: .35 } } });
   await f.emit("session_info_changed");
-  assert.match(rail(), /Dashboard test/);
-  assert.doesNotMatch(rail(), /Unnamed session|Untitled session/);
+  assert.doesNotMatch(rail(), /Dashboard test/);
+  assert.doesNotMatch(rail(), /Unnamed session|Untitled session/i);
   assert.ok(rail().includes(f.manager.getSessionId().slice(0, 8)));
   assert.match(railOf(f).sessionDetails(), /Title: Dashboard test/);
   assert.ok(railOf(f).sessionDetails().startsWith(`Session ${f.manager.getSessionId()} · PID ${process.pid}`)); assert.match(rail(), /read +300/); assert.match(rail(), /new +100/);
@@ -1064,7 +1194,7 @@ test("dashboard uses live branch facts", async t => {
 });
 
 test("session titles restore, repaint on rename/clear events, and clear when switching sessions", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }));
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false, sessionLabel: "name" }));
   const sidebar = railOf(f);
   const rows = () => sidebar.render(40).map(unstyled);
   const tui = f.tui as TUI & { requestViewRender?(): void };
@@ -1085,7 +1215,7 @@ test("session titles restore, repaint on rename/clear events, and clear when swi
   assert(rows().some(row => row.includes("手动固定的标题")));
   f.manager.appendSessionInfo("");
   await f.emit("session_info_changed", { name: "" });
-  assert.match(rows()[2]!, /^│ Session/, "clearing the stored name restores the Session heading");
+  assert.match(rows()[2]!, /^│ Untitled Session\s+│$/, "clearing the stored name shows the placeholder");
   assert.match(sidebar.sessionDetails(), /Title: —/);
   const restored = SessionManager.inMemory(f.ctx.cwd);
   restored.appendSessionInfo("已恢复的标题");
@@ -1182,7 +1312,7 @@ test("SPEED follows persistence, not token deltas or an unrelated model selectio
   assert.match(capture(), /70\.0 tok\/s/);
   f.manager.appendMessage(next);
   await f.emit("tool_execution_start", { toolCallId: "call", toolName: "read", args: {} });
-  assert.match(capture(), /│ 120 tok\/s/);
+  assert.match(capture(), /SPEED +120 tok\/s/);
 });
 
 test("live MCP activity drives the sidebar spinner and warning, then stops its timer", async t => {
@@ -1455,7 +1585,7 @@ test("a missing optional renderer hook uses default cards without startup alarms
   assert.deepEqual(f.notifications, []);
   assert.deepEqual(f.tools.map(tool => tool.name).sort(), ["edit", "read", "write"]);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /tool-style: fallback/);
+  assert.match(f.inspected.join("\n"), /tool-style\s+○\s+fallback in use/);
 });
 
 test("a throwing sidebar adapter cannot prevent the editor, header or transcript from installing", async t => {
@@ -1466,7 +1596,7 @@ test("a throwing sidebar adapter cannot prevent the editor, header or transcript
   assert.deepEqual(f.notifications, []);
   await diagnosticsReport(f);
   const report = f.inspected.join("\n");
-  assert.match(report, /sidebar: fallback.*adapter failed/);
+  assert.match(report, /sidebar\s+○\s+fallback in use\n[^\n]*adapter failed/);
   assert.doesNotMatch(report, /SECRET|private adapter error/);
 });
 
@@ -1478,7 +1608,7 @@ test("a failing optional widget mount preserves the native root and unrelated ed
   assert.equal(Reflect.get(f.tui, "layoutRoot"), f.root);
   assert.deepEqual(f.notifications, []);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /surface-host: fallback/);
+  assert.match(f.inspected.join("\n"), /surface-host\s+○\s+fallback in use/);
   assert.doesNotMatch(f.inspected.join("\n"), /SECRET/);
 });
 
@@ -1488,7 +1618,7 @@ test("a throwing host catalog does not interrupt setup or leak exception details
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /command-catalog: fallback/);
+  assert.match(f.inspected.join("\n"), /command-catalog\s+○\s+fallback in use/);
   assert.doesNotMatch(f.inspected.join("\n"), /SECRET/);
 });
 
@@ -1543,15 +1673,15 @@ test("a production grouping fault keeps windowing mounted and diagnostics recove
   assert.equal(paints, 2);
   assert.deepEqual(f.notifications, []);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /tool-groups: fallback/);
-  assert.match(f.inspected.join("\n"), /transcript: active/);
+  assert.match(f.inspected.join("\n"), /tool-groups\s+○\s+fallback in use/);
+  assert.match(f.inspected.join("\n"), /transcript\s+●/);
   Reflect.set(broken.result, "content", []);
   now += 1_000;
   assert.equal(f.chat.render(80).length, 100);
   await new Promise<void>(resolve => setImmediate(resolve));
   f.inspected.length = 0;
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /tool-groups: active/);
+  assert.match(f.inspected.join("\n"), /tool-groups\s+●/);
 });
 
 test("a changed optional command-catalog shape cannot abort unrelated surface setup", async t => {
@@ -1560,7 +1690,7 @@ test("a changed optional command-catalog shape cannot abort unrelated surface se
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);
   await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /command-catalog: fallback/);
+  assert.match(f.inspected.join("\n"), /command-catalog\s+○\s+fallback in use/);
 });
 
 test("a saved custom width can still move to a preset", async t => {
