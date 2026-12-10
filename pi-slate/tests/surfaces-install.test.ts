@@ -364,6 +364,25 @@ test("surface toggles prompt on close, preserve layout settings, and reload only
   assert.ok(f.calls.includes("reload"));
 });
 
+test("PID and surface previews leave the settings file untouched before and after Escape", async t => {
+  const original = JSON.stringify({ surfaces: ["editor"] });
+  const f = await fixture(t, original);
+  driveShortcuts(t, f, async panel => {
+    const sketch = () => stripVTControlCharacters(panel.render(88).join("\n"));
+    const composer = () => stripVTControlCharacters(f.composer!.render(100).join("\n"));
+    for (const [query, on, render, mark] of [["pid", true, composer, /PID-/], ["surfaces editor", false, sketch, /│ › ━/]] as const) {
+      sendShortcut(panel, "\x15", query, shortcutEnter, "\x1b[B");
+      assert.equal(mark.test(render()), on, query);
+      assert.equal(await readFile(f.path, "utf8"), original);
+      sendShortcut(panel, shortcutEsc);
+      assert.equal(mark.test(render()), !on, query);
+      assert.equal(await readFile(f.path, "utf8"), original);
+    }
+    sendShortcut(panel, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+});
+
 for (const effortBorderColor of [undefined, false, true, "true", 1]) {
   test(`effort border config only opts in for literal true: ${String(effortBorderColor)}`, async t => {
     const text = JSON.stringify({ surfaces: ["editor"], effortBorderColor });
@@ -814,15 +833,31 @@ test("two panels closed while Pi is busy share a single wait and reload", async 
 });
 
 // Model Pi 1.4: only done settles custom(), not a host UI reset.
-function mountShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+function mountShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, done = () => {}) {
   const panels: Component[] = [];
   t.mock.method(f.ctx.ui, "custom", (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
-    const panel = factory(f.tui, theme, new KeybindingsManager(), resolve);
+    const panel = factory(f.tui, theme, new KeybindingsManager(), value => { done(); resolve(value); });
     assert(!(panel instanceof Promise));
     panels.push(panel);
   }));
   return panels;
 }
+
+test("host disposal settles /slate once, even when followed by session abort", { timeout: 3000 }, async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"] }));
+  const done = t.mock.fn();
+  const panels = mountShortcuts(t, f, done);
+  const command = f.commands.get("slate")!.handler("", f.ctx);
+  const panel = panels[0]!;
+  sendShortcut(panel, "pid", shortcutEnter, "\x1b[B");
+  assert("dispose" in panel && typeof panel.dispose === "function");
+  panel.dispose();
+  assert.equal(done.mock.callCount(), 1);
+  assert.doesNotMatch(f.composer!.render(100).join("\n"), /PID-/);
+  await f.emit("session_shutdown", {});
+  await command;
+  assert.equal(done.mock.callCount(), 1);
+});
 
 test("idle arriving while a second shortcuts panel is open defers reload until it closes", { timeout: 3000 }, async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
@@ -975,16 +1010,21 @@ test("custom sidebar width validates in place and leaves visibility unchanged", 
   assert.equal(saved.focused, true);
 });
 
-test("embedded shortcut changes wait for the settings overlay to close before reloading", async t => {
+test("saved shortcuts reload only after Slate settings closes, without a separate surface prompt", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
+  const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
   driveShortcuts(t, f, async panel => {
     sendShortcut(panel, "shortcuts", shortcutEnter, shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
     assert.match(panel.render(88).join("\n"), /Slate settings/);
-    assert.equal(JSON.parse(await readFile(f.path, "utf8")).shortcuts.sidebar, "f8");
+    sendShortcut(panel, "\x15", "surfaces header", shortcutEnter, "\x1b[B", shortcutEnter);
+    const saved = JSON.parse(await readFile(f.path, "utf8"));
+    assert.equal(saved.shortcuts.sidebar, "f8");
+    assert.deepEqual(saved.surfaces, ["header", "sidebar"]);
     assert(!f.calls.includes("reload"));
     sendShortcut(panel, shortcutEsc);
   });
   await f.commands.get("slate")!.handler("", f.ctx);
+  assert.equal(confirm.mock.callCount(), 0);
   assert.equal(f.calls.filter(call => call === "reload").length, 1);
 });
 

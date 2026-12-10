@@ -123,11 +123,11 @@ export type ValueSetting = {
   custom?: { text: () => string; unit: string };
 };
 
-/** Keep typed values at the apply boundary while panels deal only in option indices. */
+export type TypedValueSetting<T> = ValueSetting & { selection: (index?: number) => T };
 export function valueSetting<T>(label: string, detail: string, options: readonly (readonly [T, string])[],
   read: () => T, apply: (value: T, preview: boolean) => boolean,
   custom?: { parse: (input: string) => { value: T } | undefined; format: (value: T) => string; unit?: string; initial: string; error: string },
-): ValueSetting {
+): TypedValueSetting<T> {
   const customIndex = options.length;
   const labels = [...options.map(([, name]) => name), ...(custom ? ["Custom"] : [])];
   const indexOf = (value: T) => {
@@ -136,6 +136,7 @@ export function valueSetting<T>(label: string, detail: string, options: readonly
   };
   return {
     label, detail, labels, current: () => indexOf(read()),
+    selection: index => index !== undefined && options[index] ? options[index][0] : read(),
     custom: custom && { unit: custom.unit ?? "", text: () => indexOf(read()) === customIndex ? custom.format(read()) : custom.initial },
     value: () => {
       const value = read();
@@ -188,11 +189,6 @@ export class ValueEdit {
   }
 
   save(): boolean {
-    if (this.index === this.custom?.index && !this.input) {
-      this.input = new Input({ prompt: "" });
-      this.input.setValue(this.custom.initial);
-      return false;
-    }
     if (this.input) {
       const saved = this.write(this.index, false, this.input.getValue());
       if (saved) return true;

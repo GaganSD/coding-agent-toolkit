@@ -928,10 +928,10 @@ export default function piSlate(pi: ExtensionAPI): void {
     ctx.ui.notify(`Open ${SLATE_ISSUES_URL}`, "error");
   };
 
-  const applyFocused = (ctx: ExtensionContext, on = !config.focused) =>
-    apply({ focused: on }, on ? "Focused mode on" : "Focused mode off", ctx);
-  const applyPid = (ctx: ExtensionContext, on = !config.showPid) =>
-    apply({ showPid: on }, on ? "PID display on" : "PID display off", ctx);
+  const applyFocused = (ctx: ExtensionContext, on = !config.focused, preview = false) =>
+    apply({ focused: on }, on ? "Focused mode on" : "Focused mode off", ctx, preview);
+  const applyPid = (ctx: ExtensionContext, on = !config.showPid, preview = false) =>
+    apply({ showPid: on }, on ? "PID display on" : "PID display off", ctx, preview);
   const applyEffortBorder = (ctx: ExtensionContext, on = !config.effortBorderColor, preview = false) =>
     apply({ effortBorderColor: on }, on ? "Effort border color on" : "Effort border color off", ctx, preview);
   const applyDensity = (ctx: ExtensionContext, density: SlateConfig["density"] = config.density === "compact" ? "comfortable" : "compact", preview = false) =>
@@ -939,14 +939,14 @@ export default function piSlate(pi: ExtensionAPI): void {
   const applyFooter = (ctx: ExtensionContext, footer: SlateConfig["composerMetadata"] = config.composerMetadata === "minimal" ? "standard" : "minimal", preview = false) =>
     apply({ composerMetadata: footer }, `Composer metadata set to ${footer}`, ctx, preview);
 
-  const styleSettings = (ctx: ExtensionContext) => [
-    valueSetting("Logo", "The mark in the header.", [["original", "Original"], ["minimal", "Minimal"]] as const,
+  const styleSettings = (ctx: ExtensionContext) => ({
+    logo: valueSetting("Logo", "The mark in the header.", [["original", "Original"], ["minimal", "Minimal"]] as const,
       () => config.logo ?? "minimal", (logo, preview) => apply({ logo }, `Header logo set to ${logo}`, ctx, preview)),
-    valueSetting("Working animation", "Shown while Pi is working.", PROGRESS_STYLES.map(style => [style, PROGRESS_LABELS[style]] as const),
+    progress: valueSetting("Working animation", "Shown while Pi is working.", PROGRESS_STYLES.map(style => [style, PROGRESS_LABELS[style]] as const),
       () => config.progress ?? "waves", (progress, preview) => preview || apply({ progress }, `Progress indicator set to ${PROGRESS_LABELS[progress]}`, ctx)),
-    valueSetting("Effort border", "Colors the composer border by effort.", ON_OFF,
+    effortBorder: valueSetting("Effort border", "Colors the composer border by effort.", ON_OFF,
       () => config.effortBorderColor === true, (on, preview) => applyEffortBorder(ctx, on, preview)),
-  ];
+  });
   const pickTheme = (ctx: ExtensionContext) => selectSlateTheme(ctx, name => applyNamedTheme(ctx, name), styleSettings(ctx));
 
   const shortcutHandlers = {
@@ -1019,7 +1019,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       comfortable: config.density === "comfortable", details: config.composerMetadata !== "minimal", pid: pidShown() });
     return [
       layout(valueSetting("Sidebar", "Shows or hides the sidebar.", [[true, "Shown"], [false, "Hidden"]] as const,
-        sidebarShown, shown => applyFocused(ctx, !shown)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
+        sidebarShown, (shown, preview) => applyFocused(ctx, !shown, preview)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
       layout(valueSetting<number | undefined>("Sidebar width", "Default uses 20%, up to 40 columns.",
         [[undefined, "Default"], [SIDEBAR_PERCENT_NARROW, "Narrow"], [SIDEBAR_PERCENT_MEDIUM, "Medium"], [SIDEBAR_PERCENT_WIDE, "Wide"]],
         () => config.sidebarPercent, (sidebarPercent, preview) => apply({ sidebarPercent }, widthMessage(sidebarPercent), ctx, preview), {
@@ -1033,7 +1033,7 @@ export default function piSlate(pi: ExtensionAPI): void {
         [["standard", "Standard"], ["minimal", "Minimal"]] as const, () => config.composerMetadata,
         (footer, preview) => applyFooter(ctx, footer, preview)), "footer", () => ({ ...saved(), part: "details", on: config.composerMetadata === "standard" })),
       layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
-        pidShown, on => applyPid(ctx, on)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
+        pidShown, (on, preview) => applyPid(ctx, on, preview)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
       layout(valueSetting<SlateConfig["messageLength"]>("Message history", "Visible messages when the transcript surface is enabled.",
         [[undefined, "Default"], ["all", "All"]], () => config.messageLength,
         (messageLength, preview) => apply({ messageLength }, messageLengthMessage(messageLength), ctx, preview), {
@@ -1050,11 +1050,11 @@ export default function piSlate(pi: ExtensionAPI): void {
           "tool-cards": "Slate styles tool calls and their results.",
           transcript: "Slate draws and limits the visible message history.",
         }[surface];
-        const enabled = () => has(config.surfaces, surface);
-        const set = (on: boolean) => apply({ surfaces: SURFACES.filter(name => name === surface ? on : has(config.surfaces, name)) },
-          `${label} surface ${on ? "on" : "off"} (reload required)`, ctx);
-        return { section: SURFACES_SECTION, label, detail, aliases: `surfaces ${surface}`,
-          preview: () => ({ ...saved(), part: surface, on: enabled() }), setting: valueSetting(label, detail, ON_OFF, enabled, set) };
+        const setting = valueSetting(label, detail, ON_OFF, () => has(config.surfaces, surface),
+          (on, preview) => preview || apply({ surfaces: SURFACES.filter(name => name === surface ? on : has(config.surfaces, name)) },
+            `${label} surface ${on ? "on" : "off"} (reload required)`, ctx));
+        return { section: SURFACES_SECTION, label, detail, aliases: `surfaces ${surface}`, setting,
+          preview: edit => ({ ...saved(), part: surface, on: setting.selection(edit?.index) }) };
       }),
     ];
   };
@@ -1071,7 +1071,7 @@ export default function piSlate(pi: ExtensionAPI): void {
         const styles = styleSettings(ctx);
         let panel: SettingsPanel | undefined;
         let savedShortcuts = false;
-        const abort = () => panel?.finish();
+        const abort = () => panel?.dispose();
         signal.addEventListener("abort", abort, { once: true });
         try {
           await ctx.ui.custom<void>((tui, _theme, keys, done) => {
@@ -1086,7 +1086,7 @@ export default function piSlate(pi: ExtensionAPI): void {
               bindings: back => new ShortcutsPanel(loadConfig(configPath).config.shortcuts, tui, () => ctx.ui.theme, keys,
                 { ownsEditor: owns("editor"), embedded: true }, save, saved => { savedShortcuts ||= saved; back(); }),
             });
-            if (signal.aborted) panel.finish();
+            if (signal.aborted) panel.dispose();
             return panel;
           }, PICKER_OVERLAY);
         } finally {
@@ -1094,9 +1094,8 @@ export default function piSlate(pi: ExtensionAPI): void {
           signal.removeEventListener("abort", abort);
         }
         if (signal.aborted) return false;
-        const reload = surfaces !== config.surfaces.join(" ") && await ctx.ui.confirm("Reload Slate?",
-          savedShortcuts ? "Surface changes will apply when your saved shortcuts reload." : "Surface changes apply after /reload. Reload now?");
-        return savedShortcuts || reload;
+        return savedShortcuts || (surfaces !== config.surfaces.join(" ") && await ctx.ui.confirm("Reload Slate?",
+          "Surface changes apply after /reload. Reload now?"));
       });
     },
   });

@@ -1,15 +1,18 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, parseColor, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, sectionRow, viewport } from "./picker-frame.ts";
-import { aligned, cycle, focusRow, footerHints, hint, moveAction, pageTitle, panelAction, priorityLines, sectionedViewport, selectionKeys, settingsHints, valueRows, type PanelKeys, type SelectionKeys, type ValueEdit, type ValueSetting } from "./panel-focus.ts";
+import { aligned, cycle, focusRow, footerHints, hint, moveAction, pageTitle, panelAction, priorityLines, sectionedViewport, selectionKeys, settingsHints, valueRows, type PanelKeys, type SelectionKeys, type TypedValueSetting, type ValueEdit, type ValueSetting } from "./panel-focus.ts";
 import {
   buildCatppuccinTheme, catppuccinThemeName, FLAVOR_LABELS, FLAVOR_SECTION,
   FLAVORS, STYLE_LABELS, stylesFor,
 } from "./catppuccin.ts";
 import { piLogoLines, piMinimalLogoLines } from "./header.ts";
+import type { LogoStyle } from "./layout.ts";
 import { SLATE_NATIVE_THEME } from "./install-defaults.ts";
 import { slateTheme, slateThemeVars } from "./themes.ts";
-import { progressFrame, PROGRESS_STYLES, WAVE_STEP_MS } from "./working-wave.ts";
+import { progressFrame, WAVE_STEP_MS, type ProgressStyle } from "./working-wave.ts";
+
+export type ThemeStyles = { logo?: TypedValueSetting<LogoStyle>; progress?: TypedValueSetting<ProgressStyle>; effortBorder?: ValueSetting };
 
 export type ThemeVariant = { name: string; label: string; color?: string };
 export type ThemeChoice = { label: string; variants: ThemeVariant[]; section?: string; family?: string };
@@ -56,7 +59,8 @@ export class ThemeSelector implements Component {
   private error = "";
   private closed = false;
   private edit?: ValueEdit;
-  private styleRows: (ValueSetting & { section: string })[];
+  private styleRows: { setting: ValueSetting; label: string; section: string }[];
+  private styles: ThemeStyles;
   private embedded: boolean;
   private animationTimer?: ReturnType<typeof setInterval>;
   private animationTick = 0;
@@ -74,10 +78,11 @@ export class ThemeSelector implements Component {
     theme: () => Theme, keys: PanelKeys,
     preview: (name: string) => string | undefined,
     done: (name: string | undefined) => void,
-    options: { embedded?: boolean; styles?: readonly ValueSetting[] } = {},
+    options: { embedded?: boolean; styles?: ThemeStyles } = {},
   ) {
     this.embedded = !!options.embedded;
-    this.styleRows = (options.styles ?? []).map(style => ({ ...style, section: "Style" }));
+    this.styles = options.styles ?? {};
+    this.styleRows = Object.values(this.styles).map(setting => ({ setting, label: setting.label, section: "Style" }));
     this.choices = choices; this.tui = tui; this.theme = theme; this.controls = selectionKeys(keys);
     this.preview = preview; this.done = done;
     const selected = slateTheme(initial)?.name ?? initial;
@@ -88,7 +93,7 @@ export class ThemeSelector implements Component {
   private current(): ThemeVariant | undefined { return this.choices[this.selected]?.variants[this.variants[this.selected] ?? 0]; }
   private choice(): ThemeChoice | undefined { return this.choices[this.selected]; }
 
-  private style() { return this.styleRows[this.selected - this.choices.length]; }
+  private style() { return this.styleRows[this.selected - this.choices.length]?.setting; }
 
   private stopAnimation(): void {
     clearInterval(this.animationTimer);
@@ -119,7 +124,7 @@ export class ThemeSelector implements Component {
     const total = this.choices.length + this.styleRows.length;
     if (!total) return;
     this.selected = cycle(this.selected, step, total);
-    if (this.style()?.label !== "Working animation") this.stopAnimation();
+    if (this.style() !== this.styles.progress) this.stopAnimation();
     this.previewCurrent();
   }
 
@@ -234,21 +239,23 @@ export class ThemeSelector implements Component {
     const themeViewport = (columns: number, rows: number) => sectionedViewport(th, "Themes", [...this.choices, ...this.styleRows],
       this.selected, columns, rows, (row, index) => focusRow(th, row.label, index === this.selected, !this.right, columns), this.choices.length, "Style");
     let showAnimation = false;
+    const { logo, progress } = this.styles;
     const detail = (columns: number, rows: number) => {
       if (style) {
         let options = valueRows(th, style, columns, this.edit);
-        if (style.label === "Logo" && columns >= 18 && rows >= 7) {
-          options = [piLogoLines(th), piMinimalLogoLines(th)].flatMap(([top, bottom], i) => [
-            ` ${top}  ${valueRows(th, style, columns - 7, this.edit)[i]}`, ` ${bottom}`,
-          ]);
+        if (style === logo && columns >= 18 && rows >= 7) {
+          options = valueRows(th, style, columns - 7, this.edit).flatMap((option, i) => {
+            const [top, bottom] = logo.selection(i) === "original" ? piLogoLines(th) : piMinimalLogoLines(th);
+            return [` ${top}  ${option}`, ` ${bottom}`];
+          });
         }
         const title = th.style(style.label, { fg: "accent", bold: true });
         if (rows < options.length + 4) return compactPicker([title, ...options.slice(this.edit && rows <= options.length ? Math.max(0, this.edit.index - rows + 2) : 0)], columns, rows);
         const lines = [title, style.detail, "", sectionRow(th, "Options"), ...options];
-        if (style.label === "Working animation" && rows >= lines.length + 3 && columns >= 17 && !this.closed) {
+        if (style === progress && rows >= lines.length + 3 && columns >= 17 && !this.closed) {
           showAnimation = true;
           this.animationTimer ??= setInterval(() => { this.animationTick++; this.tui.requestRender(); }, WAVE_STEP_MS);
-          const frame = progressFrame(this.animationTick, columns - 9, PROGRESS_STYLES[this.edit?.index ?? style.current()]);
+          const frame = progressFrame(this.animationTick, columns - 9, progress.selection(this.edit?.index));
           return bottomAligned(lines, [sectionRow(th, "Preview"), `${th.fg("accent", frame)} ${th.fg("muted", "Working…")}`], columns, rows);
         }
         return compactPicker(lines, columns, rows);
@@ -267,7 +274,7 @@ export class ThemeSelector implements Component {
   invalidate(): void {} // Render uses the live theme and current terminal size; no styled cache.
 }
 
-export function themeInteraction(ctx: ExtensionContext, save: (name: string) => boolean, styles: readonly ValueSetting[]) {
+export function themeInteraction(ctx: ExtensionContext, save: (name: string) => boolean, styles: ThemeStyles) {
   // ui.theme is Pi's live styling proxy, not a concrete Theme: its name changes
   // during previews and setTheme(proxy) can take the persistent string path.
   // Resolve through this host's API (not an imported Theme constructor, whose
@@ -307,7 +314,7 @@ export function themeInteraction(ctx: ExtensionContext, save: (name: string) => 
   };
 }
 
-export async function selectSlateTheme(ctx: ExtensionContext, save: (name: string) => boolean, styles: readonly ValueSetting[] = []): Promise<void> {
+export async function selectSlateTheme(ctx: ExtensionContext, save: (name: string) => boolean, styles: ThemeStyles = {}): Promise<void> {
   if (ctx.mode !== "tui") { ctx.ui.notify("/theme requires interactive terminal mode", "error"); return; }
   const page = themeInteraction(ctx, save, styles);
   if (!page) return;

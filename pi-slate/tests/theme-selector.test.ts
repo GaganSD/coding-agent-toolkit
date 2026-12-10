@@ -60,9 +60,9 @@ test("theme choices group the Catppuccin family and keep every palette", () => {
 test("working animation previews the chosen option and stops when hidden or disposed", t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const requestRender = t.mock.fn();
-  const styles = [valueSetting("Working animation", "Shown while Pi is working.",
-    [["waves", "Waves"], ["dna-helix", "DNA helix"], ["snake", "Snake"], ["cylon-scanner", "Cylon scanner"]] as const,
-    () => "waves", () => true)];
+  const styles = { progress: valueSetting("Indicator", "Shown while Pi is working.",
+    [["snake", "Snake"], ["waves", "Waves"], ["dna-helix", "DNA helix"], ["cylon-scanner", "Cylon scanner"]] as const,
+    () => "waves" as const, () => true) };
   const selector = new ThemeSelector(slateThemeChoices("system"), "system",
     { terminal: { rows: 40 } as TUI["terminal"], requestRender }, () => theme, keys,
     () => undefined, () => {}, { styles });

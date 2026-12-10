@@ -2,9 +2,9 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, isKeyRelease, isKeyRepeat, matchesKey, parseColor, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { aligned, cycle, focusRow, hint, moveAction, pageTitle, panelAction, selectionKeys, settingsHints, valueRows, type PanelKeys, type ValueEdit, type ValueSetting } from "./panel-focus.ts";
 import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./picker-frame.ts";
-import { slateThemeChoices, themeTitle } from "./theme-selector.ts";
+import { slateThemeChoices, themeTitle, type ThemeStyles } from "./theme-selector.ts";
 import { piLogoLines, piMinimalLogoLines } from "./header.ts";
-import { progressFrame, PROGRESS_STYLES } from "./working-wave.ts";
+import { progressFrame } from "./working-wave.ts";
 import { slateTheme } from "./themes.ts";
 import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT } from "./layout.ts";
 import type { Surface } from "./surfaces.ts";
@@ -15,11 +15,11 @@ type Preview = { part: Surface | "spacing" | "details" | "pid"; on: boolean; sid
 
 export type SettingsRow = {
   section?: string; label: string; detail: string; aliases?: string;
-  setting?: ValueSetting; open?: () => void; page?: boolean; preview?: () => Preview;
+  setting?: ValueSetting; open?: () => void; page?: boolean; preview?: (edit?: ValueEdit) => Preview;
 };
 type Page = { component: Component; dispose?: () => void };
 type Options = {
-  styles: readonly ValueSetting[];
+  styles: ThemeStyles;
   theme: (back: () => void) => Page | undefined;
   bindings: (back: () => void) => Component;
   diagnostics: () => string;
@@ -74,6 +74,7 @@ export class SettingsPanel implements Component {
   private edit?: ValueEdit;
   private page?: Page;
   private controls: ReturnType<typeof selectionKeys>;
+  private themeRow: SettingsRow;
   private rows: SettingsRow[];
   private matches: SettingsRow[];
   private tui: Pick<TUI, "terminal" | "requestRender">;
@@ -84,9 +85,10 @@ export class SettingsPanel implements Component {
     this.tui = tui; this.theme = theme; this.options = options;
     this.controls = selectionKeys(keys);
     const back = () => { this.page = undefined; this.focused = this.focusedPanel; };
+    this.themeRow = { label: "Theme", detail: "Theme, palette, logo and animation.", aliases: "effort-border effort border progress working animation",
+      page: true, open: () => { this.page = options.theme(back); } };
     this.rows = this.matches = [
-      { label: "Theme", detail: "Theme, palette, logo and animation.", aliases: "effort-border effort border progress working animation",
-        page: true, open: () => { this.page = options.theme(back); } },
+      this.themeRow,
       { label: "Shortcuts", detail: "Assign keys to Slate actions.", page: true, open: () => { this.page = { component: options.bindings(back) }; } },
       ...rows,
       { section: "Help", label: "Diagnostics", detail: "Show active features, fallbacks and next steps.", page: true,
@@ -102,14 +104,13 @@ export class SettingsPanel implements Component {
     if (this.edit?.input) this.edit.input.focused = value;
   }
   invalidate(): void { this.search.invalidate(); this.edit?.input?.invalidate(); this.page?.component.invalidate(); }
-  finish(): void {
-    if (this.closed) return;
-    try { this.dispose(); } finally { this.options.close(); }
-  }
   dispose(): void {
+    if (this.closed) return;
     this.closed = true;
-    this.edit?.restore(); this.edit = undefined;
-    this.page?.dispose?.(); this.page = undefined;
+    try {
+      this.edit?.restore(); this.edit = undefined;
+      this.page?.dispose?.(); this.page = undefined;
+    } finally { this.options.close(); }
   }
 
   private actions() {
@@ -132,7 +133,7 @@ export class SettingsPanel implements Component {
       () => { edit?.restore(); this.edit = undefined; });
     const open = panelAction("→", row?.open ? "Open" : "Edit", 3, data => matchesKey(data, "right"), activate);
     const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel,
-      () => { if (edit) back.run(""); else this.finish(); });
+      () => { if (edit) back.run(""); else this.dispose(); });
     return { move: hint(move, edit ? !edit.input : this.matches.length > 1), confirm: hint(confirm, !!row),
       back: hint(back, !!edit), open: hint(open, !edit && !!(row?.page || row?.setting)), close };
   }
@@ -141,7 +142,7 @@ export class SettingsPanel implements Component {
     if (this.closed || isKeyRelease(data)) return;
     if (this.page) this.page.component.handleInput?.(data);
     else {
-      if (matchesKey(data, "ctrl+c")) { this.finish(); return; }
+      if (matchesKey(data, "ctrl+c")) { this.dispose(); return; }
       const { move, confirm, back, open, close } = this.actions();
       const action = [hint(close), move, confirm, back, open].find(({ action, active }) => active && action.matches(data))?.action;
       if (action) {
@@ -171,7 +172,7 @@ export class SettingsPanel implements Component {
   private details(th: Theme, row: SettingsRow | undefined, columns: number, rows: number): string[] {
     if (!row) return compactPicker(["Try another search."], columns, rows);
     const title = th.style(row.label, { fg: "accent", bold: true });
-    const lines = row.label === "Theme" ? [title, ""] : [title, ...wrapTextWithAnsi(row.detail, columns), ""];
+    const lines = row === this.themeRow ? [title, ""] : [title, ...wrapTextWithAnsi(row.detail, columns), ""];
     const section = (label: string) => sectionRow(th, label);
     const setting = row.setting;
     if (setting) {
@@ -194,7 +195,7 @@ export class SettingsPanel implements Component {
         return compactPicker([...caption, ...values.slice(start)], columns, rows);
       }
       lines.push(...values);
-      const preview = row.preview?.();
+      const preview = row.preview?.(edit);
       if (preview && columns >= 24) {
         if (preview.sidebarPercent !== undefined && edit?.input) {
           const parsed = parseSidebarWidthArg(edit.input.getValue());
@@ -204,7 +205,7 @@ export class SettingsPanel implements Component {
         // Shed the heading before the sketch when the option list is long.
         return bottomAligned(lines, rows - lines.length > sketch.length + 1 ? [section("Preview"), ...sketch] : sketch, columns, rows);
       }
-    } else if (row.label === "Theme") {
+    } else if (row === this.themeRow) {
       // Show the look instead of listing settings: palette strip, then the header mark and animation as saved.
       const name = slateTheme(th.name)?.name ?? th.name;
       const choice = slateThemeChoices(name).find(choice => choice.variants.some(variant => variant.name === name));
@@ -212,9 +213,9 @@ export class SettingsPanel implements Component {
       const colors = choice?.variants.flatMap(({ color }) => color ? [color] : []) ?? [];
       const cells = colors.length ? Math.max(1, Math.floor(columns / colors.length)) : 0;
       const strip = colors.map(color => th.style("█".repeat(cells), { fg: parseColor(color) })).join("") || th.fg("muted", "▒".repeat(Math.min(columns, 16)));
-      const style = (label: string) => this.options.styles.find(item => item.label === label);
-      const [top, bottom] = style("Logo")?.current() === 0 ? piLogoLines(th) : piMinimalLogoLines(th);
-      const frame = progressFrame(3, Math.max(4, columns - 16), PROGRESS_STYLES[style("Working animation")?.current() ?? 0]);
+      const { logo, progress } = this.options.styles;
+      const [top, bottom] = logo?.selection() === "original" ? piLogoLines(th) : piMinimalLogoLines(th);
+      const frame = progressFrame(3, Math.max(4, columns - 16), progress?.selection() ?? "waves");
       lines.push(strip, `${choice ? themeTitle(choice) : name ?? "System default"}${palette ? ` · ${th.fg("accent", palette.label)}` : ""}`, "",
         `${top}  ${th.fg("text", "Pi Agent")}`, `${bottom}  ${th.fg("accent", frame)} ${th.fg("muted", "Working…")}`);
       return bottomAligned(lines, [th.fg("dim", "alias: /theme")], columns, rows);
