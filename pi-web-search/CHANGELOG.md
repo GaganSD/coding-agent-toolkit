@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.2
+
 - Include release notes in the package so Pi can show them after updates.
 
 ## 0.5.1
