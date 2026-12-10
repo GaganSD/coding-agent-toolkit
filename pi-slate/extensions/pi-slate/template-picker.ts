@@ -163,8 +163,8 @@ const openTemplateOverlay =
         };
         const close = panelAction(controls.cancel, "Close", 7, controls.matchesCancel, () => finish());
         const move = { ...moveAction(controls, 0, step => { if (matches.length) selected = cycle(selected, step, matches.length); }, true), label: "Scroll" };
-        const openPreview = panelAction("→", "Preview", 1, data => matchesKey(data, "right"), () => focusPreview(true));
-        const backToSearch = panelAction("←", "Back", 6, data => matchesKey(data, "left"), () => focusPreview(false));
+        const openPreview = panelAction(controls.paneForward.label, "Preview", 1, controls.paneForward.matches, () => focusPreview(true));
+        const backToSearch = panelAction(controls.paneBack.label, "Back", 6, controls.paneBack.matches, () => focusPreview(false));
         const scrollLines = { ...moveAction(controls, 5, scrollBy, true), label: "Scroll" };
         // Unlike settings pickers, Space belongs to the search box by default.
         const insert = panelAction(confirm, "Insert", 2, data => keybindings.matches(data, "tui.select.confirm"), () => choose("insert"));

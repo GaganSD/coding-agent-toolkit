@@ -286,7 +286,7 @@ export class SettingsPanel implements Component {
         const body = compactPicker(lines.slice(scroll), tiny ? width : inner, rows);
         if (tiny) return body;
         return framedPicker(th, width, pageTitle(th, "Diagnostics", true), body, ["", settingsHints(th, inner,
-          hint(move, max > 0), inactive("Enter", "Open"), hint(previous), inactive("→", "Open"), close), ""]);
+          hint(move, max > 0), inactive(this.controls.confirm, "Open"), hint(previous), inactive(this.controls.openLabel, "Open"), close), ""]);
       },
     };
   }

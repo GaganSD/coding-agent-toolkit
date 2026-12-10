@@ -260,8 +260,15 @@ export function selectionKeys(keys: PanelKeys) {
   const shown = (key: string | undefined) => key ? (KEY_LABELS[key] ?? shortcutLabel(key)) : "—";
   const leftTaken = nav.some(key => canonicalKey(key) === canonicalKey("left"));
   const cancel = (data: string) => matchesKey(data, "escape") || keys.matches(data, "tui.select.cancel");
+  // Pane switches for pickers whose confirm key inserts: never shadowed by nav, cancel or confirm.
+  const paneKey = (candidates: string[]) => {
+    const key = candidates.find(key => !keyTaken(key, [...nav, "escape", ...bindings.cancel, ...bindings.confirm]));
+    return { label: shown(key), matches: (data: string) => key !== undefined && !isNav(data) && matchesBinding(data, key) };
+  };
   return {
     nav: up === "↑" && down === "↓" ? "↑↓" : `${up || "—"}/${down || "—"}`,
+    paneForward: paneKey(["right", "tab", "ctrl+right"]),
+    paneBack: paneKey(["left", "shift+tab", "ctrl+left"]),
     confirm: shown(confirmKeys[0]),
     backLabel: leftTaken ? (label("cancel") || "Esc") : "←",
     confirmKeys,

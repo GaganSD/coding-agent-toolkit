@@ -324,3 +324,18 @@ test("a pending prompt choice cannot paste after shutdown, but the next session 
   await f.open();
   assert.deepEqual(f.pasted, ["Body"]);
 });
+
+test("preview keys move off arrows that navigation owns", async (t) => {
+  const f = await fixture(t, { a: "First", b: "Second" }, new KeybindingsManager({
+    "tui.select.up": "left", "tui.select.down": "right",
+  }));
+  f.interact((picker, done) => {
+    picker.handleInput("\x1b[C"); // right now moves to b
+    picker.handleInput("\t"); // Tab opens the preview
+    assert.match(stripVTControlCharacters(picker.render(96).join("\n")), /Shift\+Tab\s+Tab/);
+    picker.handleInput("\r");
+    done(undefined);
+  });
+  await f.open();
+  assert.deepEqual(f.pasted, ["Second"]);
+});
