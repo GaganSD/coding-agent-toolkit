@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Replace `/slate <subcommand>` and `/logo` with the `/slate` settings panel (also `/slate settings`). Theme and Shortcuts are pages in the panel and still open directly via `/theme` and `/shortcuts`.
+- Fix inconsistency with border corners.
+- Restyle the `/prompts` picker to match the other Slate panels.
+- Add `/skills` to browse skills and insert a skill command into the composer.
+
 ## 0.4.3
 
 - Support Pi 1.8 (#212).

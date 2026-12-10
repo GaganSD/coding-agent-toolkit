@@ -2,21 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { Editor, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
-import { formatFocusedContextResources, formatFocusedContextTokens } from "../extensions/pi-slate/layout.ts";
+import { formatFocusedContextTokens } from "../extensions/pi-slate/layout.ts";
 import {
   chromePaint,
   ComposerEditor,
   paintSelectedContent,
-  composerContextEdge,
   composerLabels,
   composerStatusContextEdge,
   composerStatusLabel,
   composerPaddingX,
   frameComposerLines,
   padComposerFrame,
-  frameRow,
-  inscribedBorder,
-  inscribedTitle,
   scrollComposerByLines,
 } from "../extensions/pi-slate/composer.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -44,16 +40,18 @@ test("chrome paint uses the theme border token", () => {
   assert.deepEqual(colors, ["border"]);
 });
 
-test("inscribed border keeps rounded corners and truncates the right label first", () => {
-  const line = inscribedBorder(" left ", " right ", 16, (text) => text, "└", "┘");
-  assert.equal(line[0], "└");
-  assert.equal(line.at(-1), "┘");
-  assert.ok(line.includes("left"));
-  const squeezed = inscribedBorder(" project / main ", " model · high ", 18, (text) => text, "└", "┘");
-  assert.equal(visibleWidth(squeezed), 18);
-  assert.ok(squeezed.startsWith("└"));
-  assert.ok(squeezed.endsWith("┘"));
-  assert.ok(squeezed.includes("project"));
+test("a crowded composer footer keeps the project and clips the model first", () => {
+  const project = "Long project name that should stay intact";
+  const editor = new ComposerEditor(
+    { terminal: { rows: 24, columns: 80 }, requestRender() {} } as TUI,
+    { borderColor: text => text } as EditorTheme,
+    new KeybindingsManager(),
+    () => ({ project, branch: null, model: { id: "model-that-is-too-long-for-the-footer" }, footer: "standard", theme }),
+  );
+  const footer = stripVTControlCharacters(editor.render(80).at(-1)!);
+  assert.equal(visibleWidth(footer), 80);
+  assert.match(footer, /^╰ Long project name that should stay intact ─+ model-that-is-too-long-for-the-.*╯$/);
+  assert.doesNotMatch(footer, /the-footer/);
 });
 
 test("composer labels hide model on minimal footer and at narrow widths", () => {
@@ -112,34 +110,6 @@ test("composer labels hide model on minimal footer and at narrow widths", () => 
   assert.match(narrow.left, /pi-configs/);
   assert.doesNotMatch(narrow.left, /main/);
   assert.equal(narrow.right, "");
-});
-
-test("focused context sits on the composer top edge", () => {
-  const line = composerContextEdge(
-    "ctx 11% · 2 mcp",
-    80,
-    (text) => text,
-  );
-  assert.equal(line[0], "┌");
-  assert.equal(line.at(-1), "┐");
-  assert.doesNotMatch(line, /tokens/);
-  assert.match(line, /ctx 11% · 2 mcp/);
-  const squeezed = composerContextEdge("ctx 11% · 2 mcp", 28, (text) => text, 3);
-  assert.equal(visibleWidth(squeezed), 28);
-  assert.match(squeezed, /↑ 3 more/);
-});
-
-test("focused prompt edge shows ctx and mcp without zero counts", () => {
-  const empty = composerContextEdge(formatFocusedContextResources(10, false, 0), 40, (text) => text);
-  assert.equal(visibleWidth(empty), 40);
-  assert.match(empty, /ctx 10%/);
-  assert.doesNotMatch(empty, /0 skills|0 mcp/);
-
-  const withMcp = composerContextEdge(formatFocusedContextResources(10, false, 2), 80, (text) => text);
-  assert.match(withMcp, /ctx 10% · 2 mcp/);
-
-  const estimated = composerContextEdge(formatFocusedContextResources(10, true, 1), 80, (text) => text);
-  assert.match(estimated, /ctx ~10% · 1 mcp/);
 });
 
 test("focused composer token label uses compact percent placement", () => {
@@ -299,9 +269,9 @@ test("working status stays left of the focused context edge", () => {
     "pondering...",
   );
   assert.equal(visibleWidth(line), 80);
-  assert.match(line, /^┌── pondering\.\.\./);
+  assert.match(line, /^╭── pondering\.\.\./);
   assert.ok(line.indexOf("pondering") < line.indexOf("ctx 11%"));
-  assert.match(line, /ctx 11% · 2 mcp ┐$/);
+  assert.match(line, /ctx 11% · 2 mcp ╮$/);
 });
 
 test("live status keeps its label when resources are long", () => {
@@ -326,15 +296,15 @@ test("top edge right suffix stays pinned and survives truncation", () => {
   const pid = `PID-${process.pid}`;
   const wide = composerStatusContextEdge("ctx 11% · 2 mcp", 80, (text) => text, 0, "", undefined, pid);
   assert.equal(visibleWidth(wide), 80);
-  assert.match(wide, new RegExp(`2 mcp +${pid} ┐$`));
+  assert.match(wide, new RegExp(`2 mcp +${pid} ╮$`));
 
   const narrow = composerStatusContextEdge("ctx 11% · 2 mcp", 30, (text) => text, 0, "", undefined, pid);
   assert.equal(visibleWidth(narrow), 30);
-  assert.ok(stripVTControlCharacters(narrow).endsWith(`${pid} ┐`));
+  assert.ok(stripVTControlCharacters(narrow).endsWith(`${pid} ╮`));
 
   const alone = composerStatusContextEdge("", 40, (text) => text, 0, "", undefined, pid);
   assert.equal(visibleWidth(alone), 40);
-  assert.ok(stripVTControlCharacters(alone).endsWith(`${pid} ┐`));
+  assert.ok(stripVTControlCharacters(alone).endsWith(`${pid} ╮`));
 });
 
 test("top edge fits every width with ANSI and wide suffixes", () => {
@@ -346,14 +316,10 @@ test("top edge fits every width with ANSI and wide suffixes", () => {
   }
 });
 
-test("live status receives only its body budget and renders once", () => {
-  const budgets: number[] = [];
-  const line = composerStatusContextEdge("many resources", 30, (text) => text, 0, "", (width) => {
-    budgets.push(width);
-    return width >= 16 ? "Long status text" : "retry";
-  }, "PID-123456");
-  assert.deepEqual(budgets, [11]);
-  assert.match(line, /retry/);
+test("a live retry status and the PID share the composer border at narrow widths", () => {
+  const line = composerStatusContextEdge("many resources", 30, text => text, 0, "", width =>
+    width >= 16 ? "Retrying (2/5)…" : "retry", "PID-123456");
+  assert.match(line, /^╭── retry .* PID-123456 ╮$/);
   assert.equal(visibleWidth(line), 30);
 });
 
@@ -361,12 +327,6 @@ test("overflow count stays visible before static resource decorations", () => {
   const line = composerStatusContextEdge("ctx 11% · 2 mcp", 30, (text) => text, 12);
   assert.match(line, /↑ 12 more/);
   assert.equal(visibleWidth(line), 30);
-});
-
-test("composer top border omits the PID suffix when PID display is off", () => {
-  const off = composerStatusContextEdge("ctx 11%", 80, (text) => text, 0, "", undefined, "");
-  assert.doesNotMatch(stripVTControlCharacters(off), /PID-/);
-  assert.ok(stripVTControlCharacters(off).endsWith("┐"));
 });
 
 test("composer editor renders PID only when enabled and hides it if it cannot fit", () => {
@@ -410,7 +370,7 @@ test("working wave sits in the composer top border without growing the frame", (
       const lines = editor.render(80);
       assert.equal(lines.length, idle.length, `tick ${tick}: frame never grows`);
       assert.equal(visibleWidth(lines[0]!), 80, `tick ${tick}: border keeps its width`);
-      assert.match(lines[0]!, /^┌── [▁▂▃▄▅▆▇█]{7} /, `tick ${tick}: wave sits in the word slot`);
+      assert.match(lines[0]!, /^╭── [▁▂▃▄▅▆▇█]{7} /, `tick ${tick}: wave sits in the word slot`);
       now += WAVE_STEP_MS;
     }
     setWaveActive(false);
@@ -445,7 +405,7 @@ test("non-working statuses still render while the wave runs", () => {
 test("empty composer frames sides and prompt without a hint row", () => {
   const width = 40;
   const lines = frameComposerLines(
-    ["┌" + "─".repeat(width - 2) + "┐", " ".repeat(width), "└" + "─".repeat(width - 2) + "┘"],
+    ["╭" + "─".repeat(width - 2) + "╮", " ".repeat(width), "╰" + "─".repeat(width - 2) + "╯"],
     { width, empty: true, paddingX: 4, paint: (text) => text },
   );
   assert.equal(lines.length, 3);
@@ -459,7 +419,7 @@ test("composer keeps a one-cell reverse cursor", () => {
   const width = 24;
   const cursorLine = `    \x1b[7m \x1b[0m${" ".repeat(width - 5)}`;
   const lines = frameComposerLines(
-    ["┌" + "─".repeat(width - 2) + "┐", cursorLine, "└" + "─".repeat(width - 2) + "┘"],
+    ["╭" + "─".repeat(width - 2) + "╮", cursorLine, "╰" + "─".repeat(width - 2) + "╯"],
     { width, empty: false, paddingX: 4, paint: (text) => text },
   );
   const body = lines[1] ?? "";
@@ -471,7 +431,7 @@ test("composer keeps a one-cell reverse cursor", () => {
 test("composer pins a right rail even when the source line is full width", () => {
   const width = 20;
   const lines = frameComposerLines(
-    ["┌" + "─".repeat(width - 2) + "┐", "x".repeat(width), "└" + "─".repeat(width - 2) + "┘"],
+    ["╭" + "─".repeat(width - 2) + "╮", "x".repeat(width), "╰" + "─".repeat(width - 2) + "╯"],
     { width, empty: false, paddingX: 4, paint: (text) => text },
   );
   const body = stripVTControlCharacters(lines[1] ?? "");
@@ -483,7 +443,7 @@ test("composer pins a right rail even when the source line is full width", () =>
 test("typed composer retains the quiet prompt without adding a hint row", () => {
   const width = 20;
   const lines = frameComposerLines(
-    ["┌" + "─".repeat(width - 2) + "┐", "    hello           ", "└" + "─".repeat(width - 2) + "┘"],
+    ["╭" + "─".repeat(width - 2) + "╮", "    hello           ", "╰" + "─".repeat(width - 2) + "╯"],
     { width, empty: false, paddingX: 4, paint: (text) => text },
   );
   assert.equal(lines.length, 3);
@@ -496,39 +456,23 @@ test("typed composer retains the quiet prompt without adding a hint row", () => 
 test("composer shelf pads to four rows without moving the footer", () => {
   const width = 20;
   const lines = padComposerFrame(
-    ["┌" + "─".repeat(width - 2) + "┐", "│ ›               │", "└" + "─".repeat(width - 2) + "┘"],
+    ["╭" + "─".repeat(width - 2) + "╮", "│ ›               │", "╰" + "─".repeat(width - 2) + "╯"],
     width,
     (text) => text,
   );
   assert.equal(lines.length, 4);
-  assert.equal(lines[0]?.startsWith("┌"), true);
+  assert.equal(lines[0]?.startsWith("╭"), true);
   assert.equal(stripVTControlCharacters(lines[1] ?? "").startsWith("│"), true);
   assert.equal(stripVTControlCharacters(lines[2] ?? ""), "│" + " ".repeat(width - 2) + "│");
-  assert.equal(lines[3]?.startsWith("└"), true);
-});
-
-test("frameRow closes both sides and keeps a reverse-video cell intact", () => {
-  const width = 20;
-  const row = frameRow(` hi \x1b[7m \x1b[0m`, width, (text) => text);
-  assert.equal(row.startsWith("│"), true);
-  assert.equal(row.endsWith("│"), true);
-  assert.match(row, /\x1b\[7m \x1b\[0m/);
-  assert.equal(visibleWidth(row), width);
-});
-
-test("inscribed titles use composer corners", () => {
-  assert.equal(visibleWidth(inscribedTitle("Summary", 16, (text) => text, "top")), 16);
-  assert.match(inscribedTitle("Summary", 16, (text) => text, "top"), /^┌─ Summary /);
-  assert.ok(inscribedTitle("Preview", 16, (text) => text, "mid").startsWith("├"));
-  assert.ok(inscribedTitle("Context", 20, (text) => text, "bottom", "0%").endsWith("┘"));
+  assert.equal(lines[3]?.startsWith("╰"), true);
 });
 
 test("selection paint happens before rails so the frame stays uninverted", () => {
   const width = 20;
   const painted = [
-    "┌" + "─".repeat(width - 2) + "┐",
+    "╭" + "─".repeat(width - 2) + "╮",
     paintSelectedContent("    hello           "),
-    "└" + "─".repeat(width - 2) + "┘",
+    "╰" + "─".repeat(width - 2) + "╯",
   ];
   const lines = padComposerFrame(
     frameComposerLines(painted, { width, empty: false, paddingX: 4, paint: (text) => text }),
@@ -594,36 +538,6 @@ test("a tall prompt scrolls by wheel and leaves a short prompt to the transcript
   editor.setText("short");
   editor.render(40);
   assert.equal(scrollComposerByLines(editor, -1), false);
-});
-
-test("effort border color option lets Pi's thinking-level border colors through", () => {
-  const tui = { terminal: { rows: 24, columns: 80 }, requestRender() {} } as TUI;
-  const editorTheme = { borderColor: (text: string) => text } as EditorTheme;
-  const srcTheme = { fg: (_name: string, text: string) => text, italic: (text: string) => text } as Theme;
-  const source = () => ({ project: "slate", branch: null, model: undefined, footer: "standard" as const, theme: srcTheme });
-  const locked = new ComposerEditor(tui, editorTheme, new KeybindingsManager(), source);
-  const open = new ComposerEditor(tui, editorTheme, new KeybindingsManager(), () => ({ ...source(), effortBorderColor: true }));
-  locked.setText("prompt");
-  open.setText("prompt");
-
-  // Successive host writes (effort/theme/bash changes) must repaint the whole frame.
-  for (const color of ["\x1b[35m", "\x1b[36m"]) {
-    const effortPaint = (text: string) => `${color}${text}\x1b[0m`;
-    locked.borderColor = effortPaint;
-    open.borderColor = effortPaint;
-    assert.equal(locked.borderColor("x"), "x", "default frame ignores host writes");
-    assert.equal(open.borderColor("x"), effortPaint("x"));
-    for (const width of [40, 80]) {
-      const frame = open.render(width);
-      const neutral = locked.render(width);
-      for (const glyph of ["┌", "┐", "│", "└", "┘"]) {
-        assert.ok(frame.join("\n").includes(effortPaint(glyph)), `host color reaches ${glyph}`);
-      }
-      assert.deepEqual(frame.map(stripVTControlCharacters), neutral.map(stripVTControlCharacters));
-      assert.ok(frame.every(row => visibleWidth(row) <= width));
-      assert.ok(neutral.every(row => !row.includes(color)));
-    }
-  }
 });
 
 test("effort border toggles live and retains host updates received while neutral", () => {

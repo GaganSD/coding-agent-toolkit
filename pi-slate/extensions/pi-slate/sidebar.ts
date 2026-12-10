@@ -290,7 +290,7 @@ export class Sidebar implements Component {
       if (row.list) listRows.push({ y, list: row.list });
       if (row.wakeAt !== undefined && (wakeAt === undefined || row.wakeAt < wakeAt)) wakeAt = row.wakeAt;
     };
-    if (slots.frame) lines.push(this.dividerLine(width, "┌"));
+    if (slots.frame) lines.push(this.dividerLine(width, "╭"));
     for (const row of header.filter(row => !gap(row) || dropGaps-- <= 0).slice(0, slots.header)) add(row);
     const middle = this.middle(inner, now);
     const middleStart = lines.length;
@@ -299,7 +299,7 @@ export class Sidebar implements Component {
     const imageStart = lines.length;
     const image = this.image;
     lines.push(...this.imageLines(width, slots.image, imageStart, hits, image));
-    if (slots.frame) lines.push(this.dividerLine(width, "└"));
+    if (slots.frame) lines.push(this.dividerLine(width, "╰"));
     return this.cached = {
       key, lines: lines.slice(0, height), hits, listRows, wakeAt,
       middle: { start: middleStart, height: slots.middle, rows: middle.length },
@@ -586,7 +586,7 @@ export class Sidebar implements Component {
     if (width <= 0) return "";
     const paint = this.theme ? chromePaint(this.theme) : (text: string) => text;
     if (width === 1) return paint(junction);
-    const right = junction === "┌" ? "┐" : junction === "└" ? "┘" : "┤";
+    const right = junction === "╭" ? "╮" : junction === "╰" ? "╯" : "┤";
     return paint(junction + "─".repeat(Math.max(0, width - 2)) + right);
   }
 

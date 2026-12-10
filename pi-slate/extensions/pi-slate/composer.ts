@@ -112,17 +112,7 @@ export function paintImageTokenAtCaretLines(lines: string[]): string[] {
   return out;
 }
 
-export const COMPOSER_SHELF_LINES = 4;
-
-let lastComposerFrameLines = COMPOSER_SHELF_LINES;
-
-export function composerFrameLineCount(): number {
-  return lastComposerFrameLines;
-}
-
-export function noteComposerFrameLines(count: number): void {
-  lastComposerFrameLines = Math.max(COMPOSER_SHELF_LINES, Math.floor(count));
-}
+const COMPOSER_SHELF_LINES = 4;
 
 export function padComposerFrame(
   lines: string[],
@@ -146,7 +136,7 @@ export function padComposerFrame(
   return out;
 }
 
-export function frameRow(body: string, width: number, paint: (text: string) => string): string {
+function frameRow(body: string, width: number, paint: (text: string) => string): string {
   if (width <= 0) return "";
   if (width === 1) return paint("│");
   const inner = Math.max(0, width - 2);
@@ -155,20 +145,7 @@ export function frameRow(body: string, width: number, paint: (text: string) => s
   return `${paint("│")}${text}${" ".repeat(gap)}${paint("│")}`;
 }
 
-export function inscribedTitle(
-  title: string,
-  width: number,
-  paint: (text: string) => string,
-  kind: "top" | "mid" | "bottom",
-  right = "",
-): string {
-  const ends = { top: ["┌", "┐"], mid: ["├", "┤"], bottom: ["└", "┘"] }[kind];
-  const left = title ? `─ ${title} ` : "";
-  const tail = right ? ` ${right} ` : "";
-  return inscribedBorder(left, tail, width, paint, ends[0]!, ends[1]!);
-}
-
-export function inscribedBorder(
+function inscribedBorder(
   left: string,
   right: string,
   width: number,
@@ -290,16 +267,6 @@ export type ComposerSource = {
   paddingX?: number;
 };
 
-export function composerContextEdge(
-  resources: string,
-  width: number,
-  paint: (text: string) => string,
-  hiddenLineCount = 0,
-): string {
-  const more = hiddenLineCount > 0 ? ` ↑ ${hiddenLineCount} more ` : "";
-  return inscribedBorder(more, resources ? ` ${resources} ` : "", width, paint, "┌", "┐");
-}
-
 export type ComposerStatusIndicator = {
   kind?: string;
   renderInBorder(width: number): string;
@@ -329,8 +296,8 @@ export function composerStatusContextEdge(
   rightSuffix = "",
 ): string {
   if (width <= 0) return "";
-  if (width === 1) return paint("┌");
-  if (width === 2) return paint("┌┐");
+  if (width === 1) return paint("╭");
+  if (width === 2) return paint("╭╮");
 
   const innerWidth = width - 2;
   const more = hiddenLineCount > 0 ? paint(` ↑ ${hiddenLineCount} more `) : "";
@@ -347,7 +314,7 @@ export function composerStatusContextEdge(
   if (body && more && visibleWidth(left) + visibleWidth(more) <= leftBudget) left += more;
   const right = truncateToWidth(resources ? ` ${resources} ` : "", leftBudget - visibleWidth(left), "");
   const fill = innerWidth - visibleWidth(left) - visibleWidth(right) - suffixWidth;
-  return `${paint("┌")}${left}${paint("─".repeat(fill))}${right}${suffix}${paint("┐")}`;
+  return `${paint("╭")}${left}${paint("─".repeat(fill))}${right}${suffix}${paint("╮")}`;
 }
 
 type WorkingStatusIndicatorParameter = Parameters<CustomEditor["setWorkingStatusIndicator"]>[0];
@@ -537,9 +504,9 @@ export class ComposerEditor extends CustomEditor {
       src.theme,
       width,
     );
-    if (src.dashboardVisible || focused) return inscribedBorder(`${more}${left}`, right, width, text => this.borderColor(text), "└", "┘");
+    if (src.dashboardVisible || focused) return inscribedBorder(`${more}${left}`, right, width, text => this.borderColor(text), "╰", "╯");
     const compactRight = src.footer === "minimal" ? (src.context?.tokens ? src.theme.fg("muted", ` ${src.context.tokens} `) : "") : right;
-    return inscribedBorder(`${more}${left}`, compactRight, width, (text) => this.borderColor(text), "└", "┘");
+    return inscribedBorder(`${more}${left}`, compactRight, width, (text) => this.borderColor(text), "╰", "╯");
   }
 
   render(width: number): string[] {
@@ -566,7 +533,6 @@ export class ComposerEditor extends CustomEditor {
       width,
       paint,
     );
-    noteComposerFrameLines(lines.length);
     return lines;
   }
 }

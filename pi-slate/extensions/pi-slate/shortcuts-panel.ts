@@ -1,10 +1,10 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY } from "./picker-frame.ts";
-import { aligned, cycle, focusRow, footerHints, moveAction, panelAction, priorityLines, rightAlign, sectionedViewport, selectionKeys, type PanelAction, type SelectionKeys } from "./panel-focus.ts";
+import { aligned, cycle, focusRow, footerHints, hint, moveAction, pageTitle, panelAction, priorityLines, rightAlign, sectionedViewport, selectionKeys, settingsHints, type PanelAction, type SelectionKeys } from "./panel-focus.ts";
 import { canonicalKey, changedShortcuts, classifyKey, effectiveShortcutKeys, isComposerAction, SHORTCUT_ACTIONS, shortcutLabel, shortcutStatus, type KeyClassification, type RecordedShortcut, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
 
-type Options = { ownsEditor: boolean };
+type Options = { ownsEditor: boolean; embedded?: boolean };
 type PanelKeys = Pick<KeybindingsManager, "getDefinition" | "getKeys" | "getResolvedBindings" | "getUserBindings" | "matches">;
 type Save = (previous: SlateShortcuts, next: SlateShortcuts, recorded?: RecordedShortcut) => string | undefined;
 type MovedKey = Extract<KeyClassification, { kind: "moved" }>;
@@ -62,7 +62,7 @@ export class ShortcutsPanel implements Component {
   private get recording() { return this.mode.kind === "recording"; }
   private get removing() { return this.removal; }
   private get disabled() {
-    return (this.action.id === "prompts" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
+    return (this.action.id === "prompts" || this.action.id === "skills" || isComposerAction(this.action.id)) && !this.opts.ownsEditor;
   }
 
   finish(): void {
@@ -163,7 +163,8 @@ export class ShortcutsPanel implements Component {
 
   private actionTable(): PanelAction[] {
     const back = panelAction(this.controls.backLabel, "Back", 3, this.controls.back, () => this.leaveRight());
-    const close = panelAction(this.controls.cancel, "Close", 3, data => this.controls.matchesCancel(data), () => this.finish());
+    const close = panelAction(this.controls.cancel, this.opts.embedded ? "Back" : "Close", 3,
+      data => this.opts.embedded ? this.controls.back(data) : this.controls.matchesCancel(data), () => this.finish());
     const remove = this.key && this.controls.remove.length
       ? { ...panelAction(this.controls.removeLabel ?? "Remove", "Remove", 2,
         data => this.matchesListed(data, this.controls.remove) && !this.controls.matchesUp(data) && !this.controls.matchesDown(data),
@@ -305,7 +306,7 @@ export class ShortcutsPanel implements Component {
     const activeRow = optionRows.find(row => row.selected)!;
     const maxStatusWidth = Math.max(1, ...Object.values(BADGES).map(status => visibleWidth(this.statusCell(th, status))));
     const key = this.key;
-    const title = "Slate shortcuts";
+    const title = pageTitle(th, "Shortcuts", !!this.opts.embedded);
 
     if (tiny) {
       if (this.recording) {
@@ -341,7 +342,16 @@ export class ShortcutsPanel implements Component {
       ], height), width, height);
     }
 
-    const hints = footerHints(th, actions, inner);
+    const shown = (key: string, label: string) => panelAction(key, label, 0, () => false, () => {});
+    const hints = this.recording || this.removing ? footerHints(th, actions, inner) : settingsHints(th, inner,
+      hint(shown(this.controls.nav, this.right ? "Choose" : "Move"), !this.right || options.length > 1),
+      hint(shown(this.controls.confirm, this.right && active.kind === "remove" ? "Remove" : "Record"),
+        this.right ? !this.controls.confirmUnavailable : !!this.controls.openConfirm),
+      hint(shown(this.controls.backLabel, this.right ? "Actions" : this.opts.embedded ? "Settings" : "Back"), this.right || !!this.opts.embedded),
+      hint(shown(this.controls.openLabel, "Edit"), !this.right && !this.controls.openUnavailable),
+      shown(this.controls.cancel, this.opts.embedded ? "Back" : "Close"));
+    const remove = actions.find(action => action.optional);
+    const removeHint = remove ? footerHints(th, [remove], inner) : "";
     const list = (columns: number, rows: number) => {
       const keyWidth = Math.min(
         Math.max(3, ...SHORTCUT_ACTIONS.map(action => effectiveShortcutKeys(this.bindings, action.id)[0]).filter((value): value is string => !!value).map(value => visibleWidth(shortcutLabel(value)) + 2)),
@@ -363,7 +373,7 @@ export class ShortcutsPanel implements Component {
       const statusWidth = Math.min(maxStatusWidth, Math.max(8, columns - 2 - 2 - 16));
       const titleLine = th.style(this.action.label, { fg: "accent", bold: true });
       const description = wrapTextWithAnsi(th.fg("text", this.action.detail), columns);
-      const command = this.action.command ? th.fg("dim", this.action.command) : "";
+      const location = this.action.location ? th.fg("dim", this.action.location) : "";
       const fieldLabel = `Shortcut  ${this.bindingChip(th)}`;
       const field = this.recording && visibleWidth(fieldLabel) > columns
         ? focusRow(th, `${BADGES.recording.glyph ?? "◌"} Press a key…`, true, true, columns)
@@ -389,7 +399,7 @@ export class ShortcutsPanel implements Component {
           { text: titleLine, min: 4 },
           { text: description[0] ?? "", min: 7 },
           { text: description[1] ?? "", min: 9 },
-          { text: command, min: 7 },
+          { text: location, min: 7 },
           { text: "", min: 9 },
           { text: field, min: 5 },
           { text: optionLines[0] ?? "", min: 1 },
@@ -399,7 +409,7 @@ export class ShortcutsPanel implements Component {
       return compactPicker(slots.filter(slot => rows >= slot.min).map(slot => slot.text), columns, rows);
     };
     const body = pickerBody(th, width, inner, bodyHeight, list, detail);
-    return framedPicker(th, width, title, body, ["", hints, footer], this.recording ? "borderAccent" : "border");
+    return framedPicker(th, width, title, body, ["", hints, footer || removeHint], this.recording ? "borderAccent" : "border");
   }
 
   invalidate(): void {}

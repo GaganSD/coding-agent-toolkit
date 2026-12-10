@@ -1,10 +1,7 @@
 import { readFileSync } from "node:fs";
-import { parseSurfaces, SURFACES, type Surface } from "./surfaces.ts";
-import { isProgressStyle, type ProgressStyle } from "./working-wave.ts";
 
 /** Header mark variants: the classic monochrome Pi or the stock brand mark. */
-export const LOGO_STYLES = ["original", "minimal"] as const;
-export type LogoStyle = typeof LOGO_STYLES[number];
+export type LogoStyle = "original" | "minimal";
 
 /** Logo mark stays white in every theme. */
 export function paintLogo(text: string, truecolor = true): string {
@@ -129,13 +126,8 @@ export function footerVisibility(width: number): {
   };
 }
 
-export function centerOffset(viewportWidth: number, contentWidth: number): number {
-  return Math.max(0, Math.floor((viewportWidth - contentWidth) / 2));
-}
-
 export const SIDEBAR_MIN_TERMINAL_WIDTH = 60;
 export const SIDEBAR_MIN_WIDTH = 28;
-export const SIDEBAR_EDITOR_RESERVE = 5;
 export const SIDEBAR_DEFAULT_RATIO = 0.2;
 /** The default rail stops growing on very wide terminals; an explicit width is not capped. */
 export const SIDEBAR_DEFAULT_MAX_WIDTH = 40;
@@ -175,8 +167,6 @@ export function parseSidebarWidthArg(raw: string): { ok: true; percent?: number 
 export const MESSAGE_LENGTH_DEFAULT = 100;
 export const MESSAGE_LENGTH_MIN = 1;
 export const MESSAGE_LENGTH_MAX = 2000;
-export const MESSAGE_LENGTH_SHORT = 50;
-export const MESSAGE_LENGTH_LONG = 200;
 
 export function parseMessageLength(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -210,172 +200,6 @@ export const SLATE_VERSION = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 ).version as string;
 
-export const SLATE_USAGE =
-  "Usage: /slate diagnostics | surfaces [set <names...>|full|none] | density [comfortable|compact] | footer [standard|minimal] | width [default|narrow|medium|wide|<percent>] | focused [on|off] | pid [on|off] | effort-border [on|off] | progress [waves|dna-helix|snake|cylon-scanner] | message-length [default|all|<count>] | theme | bug";
-
-export const LOGO_USAGE = "Usage: /logo [original|minimal]";
-
-export function withCurrent(label: string, current: boolean): string {
-  return current ? `${label} (current)` : label;
-}
-
-export function withoutCurrent(label: string): string {
-  return label.endsWith(" (current)") ? label.slice(0, -" (current)".length) : label;
-}
-
-const SLATE_COMPLETIONS = [
-  "diagnostics",
-  "surfaces",
-  "surfaces set",
-  ...SURFACES.map((name) => `surfaces set ${name}`),
-  "surfaces full",
-  "surfaces none",
-  "density",
-  "density comfortable",
-  "density compact",
-  "footer",
-  "footer standard",
-  "footer minimal",
-  "width",
-  "width default",
-  "width narrow",
-  "width medium",
-  "width wide",
-  "focused",
-  "focused on",
-  "focused off",
-  "pid",
-  "pid on",
-  "pid off",
-  "effort-border",
-  "effort-border on",
-  "effort-border off",
-  "progress",
-  "progress waves",
-  "progress dna-helix",
-  "progress snake",
-  "progress cylon-scanner",
-  "message-length",
-  "message-length default",
-  "message-length all",
-  "theme",
-  "bug",
-];
-
-export type SlateArgs =
-  | { ok: true; kind: "menu" }
-  | { ok: true; kind: "diagnostics" }
-  | { ok: true; kind: "surfaces"; value?: Surface[] }
-  | { ok: true; kind: "density"; value?: "comfortable" | "compact" }
-  | { ok: true; kind: "footer"; value?: "standard" | "minimal" }
-  | { ok: true; kind: "width-menu" }
-  | { ok: true; kind: "width"; width?: number }
-  | { ok: true; kind: "focused"; value?: boolean }
-  | { ok: true; kind: "pid"; value?: boolean }
-  | { ok: true; kind: "effort-border"; value?: boolean }
-  | { ok: true; kind: "progress"; value?: ProgressStyle }
-  | { ok: true; kind: "message-length-menu" }
-  | { ok: true; kind: "message-length"; value?: number | "all" }
-  | { ok: true; kind: "theme-menu" }
-  | { ok: true; kind: "bug" }
-  | { ok: false };
-
-export function parseSlateArgs(raw: string): SlateArgs {
-  const words = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return { ok: true, kind: "menu" };
-  const [head, tail] = words;
-  if (head === "diagnostics") return words.length === 1 ? { ok: true, kind: "diagnostics" } : { ok: false };
-  if (head === "surfaces") {
-    if (!tail) return { ok: true, kind: "surfaces" };
-    if (words.length === 2 && tail === "full") return { ok: true, kind: "surfaces", value: [...SURFACES] };
-    if (words.length === 2 && tail === "none") return { ok: true, kind: "surfaces", value: [] };
-    if (tail === "set" && words.length > 2) {
-      const value = parseSurfaces(words.slice(2));
-      return value ? { ok: true, kind: "surfaces", value } : { ok: false };
-    }
-    return { ok: false };
-  }
-  // Theme selection lives in the `/theme` picker; `/slate theme` only opens it.
-  if (head === "theme") {
-    return words.length === 1 ? { ok: true, kind: "theme-menu" } : { ok: false };
-  }
-  if (words.length > 2) return { ok: false };
-  if (head === "density") {
-    if (!tail) return { ok: true, kind: "density" };
-    if (tail === "comfortable" || tail === "compact") return { ok: true, kind: "density", value: tail };
-    return { ok: false };
-  }
-  if (head === "footer") {
-    if (!tail) return { ok: true, kind: "footer" };
-    if (tail === "standard" || tail === "minimal") return { ok: true, kind: "footer", value: tail };
-    return { ok: false };
-  }
-  if (head === "width") {
-    if (!tail) return { ok: true, kind: "width-menu" };
-    const parsed = parseSidebarWidthArg(tail);
-    if (!parsed.ok) return { ok: false };
-    return parsed.percent === undefined
-      ? { ok: true, kind: "width" }
-      : { ok: true, kind: "width", width: parsed.percent };
-  }
-  if (head === "focused") {
-    if (!tail) return { ok: true, kind: "focused" };
-    if (tail === "on" || tail === "off") return { ok: true, kind: "focused", value: tail === "on" };
-    return { ok: false };
-  }
-  if (head === "pid") {
-    if (!tail) return { ok: true, kind: "pid" };
-    if (tail === "on" || tail === "off") return { ok: true, kind: "pid", value: tail === "on" };
-    return { ok: false };
-  }
-  if (head === "effort-border") {
-    if (!tail) return { ok: true, kind: "effort-border" };
-    if (tail === "on" || tail === "off") return { ok: true, kind: "effort-border", value: tail === "on" };
-    return { ok: false };
-  }
-  if (head === "progress") {
-    if (!tail) return { ok: true, kind: "progress" };
-    if (isProgressStyle(tail)) return { ok: true, kind: "progress", value: tail };
-    return { ok: false };
-  }
-  if (head === "message-length") {
-    if (!tail) return { ok: true, kind: "message-length-menu" };
-    const parsed = parseMessageLengthArg(tail);
-    if (!parsed.ok) return { ok: false };
-    return parsed.value === undefined
-      ? { ok: true, kind: "message-length" }
-      : { ok: true, kind: "message-length", value: parsed.value };
-  }
-  if (head === "bug") return words.length === 1 ? { ok: true, kind: "bug" } : { ok: false };
-  return { ok: false };
-}
-
-export function slateArgumentCompletions(prefix: string): { value: string; label: string }[] | null {
-  const normalized = prefix.trimStart().toLowerCase();
-  const setMatch = /^(surfaces set )(.*\s)(\S*)$/.exec(normalized);
-  const candidates = setMatch
-    ? SURFACES.filter((name) => !setMatch[2]!.trim().split(/\s+/).includes(name))
-      .map((name) => `${setMatch[1]}${setMatch[2]}${name}`)
-    : SLATE_COMPLETIONS;
-  const matches = candidates.filter((value) => value.startsWith(normalized))
-    .map((value) => ({ value, label: value }));
-  return matches.length ? matches : null;
-}
-
-export function logoArgumentCompletions(prefix: string): { value: string; label: string }[] | null {
-  const normalized = prefix.trimStart().toLowerCase();
-  const matches = LOGO_STYLES.filter((value) => value.startsWith(normalized))
-    .map((value) => ({ value, label: value }));
-  return matches.length ? matches : null;
-}
-
-export function parseLogoArgs(raw: string): { ok: true; value?: LogoStyle } | { ok: false } {
-  const words = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return { ok: true };
-  const value = LOGO_STYLES.find((style) => style === words[0]);
-  return words.length === 1 && value ? { ok: true, value } : { ok: false };
-}
-
 export function clampSidebarColumns(totalWidth: number, columns: number): number {
   if (totalWidth < SIDEBAR_MIN_TERMINAL_WIDTH) return 0;
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxSidebarWidth(totalWidth), columns));
@@ -400,7 +224,7 @@ export function percentFromColumns(totalWidth: number, columns: number): number 
   return Math.max(1, Math.min(SIDEBAR_PERCENT_MAX, Math.round((columns / totalWidth) * 100)));
 }
 
-/** Persist a drag as the same value `/slate width` understands. */
+/** Persist a drag as the same value the Sidebar width setting understands. */
 export function sidebarPercentFromColumns(totalWidth: number, columns: number): number | undefined {
   const fallback = workspaceColumnWidth(totalWidth);
   if (columns <= SIDEBAR_MIN_WIDTH && fallback > SIDEBAR_MIN_WIDTH) return SIDEBAR_PERCENT_NARROW;
@@ -409,14 +233,6 @@ export function sidebarPercentFromColumns(totalWidth: number, columns: number): 
   if (clampSidebarColumns(totalWidth, columns) === fallback) return undefined;
   if (percent === SIDEBAR_PERCENT_MEDIUM || percent === SIDEBAR_PERCENT_WIDE) return percent;
   return percent;
-}
-
-export function mainColumnWidth(totalWidth: number, preferred?: number): number {
-  return Math.max(1, totalWidth - workspaceColumnWidth(totalWidth, preferred));
-}
-
-export function sidebarWidthFromScreenX(totalWidth: number, screenX: number): number {
-  return clampSidebarColumns(totalWidth, totalWidth - screenX);
 }
 
 export function sidebarHandleColumn(totalWidth: number, sidebarWidth: number): number {

@@ -8,16 +8,16 @@
 
 ## Features
 
-- **Focused mode:** Hide the sidebar with `/slate focused on`. Restore it with `/slate focused off`.
+- **Settings:** Open `/slate` (alias `/slate settings`) for Layout, Surfaces, Theme, Shortcuts, and Help. Toggle Sidebar under Layout. Surface changes require a reload. Outside the TUI, `/slate` prints diagnostics.
 - **Session sidebar:** Show context use, token speed, cache hits, and session resources such as MCP servers, skills, and prompts.
-- **Themes:** Open `/theme` to preview and select palettes. Options include System default, Catppuccin Latte, Frappé, Macchiato, and Mocha, Tokyo Night, and Black Metal.
+- **Themes:** Open Theme in settings or run `/theme` to preview and select palettes, choose a logo, or change the effort border. Options include System default, Catppuccin Latte, Frappé, Macchiato, and Mocha, Tokyo Night, and Black Metal.
 - **Rich media:** Move the cursor onto an `[image-N]` token to preview the image. Open or copy it from the image shelf.
-- **Working indicator:** Run `/slate progress` to select an animation for active replies.
-- **Prompt templates:** Run `/prompts` to find a Pi prompt template and insert it into the composer. This requires the editor surface.
+- **Working indicator:** Choose an animation for active replies under Theme → Style → Working animation.
+- **Prompt and skill pickers:** Run `/prompts` to insert a prompt template or `/skills` to insert a skill command. Both require the editor surface.
 - **Claude Code-style tool cards:** Group tool calls in collapsible lists with duration and edit counts.
 - **Diffs:** Show syntax-highlighted results for `edit` and `write` with the tool-cards surface enabled.
 - **Subagents:** View pi-subagents conversations in the sidebar with the editor and sidebar surfaces enabled in fullscreen mode.
-- **Shortcuts:** Run `/shortcuts` to assign keys to Slate actions.
+- **Shortcuts:** Open Shortcuts in settings or run `/shortcuts` directly to assign keys to Slate actions.
 - **GitHub callouts:** Show styled alert blocks in assistant replies without changing stored or exported text.
 
 ## npm downloads

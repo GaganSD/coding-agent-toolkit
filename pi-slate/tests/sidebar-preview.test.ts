@@ -341,8 +341,6 @@ test("the two-column header height stays fixed across terminal tiers", () => {
   }
   terminal.rows = 60;
   const lines = plain(sidebar.render(40));
-  assert.match(lines[0]!, /^┌─+┐$/, "top bar");
-  assert.match(lines.at(-1)!, /^└─+┘$/, "bottom bar");
   assert.match(lines[1]!, /2 turns/);
   assert(lines[2]!.startsWith("Slate session title") && lines[2]!.endsWith("session-"));
   assert(lines[5]!.startsWith("CONTEXT") && lines[5]!.includes("16%") && lines[5]!.includes("31.6k/200k"));
@@ -778,17 +776,17 @@ test("sidebar closes both rails and joins every horizontal divider at the right 
   const { sidebar } = fixture();
   for (const width of [4, 8, 28, 40, 80]) {
     const lines = sidebar.render(width).map(stripAnsi);
-    assert.equal(lines[0], "┌" + "─".repeat(width - 2) + "┐");
-    assert.equal(lines.at(-1), "└" + "─".repeat(width - 2) + "┘");
+    assert.equal(lines[0], "╭" + "─".repeat(width - 2) + "╮");
+    assert.equal(lines.at(-1), "╰" + "─".repeat(width - 2) + "╯");
     assert.equal(lines.find((l, i) => i > 0 && l.startsWith("├")), "├" + "─".repeat(width - 2) + "┤", "header divider joins both rails");
     for (const line of lines) {
       assert.equal(visibleWidth(line), width);
-      assert.match(line, /^[│┌├└]/);
-      assert.match(line, /[│┐┤┘]$/);
+      assert.match(line, /^[│╭├╰]/);
+      assert.match(line, /[│╮┤╯]$/);
     }
   }
   sidebar.setView(image());
-  for (const line of sidebar.render(40).map(stripAnsi)) assert.match(line, /[│┐┤┘]$/, "preview rows keep the right border");
+  for (const line of sidebar.render(40).map(stripAnsi)) assert.match(line, /[│╮┤╯]$/, "preview rows keep the right border");
 });
 
 test("working status shows the running turn's elapsed time and ticks each second", () => {

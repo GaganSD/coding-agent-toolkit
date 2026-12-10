@@ -9,7 +9,6 @@ import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, type Com
 import piSlate from "../extensions/pi-slate/index.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
 import { Sidebar, type SidebarActions } from "../extensions/pi-slate/sidebar.ts";
-import { GitStatusPoller } from "../extensions/pi-slate/git-status.ts";
 import { FRESH_SURFACES, has, SURFACES, type Surface } from "../extensions/pi-slate/surfaces.ts";
 import { isWaveActive, WAVE_STEP_MS } from "../extensions/pi-slate/working-wave.ts";
 import { InteractiveMode } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js";
@@ -52,8 +51,6 @@ async function fixture(t: TestContext, text: string | undefined, mode = "tui", c
   let draft = "existing draft";
   const shortcuts: string[] = [];
   const shortcutHandlers = new Map<string, (ctx: ExtensionContext) => Promise<void> | void>();
-  t.mock.method(GitStatusPoller.prototype, "start", () => { calls.push("files-start"); });
-  t.mock.method(GitStatusPoller.prototype, "refresh", async () => { calls.push("files-refresh"); });
   const pi = {
     on(event: string, handler: Handler) { handlers.set(event, [...handlers.get(event) ?? [], handler]); },
     registerCommand(name: string, command: typeof commands extends Map<string, infer V> ? V : never) { commands.set(name, command); },
@@ -112,6 +109,7 @@ async function fixture(t: TestContext, text: string | undefined, mode = "tui", c
     setWorkingMessage: () => calls.push("working"),
     pasteToEditor: (text: string) => { draft += text; calls.push("paste-command"); },
     select: async (_title: string, options: string[]) => { const choice = choices.shift(); assert(choice === undefined || options.includes(choice), `unexpected selection ${choice}`); return choice; },
+    confirm: async () => false,
     custom: async (factory: (tui: TUI, theme: Theme, keys: KeybindingsManager, done: (value?: string) => void) => Component) => {
       let result: string | undefined;
       const component = factory(tui, theme, new KeybindingsManager(), value => { result = value; });
@@ -159,12 +157,12 @@ for (const surfaces of [[], ["editor"], [...FRESH_SURFACES], [...SURFACES], ["he
     const f = await fixture(t, JSON.stringify({ version: 1, surfaces, focused: true }));
     for (const slot of ["header", "footer", "editor"] as const) assert.equal(f.calls.includes(slot), has(surfaces, slot), slot);
     assert.equal(f.calls.includes("widget"), has(surfaces, "sidebar") || has(surfaces, "transcript") || has(surfaces, "tool-cards"));
-    assert.equal(f.calls.includes("files-start"), false, "retired file dashboard has no git-status watcher");
     assert.equal(f.calls.includes("navigation-subscribe"), has(surfaces, "editor"));
     assert.equal(f.calls.includes("branch-git"), has(surfaces, "editor"));
     assert.deepEqual(f.tools.map((tool) => tool.name).sort(), has(surfaces, "tool-cards") ? ["edit", "write"] : []);
     assert.equal(f.commands.has("exit"), true);
     assert.equal(f.commands.has("prompts"), has(surfaces, "editor"));
+    assert.equal(f.commands.has("skills"), has(surfaces, "editor"));
     assert.equal(f.chat.children.length, 105, "the host's canonical message collection is never trimmed");
     assert.equal(f.chat.render(80).length, has(surfaces, "transcript") ? 100 : 105);
     const message = { role: "assistant", content: [{ type: "thinking", thinking: "reasoning" }] };
@@ -293,7 +291,7 @@ test("Claude tool style is the default for tool-cards and skips legacy read grou
   assert.ok(!f.notices.some((notice) => notice.includes("tool-cards unavailable")), "native read registration is not a conflict");
   assert.ok(f.calls.includes("widget"), "grouping acquires only a zero-row TUI handle, not the composer");
   assert.ok(!f.calls.includes("editor"));
-  await f.commands.get("slate")!.handler("focused off", f.ctx);
+  await settingsInput(t, f, "focused", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).toolStyle, undefined);
 });
 
@@ -301,14 +299,14 @@ test('toolStyle "default" restores Slate cards and legacy read grouping', async 
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"], toolStyle: "default" }));
   assert.deepEqual(f.tools.map((tool) => tool.name).sort(), ["edit", "read", "write"]);
   assert.ok(!f.calls.includes("tool-renderer"));
-  await f.commands.get("slate")!.handler("focused off", f.ctx);
+  await settingsInput(t, f, "focused", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).toolStyle, "default");
 });
 
 test("lost optional styling registrations are diagnostic-only and never blame native read", async (t) => {
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"] }), "tui", true, true);
   assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   const report = f.inspected.join("\n");
   assert.match(report, /Host registrations retained for edit, write/);
   assert.doesNotMatch(report, /retained for.*read/);
@@ -344,23 +342,41 @@ test("unselected cards ignore Claude tool style entirely", async (t) => {
   assert.ok(!f.calls.includes("widget"));
 });
 
-test("surface saves require reload; focus/width never enable an unselected sidebar", async (t) => {
+test("surface toggles prompt on close, preserve layout settings, and reload only on confirmation", async t => {
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"], focused: true, footer: "minimal" }));
-  const command = f.commands.get("slate")!;
-  await command.handler("focused off", f.ctx);
-  await command.handler("width wide", f.ctx);
-  assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).surfaces, ["tool-cards"]);
-  await command.handler("surfaces set header tool-cards", f.ctx);
-  assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).surfaces, ["header", "tool-cards"]);
-  assert.ok(f.notices.some((notice) => /reload required/.test(notice)));
+  const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
+  await settingsInput(t, f, "width", shortcutRight, "\x1b[A", shortcutEsc);
+  assert.equal(confirm.mock.callCount(), 0);
+  await settingsInput(t, f, "header", shortcutEnter, "\x1b[B", shortcutEnter);
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.ok(!f.calls.includes("reload"));
   assert.equal(f.calls.includes("header"), false, "no hot swap");
-  await command.handler("surfaces full", f.ctx);
   const saved = JSON.parse(await readFile(f.path, "utf8"));
-  assert.deepEqual(saved.surfaces, SURFACES);
+  assert.deepEqual(saved.surfaces, ["header", "tool-cards"]);
   assert.equal(saved.composerMetadata, "minimal");
   assert.equal(saved.footer, "minimal");
-  await command.handler("surfaces none", f.ctx);
-  assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).surfaces, []);
+  t.mock.method(f.ctx.ui, "confirm", async () => true);
+  await settingsInput(t, f, "surfaces footer", shortcutEnter, "\x1b[B", shortcutEnter);
+  assert.ok(f.calls.includes("reload"));
+});
+
+test("PID and surface previews leave the settings file untouched before and after Escape", async t => {
+  const original = JSON.stringify({ surfaces: ["editor"] });
+  const f = await fixture(t, original);
+  driveShortcuts(t, f, async panel => {
+    const sketch = () => stripVTControlCharacters(panel.render(88).join("\n"));
+    const composer = () => stripVTControlCharacters(f.composer!.render(100).join("\n"));
+    for (const [query, on, render, mark] of [["pid", true, composer, /PID-/], ["surfaces editor", false, sketch, /│ › ━/]] as const) {
+      sendShortcut(panel, "\x15", query, shortcutEnter, "\x1b[B");
+      assert.equal(mark.test(render()), on, query);
+      assert.equal(await readFile(f.path, "utf8"), original);
+      sendShortcut(panel, shortcutEsc);
+      assert.equal(mark.test(render()), !on, query);
+      assert.equal(await readFile(f.path, "utf8"), original);
+    }
+    sendShortcut(panel, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
 });
 
 for (const effortBorderColor of [undefined, false, true, "true", 1]) {
@@ -375,39 +391,24 @@ for (const effortBorderColor of [undefined, false, true, "true", 1]) {
   });
 }
 
-test("effort border commands and picker persist and apply live without rebuilding the editor", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], focused: false, density: "compact", showPid: true }));
-  const command = f.commands.get("slate")!;
-  const saved = async () => JSON.parse(await readFile(f.path, "utf8"));
-  const paint = (text: string) => `<effort>${text}</effort>`;
-  f.composer!.borderColor = paint;
-  assert.equal(f.composer!.borderColor("x"), "x");
-  for (const args of ["effort-border on", "effort-border on"]) {
-    await command.handler(args, f.ctx);
-    const config = await saved();
-    assert.equal(config.effortBorderColor, true);
-    assert.deepEqual(config.surfaces, ["editor"]);
-    assert.equal(config.focused, false);
-    assert.equal(config.density, "compact");
-    assert.equal(config.showPid, true);
-    assert.equal(f.composer!.borderColor("x"), paint("x"), "saved setting applies immediately");
-  }
-  assert.equal(f.calls.filter(call => call === "editor").length, 1);
-  assert.equal(f.notices.at(-1), "Effort border color on");
-  await command.handler("effort-border off", f.ctx);
-  assert.equal((await saved()).effortBorderColor, false);
-  assert.equal(f.composer!.borderColor("x"), "x");
-  await command.handler("effort-border", f.ctx);
-  assert.equal((await saved()).effortBorderColor, true, "bare command toggles on");
-  assert.equal(f.composer!.borderColor("x"), paint("x"));
-  f.choices.push("Effort border color");
-  await command.handler("", f.ctx);
-  assert.equal((await saved()).effortBorderColor, false, "picker toggles off");
-  assert.equal(f.composer!.borderColor("x"), "x");
-  const before = await readFile(f.path, "utf8");
-  await command.handler("", f.ctx); // Cancel the settings picker.
-  await command.handler("effort-border nope", f.ctx);
-  assert.equal(await readFile(f.path, "utf8"), before);
+test("Theme previews and saves the effort border without disturbing the draft", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"] }));
+  f.composer!.setText("Unsent draft");
+  f.composer!.borderColor = text => `\x1b[35m${text}\x1b[39m`;
+  const top = () => f.composer!.render(80)[0]!;
+  const effort = /\x1b\[35m/;
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "\x1b[A", shortcutRight, "\x1b[A");
+    assert.match(top(), effort);
+    assert.equal(JSON.parse(await readFile(f.path, "utf8")).effortBorderColor, undefined);
+    sendShortcut(panel, shortcutEsc);
+    assert.doesNotMatch(top(), effort);
+    sendShortcut(panel, shortcutRight, "\x1b[A", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("theme")!.handler("", f.ctx);
+  assert.match(top(), effort);
+  assert.equal(JSON.parse(await readFile(f.path, "utf8")).effortBorderColor, true);
+  assert.equal(f.composer!.getText(), "Unsent draft");
 });
 
 test("GitHub callouts register one assistant markdown transformer", async t => {
@@ -424,22 +425,13 @@ test("GitHub callouts register one assistant markdown transformer", async t => {
   assert.match(result, /<success>│<\/success>/);
 });
 
-test("effort border settings never enable an unselected editor", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: [], effortBorderColor: true }));
-  await f.commands.get("slate")!.handler("effort-border off", f.ctx);
-  await f.commands.get("slate")!.handler("effort-border on", f.ctx);
-  assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).surfaces, []);
-  assert.equal(f.calls.includes("editor"), false);
-  assert.equal(f.composer, undefined);
-});
-
 test("invalid files activate nothing, warn, and survive even a settings command", async (t) => {
   const text = '{"version":999,"surfaces":["editor"]}';
   const f = await fixture(t, text);
   assert.equal(f.calls.length, 0);
   assert.equal(f.tools.length, 0);
   assert.match(f.notices.join("\n"), /preserved/);
-  await f.commands.get("slate")!.handler("surfaces full", f.ctx);
+  await settingsInput(t, f, "header", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(await readFile(f.path, "utf8"), text);
 });
 
@@ -449,7 +441,7 @@ test("fresh config stays unwritten until a save and persists the fresh surface s
   assert.equal(f.calls.includes("header"), false);
   assert.equal(f.calls.includes("footer"), false);
   await assert.rejects(readFile(f.path), { code: "ENOENT" });
-  await f.commands.get("slate")!.handler("pid on", f.ctx);
+  await settingsInput(t, f, "pid", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).surfaces, FRESH_SURFACES);
 });
 
@@ -469,7 +461,7 @@ test("unsupported optional UI capabilities are quiet, preserve settings and expl
   const f = await fixture(t, text, "tui", false);
   assert.deepEqual(f.notifications, []);
   assert.equal(f.chat.children.length, 105);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /sidebar: fallback/);
   assert.match(f.inspected.join("\n"), /transcript: fallback/);
   assert.equal(await readFile(f.path, "utf8"), text);
@@ -483,7 +475,7 @@ test("hidden sidebar stays quiet on an incompatible host", async (t) => {
 test("tool ownership diagnostics preserve first-registration wins without repair or startup alarms", async (t) => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["tool-cards"] }), "tui", true, true);
   assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /first registration wins/);
 });
 
@@ -508,13 +500,13 @@ test("picker choices preserve unrelated native settings", async t => {
   const themes: string[] = [];
   t.mock.method(f.ctx.ui, "setTheme", (name: string) => { themes.push(name); return { success: true }; });
   t.mock.method(f.ctx.ui, "custom", async () => "system");
-  await f.commands.get("slate")!.handler("theme", f.ctx);
+  await f.commands.get("theme")!.handler("", f.ctx);
   assert.deepEqual(themes, ["system"]);
   let saved = JSON.parse(await readFile(settingsPath, "utf8"));
   assert.equal(saved.theme, "system"); assert.equal(saved.quietStartup, true);
   assert.deepEqual(saved.packages, ["keep-this-package"]);
   t.mock.method(f.ctx.ui, "custom", async () => "tokyo-night");
-  await f.commands.get("slate")!.handler("theme", f.ctx);
+  await f.commands.get("theme")!.handler("", f.ctx);
   assert.deepEqual(themes, ["system", "tokyo-night"]);
   saved = JSON.parse(await readFile(settingsPath, "utf8"));
   assert.equal(saved.theme, "tokyo-night"); assert.equal(saved.quietStartup, true);
@@ -531,41 +523,10 @@ test("/theme opens directly, retains aliases, and rejects unknown arguments", as
   await f.commands.get("theme")!.handler("", f.ctx);
   await f.commands.get("theme")!.handler("  ", f.ctx);
   await f.commands.get("theme")!.handler("slate", f.ctx);
-  await f.commands.get("slate")!.handler("theme", f.ctx);
-  assert.deepEqual(menus, ["Theme", "Theme", "Theme", "Theme"]);
+  assert.deepEqual(menus, ["Theme", "Theme", "Theme"]);
   await f.commands.get("theme")!.handler("dark", f.ctx);
   await f.commands.get("theme")!.handler("slate extra", f.ctx);
-  assert.deepEqual(menus, ["Theme", "Theme", "Theme", "Theme"], "unrelated arguments never open the Slate picker");
-  assert.equal(f.commands.has("settings"), false, "core settings remain untouched");
-});
-
-test("/logo toggles without a picker, saves explicit styles, and rejects unknown arguments", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["header"], logo: "minimal" }));
-  const command = f.commands.get("logo")!;
-  const saved = async () => JSON.parse(await readFile(f.path, "utf8"));
-  t.mock.method(f.ctx.ui, "select", async () => { assert.fail("/logo must not open a picker"); });
-  await command.handler("", f.ctx);
-  assert.equal((await saved()).logo, "original");
-  await command.handler("  ", f.ctx);
-  assert.equal((await saved()).logo, "minimal");
-  await command.handler("original", f.ctx);
-  assert.equal((await saved()).logo, "original");
-  await command.handler("minimal", f.ctx);
-  assert.equal((await saved()).logo, "minimal");
-  await command.handler("retro", f.ctx);
-  assert.equal((await saved()).logo, "minimal");
-  assert.ok(f.notices.includes("Usage: /logo [original|minimal]"));
-});
-
-test("a picker choice is persisted as the saved theme", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
-  const settingsPath = join(dirname(f.path), "settings.json");
-  const themes: string[] = [];
-  t.mock.method(f.ctx.ui, "setTheme", (name: string) => { themes.push(name); return { success: true }; });
-  t.mock.method(f.ctx.ui, "custom", async () => "black-metal");
-  await f.commands.get("slate")!.handler("theme", f.ctx);
-  assert.deepEqual(themes, ["black-metal"]);
-  assert.equal(JSON.parse(await readFile(settingsPath, "utf8")).theme, "black-metal");
+  assert.deepEqual(menus, ["Theme", "Theme", "Theme"], "unrelated arguments never open the Slate picker");
 });
 
 test("prompt shortcut stays unset unless shortcuts.prompts is a valid chord", async t => {
@@ -578,7 +539,7 @@ test("prompt shortcut stays unset unless shortcuts.prompts is a valid chord", as
   }
   const bound = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts: { prompts: "Ctrl+Alt+." } }));
   assert.deepEqual(bound.shortcuts, ["ctrl+alt+."]);
-  await bound.commands.get("slate")!.handler("pid on", bound.ctx);
+  await settingsInput(t, bound, "pid", shortcutEnter, "\x1b[B", shortcutEnter);
   const saved = JSON.parse(await readFile(bound.path, "utf8"));
   assert.deepEqual(saved.shortcuts, { prompts: "Ctrl+Alt+." }, "PID saves leave unrelated settings as written");
   assert.equal(saved.showPid, true);
@@ -594,7 +555,7 @@ test("sidebar shortcut uses the saved focused-mode toggle", async t => {
   assert.deepEqual(saved.shortcuts, { sidebar: "Ctrl+Shift+B" });
   assert.equal(f.notices.at(-1), "Focused mode off");
 
-  await f.commands.get("slate")!.handler("focused", f.ctx);
+  await settingsInput(t, f, "focused", shortcutEnter, "\x1b[B", shortcutEnter);
   saved = JSON.parse(await readFile(f.path, "utf8"));
   assert.equal(saved.focused, true);
   assert.equal(f.notices.at(-1), "Focused mode on");
@@ -615,18 +576,20 @@ test("a stale PID shortcut patches only PID and preserves newer settings", async
 });
 
 test("all bound actions register; density and footer keys toggle immediately", async t => {
-  const shortcuts = { sidebar: "f8", prompts: "f2", theme: "f3", pid: "f4", "effort-border": "f5", density: "f6", footer: "f7" };
+  const shortcuts = { sidebar: "f8", prompts: "f2", skills: "f9", theme: "f3", pid: "f4", "effort-border": "f5", density: "f6", footer: "f7" };
   const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"], shortcuts }));
   assert.deepEqual([...f.shortcuts].sort(), Object.values(shortcuts).sort());
+  await f.shortcutHandlers.get("f9")!(f.ctx);
+  assert.match(f.notices.at(-1)!, /No readable skills/);
   const read = async () => JSON.parse(await readFile(f.path, "utf8"));
-  for (const [key, field, toggled, command, restored] of [
-    ["f8", "focused", false, "focused", true],
-    ["f4", "showPid", true, "pid", false],
-    ["f5", "effortBorderColor", true, "effort-border", false],
+  for (const [key, field, toggled, restored] of [
+    ["f8", "focused", false, true],
+    ["f4", "showPid", true, false],
+    ["f5", "effortBorderColor", true, false],
   ] as const) {
     await f.shortcutHandlers.get(key)!(f.ctx);
     assert.equal((await read())[field], toggled);
-    await f.commands.get("slate")!.handler(command, f.ctx);
+    await f.shortcutHandlers.get(key)!(f.ctx);
     assert.equal((await read())[field], restored);
   }
   for (const [key, field, toggled, restored] of [
@@ -709,6 +672,17 @@ function driveShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, 
   });
 }
 
+async function settingsInput(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, ...keys: string[]) {
+  driveShortcuts(t, f, panel => sendShortcut(panel, ...keys, shortcutEsc));
+  await f.commands.get("slate")!.handler("", f.ctx);
+}
+
+async function diagnosticsReport(f: Awaited<ReturnType<typeof fixture>>) {
+  const ctx = Object.create(f.ctx, { mode: { value: "print" } }) as ExtensionCommandContext;
+  await f.commands.get("slate")!.handler("", ctx);
+  f.inspected.push(f.notices.at(-1)!);
+}
+
 const shortcutEsc = "\x1b", shortcutRight = "\x1b[C", shortcutEnter = "\r", shortcutDel = "\x1b[3~", f2Input = "\x1bOQ", f8Input = "\x1b[19~";
 
 function sendShortcut(panel: Component, ...keys: string[]) {
@@ -721,8 +695,8 @@ test("unbinding a duplicate winner does not resurrect hidden owners on reload", 
   assert.deepEqual(f.shortcuts, ["f2"]);
   driveShortcuts(t, f, async panel => {
     const rows = panel.render(88).join("\n");
-    assert.match(rows, /Toggle sidebar\s+F2/);
-    for (const label of [/Theme picker\s+—/, /Prompt picker\s+—/]) assert.match(rows, label);
+    assert.match(rows, /Sidebar\s+F2/);
+    for (const label of [/Theme\s+—/, /Prompts\s+—/]) assert.match(rows, label);
     sendShortcut(panel, shortcutDel);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), config);
     sendShortcut(panel, shortcutDel);
@@ -737,10 +711,10 @@ test("unbinding a duplicate winner does not resurrect hidden owners on reload", 
 });
 
 for (const [name, initial, disk, prepare, edit, reason] of [
-  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], f2Input, "F2 is now used by Toggle sidebar"],
+  ["a newer binding earlier in catalog order", {}, { sidebar: "f2" }, [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter], f2Input, "F2 is now used by Sidebar"],
   ["a newer binding later in catalog order", {}, { footer: "f2" }, [shortcutRight, shortcutEnter], f2Input, "F2 is now used by Composer details"],
-  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
-  ["unbinding an action edited since opening", { sidebar: "f8" }, { sidebar: "f3" }, [shortcutDel], shortcutDel, "Toggle sidebar changed in another session"],
+  ["a divergent edit to the same action", { footer: "f2" }, { footer: "f3" }, [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter], "\x1bOS", "Composer details changed in another session"],
+  ["unbinding an action edited since opening", { sidebar: "f8" }, { sidebar: "f3" }, [shortcutDel], shortcutDel, "Sidebar changed in another session"],
 ] as const) {
   test("shortcuts auto-save refuses " + name, async t => {
     const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], shortcuts: initial }));
@@ -770,7 +744,7 @@ test("a concurrent Kitty physical alias is refused unless the panel intended to 
     await writeFile(f.path, concurrent);
     sendShortcut(panel, physical);
     const rows = panel.render(88).join("\n");
-    assert.match(rows, /Shortcuts not saved: Ctrl\+\+ is now used by Prompt picker/);
+    assert.match(rows, /Shortcuts not saved: Ctrl\+\+ is now used by Prompts/);
     assert.match(rows, /Shortcut\s+Not set/);
     sendShortcut(panel, shortcutEsc, shortcutEsc, shortcutEsc);
   });
@@ -781,7 +755,7 @@ test("a concurrent Kitty physical alias is refused unless the panel intended to 
 
   driveShortcuts(t, f, panel => {
     sendShortcut(panel, shortcutRight, shortcutEnter, physical);
-    assert.match(panel.render(88).join("\n"), /Moved from Prompt picker/);
+    assert.match(panel.render(88).join("\n"), /Moved from Prompts/);
     sendShortcut(panel, shortcutEsc, shortcutEsc);
   });
   await pick("", f.ctx);
@@ -800,7 +774,7 @@ test("/shortcuts merges each auto-save into fresh settings and waits for idle on
   const reload = t.mock.method(f.ctx, "reload", async () => {});
   driveShortcuts(t, f, async panel => {
     await writeFile(f.path, JSON.stringify(latest));
-    sendShortcut(panel, "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input);
+    sendShortcut(panel, "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), { ...latest, shortcuts: moved });
     assert.match(panel.render(88).join("\n"), /✓ Saved — applies when you close/);
     sendShortcut(panel, shortcutEsc, "\x1b[B", shortcutRight, shortcutEnter, "\x1b[15~");
@@ -820,8 +794,7 @@ test("/shortcuts merges each auto-save into fresh settings and waits for idle on
   idle();
   await saving;
   assert.equal(reload.mock.callCount(), 1);
-  await f.commands.get("slate")!.handler("surfaces", f.ctx);
-  assert.match(f.notices.at(-1)!, /Slate surfaces: editor\. Active: sidebar/);
+
 });
 
 test("two panels closed while Pi is busy share a single wait and reload", async t => {
@@ -835,7 +808,7 @@ test("two panels closed while Pi is busy share a single wait and reload", async 
   driveShortcuts(t, f, panel => sendShortcut(panel, ...input));
   const first = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
-  input = ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
+  input = [...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter, "\x1b[18~", shortcutEsc, shortcutEsc];
   const second = pick("", f.ctx);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f7" });
@@ -857,6 +830,21 @@ function mountShortcuts(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) 
   return panels;
 }
 
+test("host disposal releases /slate and rolls back an unconfirmed preview", { timeout: 3000 }, async t => {
+  const original = JSON.stringify({ surfaces: ["editor"] });
+  const f = await fixture(t, original);
+  const panels = mountShortcuts(t, f);
+  const command = f.commands.get("slate")!.handler("", f.ctx);
+  const panel = panels[0]!;
+  sendShortcut(panel, "pid", shortcutEnter, "\x1b[B");
+  assert.match(f.composer!.render(100)[0]!, /PID-/);
+  assert("dispose" in panel && typeof panel.dispose === "function");
+  panel.dispose();
+  await command;
+  assert.doesNotMatch(f.composer!.render(100)[0]!, /PID-/);
+  assert.equal(await readFile(f.path, "utf8"), original);
+});
+
 test("idle arriving while a second shortcuts panel is open defers reload until it closes", { timeout: 3000 }, async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
   const panels = mountShortcuts(t, f);
@@ -873,7 +861,7 @@ test("idle arriving while a second shortcuts panel is open defers reload until i
   idle();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reload.mock.callCount(), 0);
-  sendShortcut(panels[1]!, "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
+  sendShortcut(panels[1]!, ...Array<string>(7).fill("\x1b[B"), shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
   await Promise.all([first, second]);
   assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).shortcuts, { sidebar: "f2", footer: "f8" });
   assert.equal(wait.mock.callCount(), 1);
@@ -952,20 +940,103 @@ test("a failed shortcut save displays the reason and does not reload", async t =
   assert(!f.calls.includes("reload"));
 });
 
-test("the Slate menu opens the same shortcuts panel", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
-  f.choices.push("Shortcuts");
-  await f.commands.get("slate")!.handler("", f.ctx);
-  assert.match(f.inspected.at(-1)!, /Slate shortcuts/);
-  assert(!f.calls.includes("reload"));
+test("Slate settings keeps values out of the list, filters aliases, and restores edits with stable hints", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts: { density: "f6" } }));
+  driveShortcuts(t, f, async panel => {
+    const render = () => stripVTControlCharacters(panel.render(88).join("\n"));
+    assert.match(render(), /Theme\s+›\s+│/);
+    assert.match(render(), / {2}Spacing\s+│/);
+    assert.doesNotMatch(render(), /Spacing\s+Comfortable/);
+    assert.match(render(), /Surfaces · requires \/reload/);
+    sendShortcut(panel, "density");
+    assert.match(render(), /› Spacing\s+│/);
+    assert.match(render(), /● Comfortable/);
+    assert.doesNotMatch(render(), /Sidebar/);
+    assert.match(render(), /── Preview/);
+    assert.match(render(), /╭─ Pi ─+[┬╮][\s\S]*opus · high/);
+    const columns = () => {
+      const footer = render().split("\n").find(line => /Esc\s+Close/.test(line))!;
+      return ["↑↓", "Enter", "←", "→", "Esc"].map(key => footer.indexOf(key));
+    };
+    const slots = columns();
+    assert(slots.every(column => column > 0));
+    sendShortcut(panel, shortcutRight, "\x1b[B");
+    assert.match(render(), /› Compact/);
+    assert.deepEqual(columns(), slots);
+    assert.equal(JSON.parse(await readFile(f.path, "utf8")).density, undefined);
+    sendShortcut(panel, shortcutEsc);
+    assert.match(render(), /● Comfortable/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("settings", f.ctx);
+  await settingsInput(t, f, "pid", shortcutEnter, "\x1b[B", shortcutEnter);
+  assert.equal(JSON.parse(await readFile(f.path, "utf8")).density, "compact");
+  assert.equal(JSON.parse(await readFile(f.path, "utf8")).showPid, true);
 });
 
-test("rail omits the command catalog", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }));
-  f.extraCommands.push({ name: "hello", source: "extension", sourceInfo: { path: "hello.ts", scope: "user" } });
-  await f.emit("agent_settled");
-  assert(!railOf(f).render(40).map(unstyled).some(row => row.includes("Commands")));
-  assert(!f.calls.includes("branch-git"), "catalog must not execute commands");
+test("custom sidebar width validates in place and leaves visibility unchanged", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: true }));
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "width", shortcutEnter, "\x1b[A", "\x15", "81", shortcutEnter);
+    const view = stripVTControlCharacters(panel.render(88).join("\n"));
+    assert.match(view, /Default uses 20%/);
+    assert.match(view, /› Custom\s+\[ 81[^\n]*\]%[^\n]*\n[^\n]*Enter a width from 0 to 80%/);
+    assert.equal(JSON.parse(await readFile(f.path, "utf8")).sidebarPercent, undefined);
+    sendShortcut(panel, "\x15", "33%", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  const saved = JSON.parse(await readFile(f.path, "utf8"));
+  assert.equal(saved.sidebarPercent, 33);
+  assert.equal(saved.focused, true);
+});
+
+test("saved shortcuts reload only after Slate settings closes, without a separate surface prompt", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
+  const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "shortcuts", shortcutEnter, shortcutRight, shortcutEnter, f8Input, shortcutEsc, shortcutEsc);
+    assert.match(panel.render(88).join("\n"), /Slate settings/);
+    sendShortcut(panel, "\x15", "surfaces header", shortcutEnter, "\x1b[B", shortcutEnter);
+    const saved = JSON.parse(await readFile(f.path, "utf8"));
+    assert.equal(saved.shortcuts.sidebar, "f8");
+    assert.deepEqual(saved.surfaces, ["header", "sidebar"]);
+    assert(!f.calls.includes("reload"));
+    sendShortcut(panel, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(f.calls.filter(call => call === "reload").length, 1);
+});
+
+test("settings drills into Theme, Shortcuts and Diagnostics in one overlay", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"] }));
+  driveShortcuts(t, f, panel => {
+    const render = () => stripVTControlCharacters(panel.render(88).join("\n"));
+    const height = panel.render(88).length;
+    sendShortcut(panel, "logo", shortcutEnter);
+    assert.match(render(), /Slate › Theme/);
+    assert.match(render(), /←\s+Settings/);
+    assert.equal(panel.render(88).length, height);
+    sendShortcut(panel, "\x1b[A", "\x1b[A", "\x1b[A");
+    assert.match(render(), /[█▀▄]{3}.*Original/);
+    assert.match(render(), /█▀█.*Minimal/);
+    sendShortcut(panel, "\x1b[D");
+    assert.match(render(), /Search\s+logo/);
+    sendShortcut(panel, "\x15", "shortcuts", shortcutRight);
+    assert.match(render(), /Slate › Shortcuts/);
+    assert.match(render(), /Esc\s+Back/);
+    sendShortcut(panel, shortcutEsc, "\x15", "diagnostics", shortcutEnter);
+    assert.match(render(), /Slate › Diagnostics/);
+    assert.match(render(), /Selected surfaces: sidebar/);
+    sendShortcut(panel, shortcutEsc, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  driveShortcuts(t, f, panel => {
+    assert.match(panel.render(88).join("\n"), /Slate shortcuts/);
+    sendShortcut(panel, shortcutEsc);
+  });
+  await f.commands.get("shortcuts")!.handler("", f.ctx);
+  assert(!f.calls.includes("reload"));
 });
 
 test("dashboard uses live branch facts", async t => {
@@ -1311,18 +1382,19 @@ test("receipt keeps its theme when its first paint occurs after shutdown", async
 });
 
 for (const state of ["live", "invalidated", "replaced"] as const) {
-  for (const code of [0, 1]) {
-    test(`a failed issue-page open only notifies its live owner: ${state}, code=${code}`, async t => {
+  for (const code of state === "live" ? [0, 1] : [1]) {
+    test(`issue-page feedback: ${state}, exit ${code}`, async t => {
       const f = await fixture(t, JSON.stringify({ surfaces: [] }));
       let finish!: (result: { code: number; stdout: string; stderr: string; killed: boolean }) => void;
       t.mock.method(f.pi, "exec", () => new Promise(resolve => { finish = resolve; }));
-      const pending = f.commands.get("slate")!.handler("bug", f.ctx);
+      await settingsInput(t, f, "bug", shortcutEnter);
       if (state === "invalidated") f.invalidate();
       if (state === "replaced") { await f.emit("session_shutdown", { reason: "reload" }); await f.emit("session_start"); }
       const before = f.notices.length;
       finish({ code, stdout: "", stderr: "", killed: false });
-      await pending;
-      assert.equal(f.notices.length - before, state === "live" && code !== 0 ? 1 : 0);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(f.notices.slice(before), state === "live" && code !== 0
+        ? ["Open https://github.com/GaganSD/coding-agent-toolkit/issues"] : []);
     });
   }
 }
@@ -1382,7 +1454,7 @@ test("a missing optional renderer hook uses default cards without startup alarms
   });
   assert.deepEqual(f.notifications, []);
   assert.deepEqual(f.tools.map(tool => tool.name).sort(), ["edit", "read", "write"]);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /tool-style: fallback/);
 });
 
@@ -1392,7 +1464,7 @@ test("a throwing sidebar adapter cannot prevent the editor, header or transcript
   assert(f.calls.includes("header")); assert(f.calls.includes("editor"));
   assert.equal(f.chat.render(80).length, 100);
   assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   const report = f.inspected.join("\n");
   assert.match(report, /sidebar: fallback.*adapter failed/);
   assert.doesNotMatch(report, /SECRET|private adapter error/);
@@ -1405,7 +1477,7 @@ test("a failing optional widget mount preserves the native root and unrelated ed
   assert(f.calls.includes("editor")); assert(f.calls.includes("header"));
   assert.equal(Reflect.get(f.tui, "layoutRoot"), f.root);
   assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /surface-host: fallback/);
   assert.doesNotMatch(f.inspected.join("\n"), /SECRET/);
 });
@@ -1415,7 +1487,7 @@ test("a throwing host catalog does not interrupt setup or leak exception details
     pi.getCommands = () => { throw new Error("SECRET command catalog"); };
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /command-catalog: fallback/);
   assert.doesNotMatch(f.inspected.join("\n"), /SECRET/);
 });
@@ -1425,7 +1497,7 @@ test("real MCP file failures remain visible and have actionable on-demand detail
   await writeFile(join(dirname(f.path), "mcp.json"), "{broken SECRET");
   await f.emit("message_end", { message: { role: "user", content: "refresh" } });
   assert.match(railOf(f).render(80).join("\n"), /1 Error/);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   const report = f.inspected.join("\n");
   assert.match(report, /MCP config unreadable.*Check global mcp.json/);
   assert.doesNotMatch(report, /SECRET/);
@@ -1470,15 +1542,15 @@ test("a production grouping fault keeps windowing mounted and diagnostics recove
   assert.equal(f.chat.render(80).length, 100);
   assert.equal(paints, 2);
   assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /tool-groups: fallback/);
   assert.match(f.inspected.join("\n"), /transcript: active/);
   Reflect.set(broken.result, "content", []);
   now += 1_000;
   assert.equal(f.chat.render(80).length, 100);
-  await new Promise<void>(resolve => setImmediate(resolve)); // Let the first inspector close.
+  await new Promise<void>(resolve => setImmediate(resolve));
   f.inspected.length = 0;
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /tool-groups: active/);
 });
 
@@ -1487,6 +1559,15 @@ test("a changed optional command-catalog shape cannot abort unrelated surface se
     Reflect.set(pi, "getCommands", () => ({ commands: [] }));
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);
-  await f.commands.get("slate")!.handler("diagnostics", f.ctx);
+  await diagnosticsReport(f);
   assert.match(f.inspected.join("\n"), /command-catalog: fallback/);
+});
+
+test("a saved custom width can still move to a preset", async t => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], sidebarPercent: 33 }));
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "width", shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  assert.notEqual(JSON.parse(await readFile(f.path, "utf8")).sidebarPercent, 33);
 });

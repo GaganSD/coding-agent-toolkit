@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   paintLogo,
-  centerOffset,
   compactDisplayText,
   compactPath,
   footerVisibility,
@@ -10,14 +9,12 @@ import {
   formatPercent,
   formatFocusedContextResources,
   formatFocusedContextTokens,
-  mainColumnWidth,
   maxSidebarWidth,
   modelLabel,
   modelStatusLabel,
   providerLabel,
   parseSidebarPercent,
   parseSidebarWidthArg,
-  parseSlateArgs,
   parseMessageLength,
   parseMessageLengthArg,
   resolveMessageLength,
@@ -25,11 +22,7 @@ import {
   MESSAGE_LENGTH_DEFAULT,
   percentFromColumns,
   sidebarPercentFromColumns,
-  slateArgumentCompletions,
-  withCurrent,
-  withoutCurrent,
   sidebarHandleColumn,
-  sidebarWidthFromScreenX,
   SIDEBAR_HIDDEN,
   SIDEBAR_PERCENT_MEDIUM,
   SIDEBAR_PERCENT_NARROW,
@@ -37,25 +30,14 @@ import {
   workspaceColumnWidth,
 } from "../extensions/pi-slate/layout.ts";
 import {
-  FILES_WIDGET_MAX_LINES,
-  filesWidgetDesiredHeight,
   fitImageCells,
   placeWorkspaceImage,
-  SIDEBAR_DOCK_LINES,
-  sidebarRowSlots,
-  splitSidebarContent,
   workspacePaneSlots,
 } from "../extensions/pi-slate/workspace-layout.ts";
 
 test("logo paint stays white in every theme", () => {
   assert.equal(paintLogo("π"), "\x1b[38;2;255;255;255mπ\x1b[39m");
   assert.equal(paintLogo("π", false), "\x1b[97mπ\x1b[39m");
-});
-
-test("header content is centered without negative padding", () => {
-  assert.equal(centerOffset(190, 78), 56);
-  assert.equal(centerOffset(79, 78), 0);
-  assert.equal(centerOffset(40, 78), 0);
 });
 
 test("footer progressively reveals optional metadata", () => {
@@ -139,7 +121,6 @@ test("workspace column is 20% once the terminal is wide enough", () => {
   assert.equal(workspaceColumnWidth(300, sidebarPercentFromColumns(300, 60)), 60);
   assert.equal(sidebarPercentFromColumns(200, 40), undefined, "an uncapped 20% drag stays default");
   assert.equal(sidebarPercentFromColumns(220, 40), undefined, "a drag onto the capped default stays default");
-  assert.equal(mainColumnWidth(200), 160);
 });
 
 test("a preferred sidebar width is clamped and hidden on narrow terminals", () => {
@@ -153,9 +134,6 @@ test("a preferred sidebar width is clamped and hidden on narrow terminals", () =
   assert.equal(workspaceColumnWidth(200, SIDEBAR_PERCENT_NARROW), 28);
   assert.equal(workspaceColumnWidth(200, SIDEBAR_PERCENT_MEDIUM), 60);
   assert.equal(workspaceColumnWidth(200, SIDEBAR_PERCENT_WIDE), 80);
-  assert.equal(mainColumnWidth(140, 40), 84);
-  assert.equal(sidebarWidthFromScreenX(140, 100), 40);
-  assert.equal(sidebarWidthFromScreenX(140, 0), 108);
   assert.equal(sidebarHandleColumn(140, 40), 100);
   assert.equal(percentFromColumns(140, 28), 20);
   assert.equal(sidebarPercentFromColumns(140, 28), undefined);
@@ -197,92 +175,6 @@ test("message-length parses counts and stays synced with the default", () => {
   assert.equal(messageLengthMessage(50), "Message length set to 50");
 });
 
-test("/slate args route density, footer, and width", () => {
-  assert.deepEqual(parseSlateArgs(""), { ok: true, kind: "menu" });
-  assert.deepEqual(parseSlateArgs("density"), { ok: true, kind: "density" });
-  assert.deepEqual(parseSlateArgs("density compact"), { ok: true, kind: "density", value: "compact" });
-  assert.deepEqual(parseSlateArgs("footer minimal"), { ok: true, kind: "footer", value: "minimal" });
-  assert.deepEqual(parseSlateArgs("width"), { ok: true, kind: "width-menu" });
-  assert.deepEqual(parseSlateArgs("width default"), { ok: true, kind: "width" });
-  assert.deepEqual(parseSlateArgs("width 40"), { ok: true, kind: "width", width: 40 });
-  assert.deepEqual(parseSlateArgs("width 30%"), { ok: true, kind: "width", width: 30 });
-  assert.deepEqual(parseSlateArgs("width narrow"), { ok: true, kind: "width", width: 0 });
-  assert.deepEqual(parseSlateArgs("focused"), { ok: true, kind: "focused" });
-  assert.deepEqual(parseSlateArgs("focused on"), { ok: true, kind: "focused", value: true });
-  assert.deepEqual(parseSlateArgs("focused off"), { ok: true, kind: "focused", value: false });
-  assert.deepEqual(parseSlateArgs("focused nope"), { ok: false });
-  assert.deepEqual(parseSlateArgs("pid"), { ok: true, kind: "pid" });
-  assert.deepEqual(parseSlateArgs("pid on"), { ok: true, kind: "pid", value: true });
-  assert.deepEqual(parseSlateArgs("pid off"), { ok: true, kind: "pid", value: false });
-  assert.deepEqual(parseSlateArgs("pid nope"), { ok: false });
-  assert.deepEqual(parseSlateArgs("effort-border"), { ok: true, kind: "effort-border" });
-  assert.deepEqual(parseSlateArgs("effort-border on"), { ok: true, kind: "effort-border", value: true });
-  assert.deepEqual(parseSlateArgs("effort-border off"), { ok: true, kind: "effort-border", value: false });
-  assert.deepEqual(parseSlateArgs("effort-border nope"), { ok: false });
-  assert.deepEqual(slateArgumentCompletions("effort-border"), [
-    { value: "effort-border", label: "effort-border" },
-    { value: "effort-border on", label: "effort-border on" },
-    { value: "effort-border off", label: "effort-border off" },
-  ]);
-  assert.deepEqual(slateArgumentCompletions("pid"), [
-    { value: "pid", label: "pid" },
-    { value: "pid on", label: "pid on" },
-    { value: "pid off", label: "pid off" },
-  ]);
-  assert.deepEqual(parseSlateArgs("progress"), { ok: true, kind: "progress" });
-  assert.deepEqual(parseSlateArgs("progress snake"), { ok: true, kind: "progress", value: "snake" });
-  assert.deepEqual(parseSlateArgs("progress nope"), { ok: false });
-  assert.deepEqual(slateArgumentCompletions("progress"), [
-    { value: "progress", label: "progress" },
-    { value: "progress waves", label: "progress waves" },
-    { value: "progress dna-helix", label: "progress dna-helix" },
-    { value: "progress snake", label: "progress snake" },
-    { value: "progress cylon-scanner", label: "progress cylon-scanner" },
-  ]);
-  assert.equal(slateArgumentCompletions("theme b"), null);
-  assert.equal(slateArgumentCompletions("theme lat"), null);
-  assert.deepEqual(parseSlateArgs("theme"), { ok: true, kind: "theme-menu" });
-  // Theme selection moved into the `/theme` picker; arguments are invalid, not routed.
-  for (const args of [
-    "theme mocha", "theme mauve", "theme mocha mauve", "theme black-metal", "theme blackmetal",
-    "theme pantera", "theme latte quiet", "theme catppuccin-mocha-pink",
-    "theme mocha catppuccin-mocha-pink", "theme pink", "theme latte", "theme frappe rosewater",
-    "theme frappé maroon", "theme macchiato default", "theme mocha quiet", "theme latte blue",
-    "theme nope", "theme mocha mauve extra", "theme system", "theme default",
-  ]) {
-    assert.deepEqual(parseSlateArgs(args), { ok: false }, args);
-  }
-  assert.deepEqual(parseSlateArgs("flavor mocha"), { ok: false });
-  assert.deepEqual(parseSlateArgs("diff"), { ok: false });
-  // `/slate style` is gone; the picker is the only theme surface.
-  for (const args of ["style", "style sapphire", "style catppuccin-mocha-pink", "style quiet"]) {
-    assert.deepEqual(parseSlateArgs(args), { ok: false }, args);
-  }
-  assert.equal(slateArgumentCompletions("style"), null);
-  assert.equal(slateArgumentCompletions("theme p"), null);
-  assert.deepEqual(parseSlateArgs("bug nope"), { ok: false });
-  assert.deepEqual(parseSlateArgs("bug"), { ok: true, kind: "bug" });
-  assert.deepEqual(parseSlateArgs("width nope"), { ok: false });
-  assert.deepEqual(parseSlateArgs("nope"), { ok: false });
-  assert.deepEqual(parseSlateArgs("density compact extra"), { ok: false });
-  assert.deepEqual(
-    slateArgumentCompletions("den"),
-    [{ value: "density", label: "density" }, { value: "density comfortable", label: "density comfortable" }, { value: "density compact", label: "density compact" }],
-  );
-  assert.equal(slateArgumentCompletions("nope"), null);
-  assert.equal(withCurrent("Compact", true), "Compact (current)");
-  assert.equal(withoutCurrent("Compact (current)"), "Compact");
-  assert.equal(withoutCurrent("Sidebar width"), "Sidebar width");
-});
-
-test("sidebar rows pin the footer dock and give the rest to content", () => {
-  assert.deepEqual(sidebarRowSlots(0), { contentHeight: 0, dockHeight: 0 });
-  assert.deepEqual(sidebarRowSlots(4), { contentHeight: 0, dockHeight: 4 });
-  assert.deepEqual(sidebarRowSlots(5), { contentHeight: 1, dockHeight: 4 });
-  assert.deepEqual(sidebarRowSlots(20), { contentHeight: 16, dockHeight: 4 });
-  assert.equal(SIDEBAR_DOCK_LINES, 4);
-  assert.deepEqual(sidebarRowSlots(20, SIDEBAR_DOCK_LINES), { contentHeight: 16, dockHeight: 4 });
-});
 
 test("focused context resources lead with ctx and use lowercase mcp", () => {
   assert.equal(formatFocusedContextResources(null, false, 0), "ctx —%");
@@ -290,34 +182,6 @@ test("focused context resources lead with ctx and use lowercase mcp", () => {
   assert.equal(formatFocusedContextResources(10, true, 0), "ctx ~10%");
   assert.equal(formatFocusedContextResources(10, false, 1), "ctx 10% · 1 mcp");
   assert.equal(formatFocusedContextResources(10, false, 2), "ctx 10% · 2 mcp");
-});
-
-test("files widget stays compact and never exceeds five lines", () => {
-  assert.equal(FILES_WIDGET_MAX_LINES, 5);
-  assert.equal(filesWidgetDesiredHeight(0), 2);
-  assert.equal(filesWidgetDesiredHeight(1), 2);
-  assert.equal(filesWidgetDesiredHeight(4), 5);
-  assert.equal(filesWidgetDesiredHeight(12), 5);
-});
-
-test("sidebar content uses a compact summary and retains Preview", () => {
-  for (const height of [1, 2, 6, 20]) {
-    const slots = splitSidebarContent(height, 5);
-    assert.equal("reservedHeight" in slots, false);
-    assert.ok(slots.filesHeight <= FILES_WIDGET_MAX_LINES);
-    assert.ok(slots.summaryHeight >= 0 && slots.dividerHeight >= 0 && slots.peekHeight >= 0);
-    assert.equal(slots.summaryHeight + slots.dividerHeight + slots.peekHeight, height);
-    assert.ok(slots.peekHeight >= 1);
-  }
-  assert.deepEqual(splitSidebarContent(20, 5), {
-    summaryHeight: 11, filesHeight: 5, dividerHeight: 1, peekHeight: 8,
-  });
-  assert.deepEqual(splitSidebarContent(6, 5), {
-    summaryHeight: 4, filesHeight: 1, dividerHeight: 1, peekHeight: 1,
-  });
-  assert.deepEqual(splitSidebarContent(3, 5), {
-    summaryHeight: 1, filesHeight: 0, dividerHeight: 1, peekHeight: 1,
-  });
 });
 
 test("workspace pane leaves one row of padding above the image", () => {

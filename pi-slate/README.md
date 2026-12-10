@@ -44,14 +44,13 @@ Median of 3 runs per case, with a fixed seed. Apple M2 (8 GB) · macOS · Node.j
 
 ### Focused/Vertical Mode
 
-Run `/slate focused on` to hide the sidebar.
+In `/slate` → Layout → Sidebar, toggle between Shown and Hidden.
 
 ![Slate focused mode with the sidebar hidden](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-focused.png)
 
 ### Themes
 
-Open `/theme` to pick a theme and preview its palettes live.\
-Choose System default, Catppuccin (Latte, Frappé, Macchiato, or Mocha), Tokyo Night, or Black Metal.
+Open Theme from `/slate`, or run `/theme` directly. Choose System default, Catppuccin (Latte, Frappé, Macchiato, or Mocha), Tokyo Night, or Black Metal and preview its palettes live. The Style section lets you choose the header logo and working animation or color the composer border by effort.
 
 ![Slate theme picker previewing the Lavender palette for Catppuccin Mocha](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-theme-picker.png)
 
@@ -63,15 +62,13 @@ Choose System default, Catppuccin (Latte, Frappé, Macchiato, or Mocha), Tokyo N
 
 ### Working Indicator
 
-Run `/slate progress` to set the animation that shows while the model works.
+In Theme → Style → Working animation, choose Waves, DNA helix, Snake, or Cylon scanner.
 
 ![Slate working indicator animation](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-working.gif)
 
 ### Prompt Templates
 
-Run `/prompts` to find a prompt template and insert it into the composer.
-
-![Slate prompt template picker](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-prompts.png)
+Run `/prompts` to find a prompt template or `/skills` to find a skill by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ to scroll. ← returns to search. Enter inserts the prompt body or `/skill:<name>` without sending. In the preview, `o` opens the source file in its default app and `c` copies the body. Esc closes the picker without changing the draft.
 
 ### Claude Code Tool Style
 
@@ -94,9 +91,9 @@ Use the sidebar to view pi-subagents conversations. Enable `editor` and `sidebar
 
 ### Shortcuts
 
-Open `/shortcuts` to assign keys to Slate actions.
+Open Shortcuts from `/slate`, or run `/shortcuts` directly to assign keys to Slate actions. Saved keys take effect after the panel closes and Pi reloads.
 
-![Slate shortcuts panel with F8 assigned to Toggle sidebar](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-shortcuts.png)
+![Slate shortcuts panel with F8 assigned to Sidebar](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-shortcuts.png)
 
 ## Composer Keys
 
@@ -117,23 +114,18 @@ Change or remove these keys in `/shortcuts`, or add one to clear the prompt.
 
 | Command | What it does |
 | --- | --- |
-| `/slate` | Open Slate's settings menu. |
-| `/slate surfaces [set <names...>\|full\|none]` | With no arguments, show saved and active [surfaces](#independent-surfaces). Use `set` with space-separated names, `full` for all, or `none` for none. Changes require `/reload`. |
-| `/slate focused [on\|off]` | Hide the sidebar with `on`, restore it with `off`, or toggle with no argument. |
-| `/slate pid [on\|off]` | Show or hide the PID on the composer. With no argument, toggle it. Off by default; hidden when the composer is too narrow. |
-| `/slate effort-border [on\|off]` | Use Pi's thinking-level and bash-mode colors for the Slate composer frame. With no argument, toggle it. Off by default. |
-| `/slate progress [waves\|dna-helix\|snake\|cylon-scanner]` | Set the working animation, or open the picker with no argument. Default: `waves`. |
-| `/slate width [default\|narrow\|medium\|wide\|<percent>]` | Set sidebar width and leave focused mode, or open the picker with no argument. Default: 20%, capped at 40 columns. Narrow uses the minimum; medium is 30%, wide is 40%. Custom widths accept `0`–`80`, with or without `%`; `0` means narrow. |
-| `/slate message-length [default\|all\|<count>]` | Set the visible chat window with the `transcript` surface enabled, or open the picker with no argument. Default: 100 messages. Accepts `1`–`2000`, or `all` (`unlimited`) to remove the limit. |
-| `/slate density [comfortable\|compact]` | Set composer spacing, or open the picker with no argument. |
-| `/slate footer [standard\|minimal]` | Set composer details, or open the picker with no argument. `minimal` hides the model and thinking level; this does not change ownership of the `footer` surface. |
-| `/logo [original\|minimal]` | Set the stock or white monochrome header mark. With no argument, toggle between them. |
-| `/theme` or `/slate theme` | Open the [theme picker](#themes) to preview and save a theme and palette. `/theme slate` is also accepted. |
-| `/shortcuts` | Open the [shortcuts panel](#shortcuts). Also available under **Shortcuts** in the `/slate` menu. |
+| `/slate`, `/slate settings` | Open Slate settings. Outside the TUI, print the diagnostics report. |
+| `/theme` | Open the [Theme page](#themes) directly. `/theme slate` is also accepted. |
+| `/shortcuts` | Open the [Shortcuts page](#shortcuts) directly. |
 | `/prompts` | Search and insert a prompt template. Available only with the `editor` surface enabled. |
-| `/slate diagnostics` | Show which features are active or using fallbacks, with next steps. |
-| `/slate bug` | Open the GitHub issue tracker. |
+| `/skills` | Search skills and insert a skill command. Available only with the `editor` surface enabled. |
 | `/exit` | Quit Pi, like `/quit`. |
+
+Type to filter settings. Use ↑/↓ to move, Enter to toggle, or Enter/→ to open a choice or page. For choices, ↑/↓ previews, Enter saves, and ← or Esc restores the previous value.
+
+- **Layout**: Show or hide the sidebar, adjust its width, change spacing or composer details, show the process ID, and set the visible message history. The default sidebar width is 20%, capped at 40 columns; Narrow uses the minimum, Medium is 30%, and Wide is 40%. Custom widths accept 0–80%. Message history defaults to 100 and accepts 1–2000 or All when the transcript surface is enabled.
+- **Surfaces**: Turn individual surfaces on or off. Slate offers to reload when you close settings after making changes.
+- **Help**: Open Diagnostics or Report a bug.
 
 ## Independent Surfaces
 
@@ -154,7 +146,7 @@ Changes are saved and require `/reload`; appearance settings stay live. A fresh 
 
 - Use Pi 1.4.0 or later. GitHub callouts require Pi 1.5 or later.
 - If a Slate feature is not available, Slate leaves the Pi interface unchanged for that feature.
-- Run `/slate diagnostics` to see which features are active and why others are not available.
+- Open `/slate` → Help → Diagnostics to see which features are active and why others are not available.
 - Run `/reload` to try again after a failure.
 
 ## License
