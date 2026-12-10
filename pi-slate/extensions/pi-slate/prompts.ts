@@ -83,6 +83,7 @@ const displayText = (text: string) => stripVTControlCharacters(text)
   .replace(/\r\n?/gu, "\n").replace(/\t/gu, "  ").replace(/\p{Cc}/gu, char => char === "\n" ? char : "");
 const oneLine = (text: string) => displayText(text).replace(/\s+/gu, " ").trim();
 const promptLabel = (prompt: Prompt) => oneLine(prompt.name ?? "") || oneLine(prompt.id);
+const centeredTitle = (columns: number) => " ".repeat(Math.max(0, Math.floor((columns - "Prompts".length) / 2))) + "Prompts";
 
 function renderDetails(th: Theme, prompt: Prompt, columns: number, rows: number): string[] {
   const lines = [th.style(promptLabel(prompt), { fg: "accent", bold: true })];
@@ -113,6 +114,7 @@ const openPromptsOverlay =
   async (ctx: ExtensionContext): Promise<PromptChoice | undefined> => {
     return await ctx.ui.custom<PromptChoice | undefined>(
       (tui, theme, keybindings, done) => {
+        // Pi supplies the live theme proxy, including the palette selected by Slate.
         const search = new Input({ prompt: "" });
         const controls = selectionKeys(keybindings);
         const confirm = keybindings.getKeys("tui.select.confirm").map(shortcutLabel).join("/") || "—";
@@ -123,7 +125,6 @@ const openPromptsOverlay =
         let focused = false;
         let previewFocused = false;
         let scroll = 0;
-        let page = 1;
         let maxScroll = 0;
         let wrapped: { prompt: Prompt; columns: number; lines: string[] } | undefined;
         const focusPreview = (value: boolean) => {
@@ -142,15 +143,12 @@ const openPromptsOverlay =
         const openPreview = panelAction("→", "Preview", 1, data => matchesKey(data, "right"), () => focusPreview(true));
         const backToSearch = panelAction("←", "Search", 1, data => matchesKey(data, "left"), () => focusPreview(false));
         const scrollLines = { ...moveAction(controls, 0, scrollBy, true), label: "Scroll" };
-        const scrollPages = { ...panelAction("PgUp/PgDn", "Page", 3,
-          data => matchesKey(data, "pageUp") || matchesKey(data, "pageDown"),
-          data => scrollBy(matchesKey(data, "pageUp") ? -page : page), true), optional: true };
         // Unlike settings pickers, Space belongs to the search box by default.
         const insert = panelAction(confirm, "Insert", 2, data => keybindings.matches(data, "tui.select.confirm"), () => choose("insert"));
         const open = panelAction("o", "Open", 3, data => matchesKey(data, "o"), () => choose("open"));
         const copy = panelAction("c", "Copy", 4, data => matchesKey(data, "c"), () => choose("copy"));
         const previewActions = [insert, open, copy];
-        const previewNavigation = [close, backToSearch, scrollLines, scrollPages];
+        const previewNavigation = [close, backToSearch, scrollLines];
         const actions = () => previewFocused ? [...previewNavigation, ...previewActions]
           : [close, move, ...(matches[selected] ? [openPreview, insert] : [])];
         const preview = (prompt: Prompt, columns: number, rows: number) => {
@@ -159,14 +157,18 @@ const openPromptsOverlay =
             wrapped = { prompt, columns, lines: body.trim() ? wrapTextWithAnsi(body, Math.max(1, columns)) : ["Empty template"] };
           }
           const { lines } = wrapped;
-          const showActions = rows >= 2;
-          const showHeading = rows >= 3;
-          page = rows - Number(showActions) - Number(showHeading);
+          const showHeading = rows >= 2;
+          const showActions = rows >= 3;
+          const page = rows - Number(showActions) - Number(showHeading);
           maxScroll = Math.max(0, lines.length - page);
           scrollBy(0);
-          const title = `Preview ${scroll + 1}–${Math.min(scroll + page, lines.length)}/${lines.length}`;
+          const range = `${scroll + 1}–${Math.min(scroll + page, lines.length)}/${lines.length}`;
+          const rangeWidth = columns >= range.length + 7 ? range.length : 0;
+          const name = fit(promptLabel(prompt), columns - (rangeWidth ? rangeWidth + 2 : 0));
+          const nameCell = theme.style(name, { fg: "text", bg: "selectedBg", bold: true });
+          const rangeCell = rangeWidth ? theme.style(`  ${range}`, { fg: "muted", bg: "selectedBg" }) : "";
           const body = lines.slice(scroll, scroll + page).map(line => theme.fg("text", line));
-          const header = theme.style(fit(title, columns), { fg: "text", bg: "selectedBg", bold: true });
+          const header = nameCell + rangeCell;
           const buttons = footerHints(theme, previewActions, columns);
           return compactPicker([...(showHeading ? [header] : []), ...compactPicker(body, columns, page),
             ...(showActions ? [buttons] : [])], columns, rows);
@@ -194,7 +196,7 @@ const openPromptsOverlay =
               return [...preview(prompt, width, height - footer.length), ...compactPicker(footer, width, footer.length)];
             }
             return compactPicker(priorityLines([
-              { text: theme.bold("Prompts"), priority: 1 },
+              { text: theme.bold(centeredTitle(width)), priority: 1 },
               { text: searchLine(width), priority: 5 },
               { text: prompt ? row(width, selected) : empty, priority: 4 },
               { text: footerHints(theme, hints, width), priority: 3 },
@@ -205,7 +207,7 @@ const openPromptsOverlay =
             index => prompt ? row(columns, index) : empty)];
           const detail = (columns: number, rows: number) => !prompt ? compactPicker([theme.fg("muted", "Try another search.")], columns, rows)
             : previewFocused ? preview(prompt, columns, rows) : renderDetails(theme, prompt, columns, rows);
-          return framedPicker(theme, width, "Prompts", pickerBody(theme, width, inner, bodyHeight, list, detail),
+          return framedPicker(theme, width, centeredTitle(inner), pickerBody(theme, width, inner, bodyHeight, list, detail),
             ["", footerHints(theme, hints, inner), ""]);
         };
 

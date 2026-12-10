@@ -69,7 +69,7 @@ Run `/slate progress` to set the animation that shows while the model works.
 
 ### Prompt Templates
 
-Run `/prompts` to find a prompt template by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ or Page Up/Page Down to scroll. ← returns to search. Enter inserts without sending. In the preview, `o` opens the source file in its default app and `c` copies the prompt body. Esc closes the picker without changing the draft.
+Run `/prompts` to find a prompt template by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ to scroll. ← returns to search. Enter inserts without sending. In the preview, `o` opens the source file in its default app and `c` copies the prompt body. Esc closes the picker without changing the draft.
 
 ### Claude Code Tool Style
 
