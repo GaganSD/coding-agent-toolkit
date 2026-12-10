@@ -195,7 +195,8 @@ export function messageLengthMessage(value: number | "all" | undefined): string 
   return `Message length set to ${value}`;
 }
 
-export const SLATE_ISSUES_URL = "https://github.com/GaganSD/coding-agent-toolkit/issues";
+export const SLATE_REPO_URL = "https://github.com/GaganSD/coding-agent-toolkit";
+export const SLATE_ISSUES_URL = `${SLATE_REPO_URL}/issues`;
 export const SLATE_VERSION = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 ).version as string;

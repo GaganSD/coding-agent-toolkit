@@ -125,7 +125,7 @@ Type to filter settings. Use ↑/↓ to move, Enter to toggle, or Enter/→ to o
 
 - **Layout**: Show or hide the sidebar, adjust its width, change **Message Spacing** or composer details, show the process ID, and set the visible message history. The default sidebar width is 20%, capped at 40 columns; Narrow uses the minimum, Medium is 30%, and Wide is 40%. Custom widths accept 0–80%. **Sidebar styling** defaults to stacked speed and cache sections; Compact shows them side by side when they fit. Message history defaults to 100 and accepts 1–2000 or All when the transcript surface is enabled.
 - **Surfaces**: Turn individual surfaces on or off. Slate offers to reload when you close settings after making changes.
-- **Help**: Open Diagnostics or follow the GitHub issue link under Report a bug.
+- **Help**: Open Diagnostics or open the GitHub repo or issues from Report a bug.
 
 ## Independent Surfaces
 

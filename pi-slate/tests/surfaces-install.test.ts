@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { ExtensionRunner, SessionManager, VERSION, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionEvent, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Editor, matchesKey, ScrollView, Text, TuiAltScreen, visibleWidth, type Component, type EditorTheme, type KeyId, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import piSlate from "../extensions/pi-slate/index.ts";
-import { SLATE_ISSUES_URL } from "../extensions/pi-slate/layout.ts";
+import { SLATE_ISSUES_URL, SLATE_REPO_URL } from "../extensions/pi-slate/layout.ts";
 import type { SettingsRow } from "../extensions/pi-slate/settings-panel.ts";
 import { ComposerEditor } from "../extensions/pi-slate/composer.ts";
 import { Sidebar, type SidebarActions } from "../extensions/pi-slate/sidebar.ts";
@@ -962,16 +962,17 @@ test("Slate settings sections list labels alphabetically", async t => {
   await f.commands.get("slate")!.handler("", f.ctx);
 });
 
-test("the bug report URL stays clickable across wrapped detail lines", async t => {
+test("the bug report shows clickable Repo and Issues links", async t => {
   const f = await fixture(t, JSON.stringify({ surfaces: [] }));
   driveShortcuts(t, f, panel => {
     sendShortcut(panel, "report a bug");
-    const open = "\x1b]8;;" + SLATE_ISSUES_URL + "\x1b\\", close = "\x1b]8;;\x1b\\";
+    const link = (url: string, text: string) => "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\";
     for (const width of [40, 88]) {
-      const lines = panel.render(width).filter(line => line.includes(open));
-      assert(lines.length > 0, "expected OSC 8 issue link");
-      assert(lines.every(line => visibleWidth(line) <= width && line.includes(close)));
-      assert.equal(lines.map(line => line.split(open)[1]!.split(close)[0]).join(""), SLATE_ISSUES_URL);
+      const lines = panel.render(width);
+      assert(lines.every(line => visibleWidth(line) <= width));
+      assert.match(unstyled(lines.join(" ")).replace(/[│\s]+/g, " "), /Something not working or feature request\? Open an issue on GitHub!/);
+      const row = lines.find(line => line.includes(link(SLATE_REPO_URL, "Repo")));
+      assert(row?.includes(link(SLATE_REPO_URL, "Repo") + " · " + link(SLATE_ISSUES_URL, "Issues")), "Repo · Issues on one line");
     }
     sendShortcut(panel, shortcutEsc);
   });

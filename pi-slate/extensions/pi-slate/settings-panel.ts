@@ -6,7 +6,7 @@ import { slateThemeChoices, themeTitle, type ThemeStyles } from "./theme-selecto
 import { piLogoLines, piMinimalLogoLines } from "./header.ts";
 import { progressFrame } from "./working-wave.ts";
 import { slateTheme } from "./themes.ts";
-import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT, SLATE_ISSUES_URL } from "./layout.ts";
+import { parseSidebarWidthArg, SIDEBAR_PERCENT_DEFAULT, SLATE_ISSUES_URL, SLATE_REPO_URL } from "./layout.ts";
 import type { SidebarStyle, Surface } from "./surfaces.ts";
 
 /** `part` is what the row changes; the other fields are the saved layout the sketch starts from. */
@@ -98,7 +98,7 @@ export class SettingsPanel implements Component {
       ...rows,
       { section: "Help", label: "Diagnostics", detail: "Show active features, fallbacks and next steps.", page: true,
         open: () => { this.page = { component: this.diagnostics(back) }; } },
-      { section: "Help", label: "Report a bug", detail: `Open the GitHub issue tracker.\n${hyperlink(SLATE_ISSUES_URL, SLATE_ISSUES_URL)}`, open: options.reportBug },
+      { section: "Help", label: "Report a bug", detail: `Something not working or feature request? Open an issue on GitHub!\n${hyperlink("Repo", SLATE_REPO_URL)} · ${hyperlink("Issues", SLATE_ISSUES_URL)}`, open: options.reportBug },
     ];
   }
 
