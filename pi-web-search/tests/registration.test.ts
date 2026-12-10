@@ -23,6 +23,7 @@ test("host version gate rejects older and malformed versions, without fallback",
 interface RegisteredTool {
 	exposure?: string;
 	name: string;
+	reachesTools?: (input: Record<string, unknown>) => string[] | "all";
 	outputSchema?: TSchema;
 	namespace?: { name: string; description?: string };
 	annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
@@ -66,7 +67,7 @@ async function loadExtension(
 	const messages: Registration["messages"] = [];
 	const pi = {
 		on: () => () => {},
-		registerMcpServer: () => {},
+		registerMcpServer: (name: string) => assert.fail(`Unexpected MCP server registration: ${name}`),
 		sendMessage: (message: Registration["messages"][number]) => messages.push(message),
 		registerTool: (tool: RegisteredTool) => {
 			tools.push(tool);
@@ -111,6 +112,13 @@ test("all tools declare the modern Pi data and permission contracts", async () =
 			});
 		}
 	});
+});
+
+test("Parallel stays behind search when selected and keyed", async () => {
+	await loadExtension(JSON.stringify({ web: { provider: "parallel", fallback: [] } }), ({ tools }) => {
+		assert.deepEqual(tools.map(({ name }) => name), ["search"]);
+		assert.equal(tools[0].reachesTools, undefined);
+	}, { parallel: { type: "api_key", key: "stored-key" } });
 });
 
 test("the /web-search command reports presence without keys", async () => {
