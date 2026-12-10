@@ -5,7 +5,7 @@ import { visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { loadThemeFromPath, SYSTEM_THEME_NAME } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { ComposerEditor, type ComposerSource } from "../extensions/pi-slate/composer.ts";
-import { dashboardColumnWidth, formatCompactTokenCount, parseSlateArgs } from "../extensions/pi-slate/layout.ts";
+import { dashboardColumnWidth, formatCompactTokenCount } from "../extensions/pi-slate/layout.ts";
 import { SLATE_NATIVE_THEME, SLATE_THEME } from "../extensions/pi-slate/install-defaults.ts";
 import { sessionSidebarSlots, sidebarCost } from "../extensions/pi-slate/sidebar-layout.ts";
 import { Sidebar } from "../extensions/pi-slate/sidebar.ts";
@@ -28,16 +28,6 @@ test("bundled default Tokyo Night loads with the native validator and restrained
   assert.notEqual(theme.getBgAnsi("customMessageBg"), theme.getBgAnsi("userMessageBg"));
 });
 
-test("theme selection belongs to the picker: /slate theme and /slate style take no arguments", () => {
-  assert.deepEqual(parseSlateArgs("theme"), { ok: true, kind: "theme-menu" });
-  for (const args of ["theme default", "theme tokyo-night", "theme tokyonight", "theme black-metal",
-    "theme mocha default", "theme mocha mauve", "theme latte", "theme tokyo-night extra"]) {
-    assert.deepEqual(parseSlateArgs(args), { ok: false }, args);
-  }
-  for (const args of ["style", "style default", "style mauve"]) {
-    assert.deepEqual(parseSlateArgs(args), { ok: false }, args);
-  }
-});
 
 test("compact viewport hides the rail without changing stored width or focus", () => {
   assert.equal(dashboardColumnWidth(140, 40), 28);

@@ -30,7 +30,7 @@ import { installRead } from "./read.ts";
 import { installToolStyle } from "./tool-style.ts";
 import { ToolGroups } from "./tool-groups.ts";
 import { GitBranchPoller } from "./git-branch.ts";
-import { formatSurfaces, has, parseSurfaceConfig, type SurfaceConfig } from "./surfaces.ts";
+import { has, parseSurfaceConfig, SURFACES, type SurfaceConfig } from "./surfaces.ts";
 import { Sidebar } from "./sidebar.ts";
 import { commandResources, parseSidebarFolds, sidebarMessageCounts, sidebarText, sidebarUsage, SidebarMcpFiles, SidebarSkills, type SidebarFolds, type SidebarResources } from "./sidebar-data.ts";
 import { inspectSidebarText } from "./sidebar-inspector.ts";
@@ -54,28 +54,19 @@ import {
   type LogoStyle,
   formatFocusedContextResources,
   formatFocusedContextTokens,
-  logoArgumentCompletions,
-  LOGO_USAGE,
   modelStatusLabel,
   parseMessageLength,
-  parseLogoArgs,
   parseMessageLengthArg,
   parseSidebarPercent,
   parseSidebarWidthArg,
-  parseSlateArgs,
   resolveMessageLength,
   messageLengthMessage,
-  slateArgumentCompletions,
-  SLATE_USAGE,
   SLATE_VERSION,
+  SIDEBAR_PERCENT_DEFAULT,
   SIDEBAR_PERCENT_MEDIUM,
   SIDEBAR_PERCENT_NARROW,
   SIDEBAR_PERCENT_WIDE,
   MESSAGE_LENGTH_DEFAULT,
-  MESSAGE_LENGTH_LONG,
-  MESSAGE_LENGTH_SHORT,
-  withCurrent,
-  withoutCurrent,
   type ModelDisplay,
   SLATE_ISSUES_URL,
 } from "./layout.ts";
@@ -85,11 +76,16 @@ import { ChatSurface, findChatContainer, layoutRootOf } from "./chat-surface.ts"
 import { persistTheme, SLATE_NATIVE_THEME } from "./install-defaults.ts";
 import { slateTheme } from "./themes.ts";
 import { ensureUserTheme, installUserThemes } from "./user-theme.ts";
-import { selectSlateTheme } from "./theme-selector.ts";
+import { selectSlateTheme, themeInteraction } from "./theme-selector.ts";
 import { classifyKey, effectiveShortcutKeys, isComposerAction, loadShortcutKeys, loadShortcuts, mergeShortcuts, SHORTCUT_ACTIONS, shortcutKey, shortcutLabel, shortcutStatus, type ShortcutActionId, type SlateShortcuts } from "./shortcuts.ts";
-import { openShortcutsPanel } from "./shortcuts-panel.ts";
+import { openShortcutsPanel, ShortcutsPanel } from "./shortcuts-panel.ts";
+import { valueSetting } from "./panel-focus.ts";
+import { PICKER_OVERLAY } from "./picker-frame.ts";
+import { SettingsPanel, SURFACES_SECTION, type SettingsRow } from "./settings-panel.ts";
 import { createCalloutPalette, decorateCallouts } from "./callouts.ts";
 
+const SLATE_USAGE = "Usage: /slate [settings]";
+const ON_OFF = [[true, "On"], [false, "Off"]] as const;
 const PROGRESS_LABELS: Record<ProgressStyle, string> = {
   waves: "Waves",
   "dna-helix": "DNA helix",
@@ -877,10 +873,13 @@ export default function piSlate(pi: ExtensionAPI): void {
     requestRender = () => {};
   });
 
-  const apply = (patch: Partial<SlateConfig>, message: string, ctx: ExtensionContext): void => {
+  const apply = (patch: Partial<SlateConfig>, message: string, ctx: ExtensionContext, preview = false): boolean => {
     try {
-      const warning = saveConfig(patch);
-      if (warning) { ctx.ui.notify(warning, "warning"); return; }
+      if (preview) config = { ...config, ...patch };
+      else {
+        const warning = saveConfig(patch);
+        if (warning) { ctx.ui.notify(warning, "warning"); return false; }
+      }
       setProgressStyle(config.progress ?? "waves");
       if (owns("sidebar")) {
         sidebar.setPreferredWidth(config.sidebarPercent);
@@ -890,41 +889,13 @@ export default function piSlate(pi: ExtensionAPI): void {
       activeEditor?.setPaddingX(composerPaddingX(config.density));
       syncVisibleMessages();
       requestRender(true);
-      ctx.ui.notify(message, "info");
+      if (!preview) ctx.ui.notify(message, "info");
+      return true;
     } catch (error) {
       const messageText = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(`Could not save Slate settings: ${messageText}`, "error");
+      return false;
     }
-  };
-
-  const pickProgress = async (ctx: ExtensionContext): Promise<ProgressStyle | undefined> => {
-    const value = await ctx.ui.select("Progress indicator", PROGRESS_STYLES.map((s) =>
-      withCurrent(PROGRESS_LABELS[s], (config.progress ?? "waves") === s)));
-    if (!value) return undefined;
-    const key = withoutCurrent(value);
-    return PROGRESS_STYLES.find((s) => PROGRESS_LABELS[s] === key);
-  };
-
-  const pickDensity = async (ctx: ExtensionContext): Promise<SlateConfig["density"] | undefined> => {
-    const value = await ctx.ui.select("Density", [
-      withCurrent("Comfortable", config.density === "comfortable"),
-      withCurrent("Compact", config.density === "compact"),
-    ]);
-    const key = value ? withoutCurrent(value) : undefined;
-    if (key === "Comfortable") return "comfortable";
-    if (key === "Compact") return "compact";
-    return undefined;
-  };
-
-  const pickFooter = async (ctx: ExtensionContext): Promise<SlateConfig["composerMetadata"] | undefined> => {
-    const value = await ctx.ui.select("Composer metadata", [
-      withCurrent("Standard", config.composerMetadata === "standard"),
-      withCurrent("Minimal", config.composerMetadata === "minimal"),
-    ]);
-    const key = value ? withoutCurrent(value) : undefined;
-    if (key === "Standard") return "standard";
-    if (key === "Minimal") return "minimal";
-    return undefined;
   };
 
   const applyNamedTheme = (ctx: ExtensionContext, name: string): boolean => {
@@ -942,86 +913,6 @@ export default function piSlate(pi: ExtensionAPI): void {
     return true;
   };
 
-  const pickTheme = (ctx: ExtensionContext): Promise<void> => selectSlateTheme(ctx, name => applyNamedTheme(ctx, name));
-
-  const pickWidth = async (ctx: ExtensionContext): Promise<{ picked: true; width?: number } | undefined> => {
-    const percent = sidebar.preferredWidth ?? config.sidebarPercent;
-    const defaultLabel = "Default (20%, up to 40 columns)";
-    const narrowLabel = "Narrow (minimum)";
-    const mediumLabel = "Medium (30%)";
-    const wideLabel = "Wide (40%)";
-    const customLabel = percent !== undefined
-      && percent !== SIDEBAR_PERCENT_NARROW
-      && percent !== SIDEBAR_PERCENT_MEDIUM
-      && percent !== SIDEBAR_PERCENT_WIDE
-      ? `Custom (${percent}%)`
-      : "Custom…";
-    const choice = await ctx.ui.select("Sidebar width", [
-      withCurrent(defaultLabel, percent === undefined),
-      withCurrent(narrowLabel, percent === SIDEBAR_PERCENT_NARROW),
-      withCurrent(mediumLabel, percent === SIDEBAR_PERCENT_MEDIUM),
-      withCurrent(wideLabel, percent === SIDEBAR_PERCENT_WIDE),
-      withCurrent(customLabel, customLabel.startsWith("Custom (")),
-    ]);
-    if (!choice) return undefined;
-    const key = withoutCurrent(choice);
-    if (key === defaultLabel) return { picked: true };
-    if (key === narrowLabel) return { picked: true, width: SIDEBAR_PERCENT_NARROW };
-    if (key === mediumLabel) return { picked: true, width: SIDEBAR_PERCENT_MEDIUM };
-    if (key === wideLabel) return { picked: true, width: SIDEBAR_PERCENT_WIDE };
-    if (key !== customLabel) return undefined;
-    const typed = await ctx.ui.input(
-      "Sidebar percent",
-      percent !== undefined && percent > 0 ? String(percent) : "30",
-    );
-    if (!typed) return undefined;
-    const parsed = parseSidebarWidthArg(typed);
-    if (!parsed.ok || parsed.percent === undefined) {
-      ctx.ui.notify(SLATE_USAGE, "error");
-      return undefined;
-    }
-    return { picked: true, width: parsed.percent };
-  };
-
-  const pickMessageLength = async (ctx: ExtensionContext): Promise<{ picked: true; value?: number | "all" } | undefined> => {
-    const current = config.messageLength;
-    const defaultLabel = `Default (${MESSAGE_LENGTH_DEFAULT})`;
-    const shortLabel = String(MESSAGE_LENGTH_SHORT);
-    const longLabel = String(MESSAGE_LENGTH_LONG);
-    const allLabel = "All";
-    const customLabel = typeof current === "number"
-      && current !== MESSAGE_LENGTH_DEFAULT
-      && current !== MESSAGE_LENGTH_SHORT
-      && current !== MESSAGE_LENGTH_LONG
-      ? `Custom (${current})`
-      : "Custom…";
-    const choice = await ctx.ui.select("Message length", [
-      withCurrent(defaultLabel, current === undefined || current === MESSAGE_LENGTH_DEFAULT),
-      withCurrent(shortLabel, current === MESSAGE_LENGTH_SHORT),
-      withCurrent(longLabel, current === MESSAGE_LENGTH_LONG),
-      withCurrent(allLabel, current === "all"),
-      withCurrent(customLabel, customLabel.startsWith("Custom (")),
-    ]);
-    if (!choice) return undefined;
-    const key = withoutCurrent(choice);
-    if (key === defaultLabel) return { picked: true };
-    if (key === shortLabel) return { picked: true, value: MESSAGE_LENGTH_SHORT };
-    if (key === longLabel) return { picked: true, value: MESSAGE_LENGTH_LONG };
-    if (key === allLabel) return { picked: true, value: "all" };
-    if (key !== customLabel) return undefined;
-    const typed = await ctx.ui.input(
-      "Visible messages",
-      typeof current === "number" ? String(current) : String(MESSAGE_LENGTH_DEFAULT),
-    );
-    if (!typed) return undefined;
-    const parsed = parseMessageLengthArg(typed);
-    if (!parsed.ok) {
-      ctx.ui.notify(SLATE_USAGE, "error");
-      return undefined;
-    }
-    return { picked: true, value: parsed.value };
-  };
-
   /** Open a file or URL with the platform opener; false on a non-zero exit or a failed launch. */
   const openExternal = async (target: string): Promise<boolean> => {
     const { command, args } = openExternalArgs(target);
@@ -1037,39 +928,44 @@ export default function piSlate(pi: ExtensionAPI): void {
     ctx.ui.notify(`Open ${SLATE_ISSUES_URL}`, "error");
   };
 
-  const applyFocused = (ctx: ExtensionContext, value?: boolean): void => {
-    const on = value ?? !config.focused;
+  const applyFocused = (ctx: ExtensionContext, on = !config.focused) =>
     apply({ focused: on }, on ? "Focused mode on" : "Focused mode off", ctx);
-  };
-
-  const applyPid = (ctx: ExtensionContext, on = !config.showPid): void => {
+  const applyPid = (ctx: ExtensionContext, on = !config.showPid) =>
     apply({ showPid: on }, on ? "PID display on" : "PID display off", ctx);
-  };
-  const applyEffortBorder = (ctx: ExtensionContext, on = !config.effortBorderColor): void => {
-    apply({ effortBorderColor: on }, on ? "Effort border color on" : "Effort border color off", ctx);
-  };
-  const applyDensity = (ctx: ExtensionContext, density: SlateConfig["density"] = config.density === "compact" ? "comfortable" : "compact"): void => {
-    apply({ density }, `Density set to ${density}`, ctx);
-  };
-  const applyFooter = (ctx: ExtensionContext, footer: SlateConfig["composerMetadata"] = config.composerMetadata === "minimal" ? "standard" : "minimal"): void => {
-    apply({ composerMetadata: footer }, `Composer metadata set to ${footer}`, ctx);
-  };
+  const applyEffortBorder = (ctx: ExtensionContext, on = !config.effortBorderColor, preview = false) =>
+    apply({ effortBorderColor: on }, on ? "Effort border color on" : "Effort border color off", ctx, preview);
+  const applyDensity = (ctx: ExtensionContext, density: SlateConfig["density"] = config.density === "compact" ? "comfortable" : "compact", preview = false) =>
+    apply({ density }, `Density set to ${density}`, ctx, preview);
+  const applyFooter = (ctx: ExtensionContext, footer: SlateConfig["composerMetadata"] = config.composerMetadata === "minimal" ? "standard" : "minimal", preview = false) =>
+    apply({ composerMetadata: footer }, `Composer metadata set to ${footer}`, ctx, preview);
+
+  const styleSettings = (ctx: ExtensionContext) => [
+    valueSetting("Logo", "The mark in the header.", [["original", "Original"], ["minimal", "Minimal"]] as const,
+      () => config.logo ?? "minimal", (logo, preview) => apply({ logo }, `Header logo set to ${logo}`, ctx, preview)),
+    valueSetting("Working animation", "Shown while Pi is working.", PROGRESS_STYLES.map(style => [style, PROGRESS_LABELS[style]] as const),
+      () => config.progress ?? "waves", (progress, preview) => preview || apply({ progress }, `Progress indicator set to ${PROGRESS_LABELS[progress]}`, ctx)),
+    valueSetting("Effort border", "Colors the composer border by effort.", ON_OFF,
+      () => config.effortBorderColor === true, (on, preview) => applyEffortBorder(ctx, on, preview)),
+  ];
+  const pickTheme = (ctx: ExtensionContext) => selectSlateTheme(ctx, name => applyNamedTheme(ctx, name), styleSettings(ctx));
+
   const shortcutHandlers = {
     sidebar: applyFocused, theme: pickTheme, pid: applyPid, "effort-border": applyEffortBorder, density: applyDensity, footer: applyFooter,
   };
   for (const { id, label } of SHORTCUT_ACTIONS) {
     if (id === "prompts" || id === "skills" || isComposerAction(id)) continue;
     const key = configuredShortcut(id);
-    if (key) pi.registerShortcut(key, { description: label, handler: shortcutHandlers[id as keyof typeof shortcutHandlers] });
+    if (key) pi.registerShortcut(key, { description: label, handler: async ctx => { await shortcutHandlers[id as keyof typeof shortcutHandlers](ctx); } });
   }
 
-  const pickShortcuts = async (ctx: ExtensionCommandContext): Promise<void> => {
-    const owner = sessionEpoch, initial = loadConfig(configPath).config.shortcuts;
+  const withSettingsReload = async (ctx: ExtensionCommandContext,
+    open: (save: Parameters<typeof openShortcutsPanel>[3], signal: AbortSignal) => Promise<boolean>): Promise<void> => {
+    const owner = sessionEpoch;
     const panel = new AbortController();
     openShortcutPanels.add(panel);
-    let saved: boolean;
+    let reload: boolean;
     try {
-      saved = await openShortcutsPanel(ctx, initial, { ownsEditor: owns("editor") }, (previous, next, recorded) => {
+      reload = await open((previous, next, recorded) => {
         if (owner !== sessionEpoch) return "The session changed. Reopen /shortcuts.";
         try {
           return saveConfig(raw => {
@@ -1084,7 +980,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       openShortcutPanels.delete(panel);
       if (!openShortcutPanels.size) wakeShortcutReload();
     }
-    if (!saved || owner !== sessionEpoch) return;
+    if (!reload || owner !== sessionEpoch) return;
     if (pendingShortcutReload) return pendingShortcutReload;
     const pending = pendingShortcutReload = (async () => {
       await ctx.waitForIdle();
@@ -1098,7 +994,8 @@ export default function piSlate(pi: ExtensionAPI): void {
   };
   pi.registerCommand("shortcuts", {
     description: "Assign keyboard shortcuts to Slate actions",
-    handler: async (_args, ctx) => pickShortcuts(ctx),
+    handler: async (_args, ctx) => withSettingsReload(ctx, (save, signal) =>
+      openShortcutsPanel(ctx, loadConfig(configPath).config.shortcuts, { ownsEditor: owns("editor") }, save, signal)),
   });
 
   // Pi 1.4 has no built-in /theme command; core theme selection lives in /settings.
@@ -1110,138 +1007,97 @@ export default function piSlate(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerCommand("logo", {
-    description: "Toggle the header logo, or set original/minimal",
-    getArgumentCompletions: logoArgumentCompletions,
-    handler: async (args, ctx) => {
-      const parsed = parseLogoArgs(args);
-      if (!parsed.ok) {
-        ctx.ui.notify(LOGO_USAGE, "error");
-        return;
-      }
-      const logo = parsed.value ?? ((config.logo ?? "minimal") === "minimal" ? "original" : "minimal");
-      apply({ logo }, logo === "minimal" ? "Header logo set to minimal (classic white Pi)" : "Header logo set to original", ctx);
-    },
-  });
+  const report = () => diagnostics.report(SLATE_VERSION, VERSION, selected);
+
+  const settingsRows = (ctx: ExtensionContext): SettingsRow[] => {
+    const layout = (setting: ReturnType<typeof valueSetting>, aliases: string, preview?: SettingsRow["preview"]): SettingsRow =>
+      ({ ...setting, section: "Layout", aliases, setting, preview });
+    const sidebarShown = () => !config.focused;
+    const pidShown = () => config.showPid === true;
+    // Every sketch starts from the saved layout; the row's own part overrides it.
+    const saved = () => ({ sidebarPercent: config.sidebarPercent ?? SIDEBAR_PERCENT_DEFAULT, sidebar: sidebarShown(),
+      comfortable: config.density === "comfortable", details: config.composerMetadata !== "minimal", pid: pidShown() });
+    return [
+      layout(valueSetting("Sidebar", "Shows or hides the sidebar.", [[true, "Shown"], [false, "Hidden"]] as const,
+        sidebarShown, shown => applyFocused(ctx, !shown)), "focused", () => ({ ...saved(), part: "sidebar", on: sidebarShown() })),
+      layout(valueSetting<number | undefined>("Sidebar width", "Default uses 20%, up to 40 columns.",
+        [[undefined, "Default"], [SIDEBAR_PERCENT_NARROW, "Narrow"], [SIDEBAR_PERCENT_MEDIUM, "Medium"], [SIDEBAR_PERCENT_WIDE, "Wide"]],
+        () => config.sidebarPercent, (sidebarPercent, preview) => apply({ sidebarPercent }, widthMessage(sidebarPercent), ctx, preview), {
+          parse: input => { const parsed = parseSidebarWidthArg(input); return parsed.ok ? { value: parsed.percent } : undefined; },
+          format: String, unit: "%", initial: "30", error: "Enter a width from 0 to 80%.",
+        }), "width", () => ({ ...saved(), part: "sidebar", on: true })),
+      layout(valueSetting("Spacing", "Room between messages and around the composer.",
+        [["comfortable", "Comfortable"], ["compact", "Compact"]] as const, () => config.density,
+        (density, preview) => applyDensity(ctx, density, preview)), "density", () => ({ ...saved(), part: "spacing", on: config.density === "comfortable" })),
+      layout(valueSetting("Composer details", "Minimal hides the model and thinking level.",
+        [["standard", "Standard"], ["minimal", "Minimal"]] as const, () => config.composerMetadata,
+        (footer, preview) => applyFooter(ctx, footer, preview)), "footer", () => ({ ...saved(), part: "details", on: config.composerMetadata === "standard" })),
+      layout(valueSetting("Process ID", "Shows or hides the process ID.", ON_OFF,
+        pidShown, on => applyPid(ctx, on)), "pid", () => ({ ...saved(), part: "pid", on: pidShown() })),
+      layout(valueSetting<SlateConfig["messageLength"]>("Message history", "Visible messages when the transcript surface is enabled.",
+        [[undefined, "Default"], ["all", "All"]], () => config.messageLength,
+        (messageLength, preview) => apply({ messageLength }, messageLengthMessage(messageLength), ctx, preview), {
+          parse: input => { const parsed = parseMessageLengthArg(input); return parsed.ok ? { value: parsed.value } : undefined; },
+          format: String, initial: String(MESSAGE_LENGTH_DEFAULT), error: "Enter a message count from 1 to 2000.",
+        }), "message-length"),
+      ...SURFACES.map((surface): SettingsRow => {
+        const label = { header: "Header", footer: "Footer", editor: "Editor", sidebar: "Sidebar", "tool-cards": "Tool cards", transcript: "Transcript" }[surface];
+        const detail = {
+          header: "Slate draws the header: logo, model and session.",
+          footer: "Slate draws the footer instead of Pi.",
+          editor: "Slate draws the composer and its details.",
+          sidebar: "Slate draws the sidebar when it is shown.",
+          "tool-cards": "Slate styles tool calls and their results.",
+          transcript: "Slate draws and limits the visible message history.",
+        }[surface];
+        const enabled = () => has(config.surfaces, surface);
+        const set = (on: boolean) => apply({ surfaces: SURFACES.filter(name => name === surface ? on : has(config.surfaces, name)) },
+          `${label} surface ${on ? "on" : "off"} (reload required)`, ctx);
+        return { section: SURFACES_SECTION, label, detail, aliases: `surfaces ${surface}`,
+          preview: () => ({ ...saved(), part: surface, on: enabled() }), setting: valueSetting(label, detail, ON_OFF, enabled, set) };
+      }),
+    ];
+  };
 
   pi.registerCommand("slate", {
-    description: "Diagnostics, surfaces, density, composer metadata, sidebar, focused mode, PID display, effort border color, progress indicator, message length, theme, shortcuts, or report a bug",
-    getArgumentCompletions: slateArgumentCompletions,
+    description: "Open Slate settings",
+    getArgumentCompletions: prefix => "settings".startsWith(prefix.trimStart().toLowerCase()) ? [{ value: "settings", label: "settings" }] : null,
     handler: async (args, ctx) => {
-      const parsed = parseSlateArgs(args);
-      if (!parsed.ok) {
-        ctx.ui.notify(SLATE_USAGE, "error");
-        return;
-      }
-
-      let kind = parsed.kind;
-      if (kind === "menu") {
-        const setting = await ctx.ui.select("Slate", ["Surfaces", "Density", "Composer metadata", "Sidebar width", "Focused", "PID display", "Effort border color", "Progress indicator", "Message length", "Theme", "Shortcuts", "Diagnostics", "Report a bug"]);
-        if (setting === "Shortcuts") { await pickShortcuts(ctx); return; }
-        if (setting === "Surfaces") {
-          const names = await ctx.ui.input("Surfaces (names separated by spaces, full, or none; reload required)", formatSurfaces(config.surfaces));
-          if (!names) return;
-          const choice = parseSlateArgs(`surfaces ${names === "full" || names === "none" ? names : `set ${names}`}`);
-          if (!choice.ok || choice.kind !== "surfaces" || choice.value === undefined) { ctx.ui.notify(SLATE_USAGE, "error"); return; }
-          apply({ surfaces: choice.value }, `Slate surfaces saved: ${formatSurfaces(choice.value)}. Run /reload (reload required).`, ctx);
-          return;
+      const mode = args.trim().toLowerCase();
+      if (mode && mode !== "settings") { ctx.ui.notify(SLATE_USAGE, "error"); return; }
+      if (ctx.mode !== "tui") { ctx.ui.notify(report(), "info"); return; }
+      await withSettingsReload(ctx, async (save, signal) => {
+        const surfaces = config.surfaces.join(" ");
+        const styles = styleSettings(ctx);
+        let panel: SettingsPanel | undefined;
+        let savedShortcuts = false;
+        const abort = () => panel?.finish();
+        signal.addEventListener("abort", abort, { once: true });
+        try {
+          await ctx.ui.custom<void>((tui, _theme, keys, done) => {
+            panel = new SettingsPanel(settingsRows(ctx), tui, () => ctx.ui.theme, keys, {
+              styles, diagnostics: report, reportBug: () => { void openIssues(ctx); }, close: () => done(),
+              theme: back => {
+                const interaction = themeInteraction(ctx, name => applyNamedTheme(ctx, name), styles);
+                if (!interaction) return undefined;
+                return { component: interaction.create(tui, keys, name => { interaction.finish(name); back(); }, true),
+                  dispose: interaction.restore };
+              },
+              bindings: back => new ShortcutsPanel(loadConfig(configPath).config.shortcuts, tui, () => ctx.ui.theme, keys,
+                { ownsEditor: owns("editor"), embedded: true }, save, saved => { savedShortcuts ||= saved; back(); }),
+            });
+            if (signal.aborted) panel.finish();
+            return panel;
+          }, PICKER_OVERLAY);
+        } finally {
+          panel?.dispose();
+          signal.removeEventListener("abort", abort);
         }
-        if (setting === "Effort border color") kind = "effort-border";
-        else if (setting === "Density") kind = "density";
-        else if (setting === "Composer metadata") kind = "footer";
-        else if (setting === "Sidebar width") kind = "width-menu";
-        else if (setting === "Focused") kind = "focused";
-        else if (setting === "PID display") kind = "pid";
-        else if (setting === "Progress indicator") kind = "progress";
-        else if (setting === "Message length") kind = "message-length-menu";
-        else if (setting === "Theme") kind = "theme-menu";
-        else if (setting === "Diagnostics") kind = "diagnostics";
-        else if (setting === "Report a bug") kind = "bug";
-        else return;
-      }
-
-      if (kind === "diagnostics") {
-        const report = diagnostics.report(SLATE_VERSION, VERSION, selected);
-        if (ctx.mode === "tui") inspect(ctx, "Slate diagnostics", report);
-        else ctx.ui.notify(report, "info");
-        return;
-      }
-
-      if (parsed.kind === "surfaces") {
-        if (parsed.value === undefined) {
-          ctx.ui.notify(`Slate surfaces: ${formatSurfaces(config.surfaces)}. Active: ${formatSurfaces(selected)}. Use /slate surfaces set <names>, full, or none; changes require /reload.`, "info");
-        } else {
-          apply({ surfaces: parsed.value }, `Slate surfaces saved: ${formatSurfaces(parsed.value)}. Run /reload (reload required).`, ctx);
-        }
-        return;
-      }
-
-      if (kind === "density") {
-        const density = (parsed.kind === "density" ? parsed.value : undefined) ?? await pickDensity(ctx);
-        if (!density) return;
-        applyDensity(ctx, density);
-        return;
-      }
-
-      if (kind === "footer") {
-        const footer = (parsed.kind === "footer" ? parsed.value : undefined) ?? await pickFooter(ctx);
-        if (!footer) return;
-        applyFooter(ctx, footer);
-        return;
-      }
-
-      if (kind === "progress") {
-        const progress = (parsed.kind === "progress" ? parsed.value : undefined) ?? await pickProgress(ctx);
-        if (!progress) return;
-        apply({ progress }, `Progress indicator set to ${PROGRESS_LABELS[progress]}`, ctx);
-        return;
-      }
-
-      if (kind === "focused") {
-        applyFocused(ctx, parsed.kind === "focused" ? parsed.value : undefined);
-        return;
-      }
-
-      if (kind === "pid") {
-        applyPid(ctx, parsed.kind === "pid" ? parsed.value : undefined);
-        return;
-      }
-
-      if (kind === "effort-border") {
-        applyEffortBorder(ctx, parsed.kind === "effort-border" ? parsed.value : undefined);
-        return;
-      }
-
-      if (parsed.kind === "width") {
-        apply({ sidebarPercent: parsed.width, focused: false }, widthMessage(parsed.width), ctx);
-        return;
-      }
-
-      if (parsed.kind === "message-length") {
-        apply({ messageLength: parsed.value }, messageLengthMessage(parsed.value), ctx);
-        return;
-      }
-
-      if (kind === "message-length" || kind === "message-length-menu") {
-        const picked = await pickMessageLength(ctx);
-        if (!picked) return;
-        apply({ messageLength: picked.value }, messageLengthMessage(picked.value), ctx);
-        return;
-      }
-
-      if (kind === "bug") {
-        await openIssues(ctx);
-        return;
-      }
-
-      if (kind === "theme-menu") {
-        await pickTheme(ctx);
-        return;
-      }
-
-      const picked = await pickWidth(ctx);
-      if (!picked) return;
-      apply({ sidebarPercent: picked.width, focused: false }, widthMessage(picked.width), ctx);
+        if (signal.aborted) return false;
+        const reload = surfaces !== config.surfaces.join(" ") && await ctx.ui.confirm("Reload Slate?",
+          savedShortcuts ? "Surface changes will apply when your saved shortcuts reload." : "Surface changes apply after /reload. Reload now?");
+        return savedShortcuts || reload;
+      });
     },
   });
 }

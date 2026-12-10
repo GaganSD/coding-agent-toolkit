@@ -49,10 +49,10 @@ export function setProgressStyle(next: ProgressStyle): void {
  * word-sized seven columns; the snake and cylon grow to the width the
  * composer border offers, capped at their natural size.
  */
-export function progressFrame(tick: number, width?: number): string {
-  if (style === "dna-helix") return helixFrame(tick);
-  if (style === "snake") return snakeFrame(tick, width);
-  if (style === "cylon-scanner") return cylonFrame(tick, width);
+export function progressFrame(tick: number, width?: number, selected = style): string {
+  if (selected === "dna-helix") return helixFrame(tick);
+  if (selected === "snake") return snakeFrame(tick, width);
+  if (selected === "cylon-scanner") return cylonFrame(tick, width);
   return waveFrame(tick);
 }
 

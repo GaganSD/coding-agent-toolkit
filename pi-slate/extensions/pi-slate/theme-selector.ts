@@ -1,13 +1,15 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, parseColor, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
-import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, viewport } from "./picker-frame.ts";
-import { aligned, cycle, focusRow, footerHints, moveAction, panelAction, priorityLines, rightAlign, sectionedViewport, selectionKeys, type PanelAction, type PanelKeys, type SelectionKeys } from "./panel-focus.ts";
+import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, sectionRow, viewport } from "./picker-frame.ts";
+import { aligned, cycle, focusRow, footerHints, hint, moveAction, pageTitle, panelAction, priorityLines, sectionedViewport, selectionKeys, settingsHints, valueRows, type PanelKeys, type SelectionKeys, type ValueEdit, type ValueSetting } from "./panel-focus.ts";
 import {
   buildCatppuccinTheme, catppuccinThemeName, FLAVOR_LABELS, FLAVOR_SECTION,
   FLAVORS, STYLE_LABELS, stylesFor,
 } from "./catppuccin.ts";
+import { piLogoLines, piMinimalLogoLines } from "./header.ts";
 import { SLATE_NATIVE_THEME } from "./install-defaults.ts";
 import { slateTheme, slateThemeVars } from "./themes.ts";
+import { progressFrame, PROGRESS_STYLES, WAVE_STEP_MS } from "./working-wave.ts";
 
 export type ThemeVariant = { name: string; label: string; color?: string };
 export type ThemeChoice = { label: string; variants: ThemeVariant[]; section?: string; family?: string };
@@ -44,7 +46,7 @@ export function slateThemeChoices(initial?: string): ThemeChoice[] {
   return choices;
 }
 
-const themeTitle = (choice: ThemeChoice | undefined) => !choice ? "No themes" : choice.family ? `${choice.family} ${choice.label}` : choice.label;
+export const themeTitle = (choice: ThemeChoice | undefined) => !choice ? "No themes" : choice.family ? `${choice.family} ${choice.label}` : choice.label;
 
 /** A single interaction; variant choices survive theme navigation without writing settings. */
 export class ThemeSelector implements Component {
@@ -53,6 +55,11 @@ export class ThemeSelector implements Component {
   private variants: number[];
   private error = "";
   private closed = false;
+  private edit?: ValueEdit;
+  private styleRows: (ValueSetting & { section: string })[];
+  private embedded: boolean;
+  private animationTimer?: ReturnType<typeof setInterval>;
+  private animationTick = 0;
 
   private choices: ThemeChoice[];
   private tui: Pick<TUI, "requestRender" | "terminal">;
@@ -67,7 +74,10 @@ export class ThemeSelector implements Component {
     theme: () => Theme, keys: PanelKeys,
     preview: (name: string) => string | undefined,
     done: (name: string | undefined) => void,
+    options: { embedded?: boolean; styles?: readonly ValueSetting[] } = {},
   ) {
+    this.embedded = !!options.embedded;
+    this.styleRows = (options.styles ?? []).map(style => ({ ...style, section: "Style" }));
     this.choices = choices; this.tui = tui; this.theme = theme; this.controls = selectionKeys(keys);
     this.preview = preview; this.done = done;
     const selected = slateTheme(initial)?.name ?? initial;
@@ -78,9 +88,24 @@ export class ThemeSelector implements Component {
   private current(): ThemeVariant | undefined { return this.choices[this.selected]?.variants[this.variants[this.selected] ?? 0]; }
   private choice(): ThemeChoice | undefined { return this.choices[this.selected]; }
 
+  private style() { return this.styleRows[this.selected - this.choices.length]; }
+
+  private stopAnimation(): void {
+    clearInterval(this.animationTimer);
+    this.animationTimer = undefined;
+    this.animationTick = 0;
+  }
+
+  dispose(): void {
+    this.stopAnimation();
+    this.edit?.restore();
+    this.edit = undefined;
+    this.closed = true;
+  }
+
   private finish(name?: string): void {
     if (this.closed) return;
-    this.closed = true;
+    this.dispose();
     this.done(name);
   }
 
@@ -91,8 +116,10 @@ export class ThemeSelector implements Component {
   }
 
   private moveTheme(step: number): void {
-    if (!this.choices.length) return;
-    this.selected = cycle(this.selected, step, this.choices.length);
+    const total = this.choices.length + this.styleRows.length;
+    if (!total) return;
+    this.selected = cycle(this.selected, step, total);
+    if (this.style()?.label !== "Working animation") this.stopAnimation();
     this.previewCurrent();
   }
 
@@ -103,29 +130,34 @@ export class ThemeSelector implements Component {
     this.previewCurrent();
   }
 
-  private actions(): PanelAction[] {
-    if (!this.right) {
-      const actions = [
-        panelAction(this.controls.cancel, "Close", 2, data => this.controls.matchesCancel(data), () => this.finish()),
-        panelAction(this.controls.openLabel, "Palettes", 1, this.controls.open, () => {
-          this.right = true;
-        }),
-      ];
-      if (this.choices.length > 1) actions.push(moveAction(this.controls, 0, step => this.moveTheme(step), true));
-      return actions;
-    }
-
-    const actions = [
-      panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => {
-        this.right = false;
-      }),
-      panelAction(this.controls.confirm, "Save", 1, this.controls.confirms, () => {
-        const current = this.current();
-        if (!this.error && current) this.finish(current.name);
-      }),
-    ];
-    if ((this.choice()?.variants.length ?? 0) > 1) actions.push(moveAction(this.controls, 0, step => this.moveVariant(step), true));
-    return actions;
+  private controlsForPane() {
+    const style = this.style();
+    const move = { ...moveAction(this.controls, 0, step => {
+      if (this.edit) this.edit.move(step);
+      else if (this.right) this.moveVariant(step);
+      else this.moveTheme(step);
+    }, true), label: this.right ? "Choose" : "Move" };
+    const enterRight = () => { this.edit = style?.edit(); this.right = true; };
+    const save = panelAction(this.controls.confirm, style && !this.right ? "Change" : "Save", 1, this.controls.confirms, () => {
+      if (style) {
+        if (!this.edit) enterRight();
+        else if (this.edit.save()) { this.edit = undefined; this.right = false; }
+      } else if (!this.error && this.current()) this.finish(this.current()!.name);
+    });
+    const open = panelAction(this.controls.openLabel, style ? "Edit" : "Palettes", 3, this.controls.open, enterRight);
+    const back = panelAction(this.controls.backLabel, !this.right && this.embedded ? "Settings" : "Back", 2, this.controls.back, () => {
+      if (!this.right) { this.finish(); return; }
+      this.edit?.restore();
+      this.edit = undefined;
+      this.right = false;
+    });
+    const close = panelAction(this.controls.cancel, this.embedded ? "Back" : "Close", 4,
+      this.controls.matchesCancel, () => { if (this.edit) back.run(""); else this.finish(); });
+    return {
+      move: hint(move, this.right ? (style?.labels.length ?? this.choice()?.variants.length ?? 0) > 1 : this.choices.length + this.styleRows.length > 1),
+      save: hint(save, !!(style || this.current()) && !this.controls.confirmUnavailable && (this.right || !!style || this.controls.openLabel === "→")),
+      back: hint(back, this.right || this.embedded), open: hint(open, !this.right && !!(style || this.choice())), close,
+    };
   }
 
   private paletteRow(th: Theme, columns: number, index: number): string {
@@ -149,10 +181,13 @@ export class ThemeSelector implements Component {
   handleInput(data: string): void {
     if (this.closed || isKeyRelease(data)) return;
     if (matchesKey(data, "ctrl+c")) { this.finish(undefined); return; }
-    const action = this.actions().find(candidate => candidate.matches(data));
-    if (!action) return;
-    if (isKeyRepeat(data) && !action.repeatable) return;
-    action.run(data);
+    const { move, save, back, open, close } = this.controlsForPane();
+    // If Right is remapped, give the fallback opener priority over list Save.
+    const actions = [close, back, move, ...(this.controls.openLabel === "→" ? [save, open] : [open, save])];
+    const action = actions.find(candidate => "action" in candidate ? candidate.active && candidate.action.matches(data) : candidate.matches(data));
+    const binding = action && ("action" in action ? action.action : action);
+    if (!binding || (isKeyRepeat(data) && !binding.repeatable)) return;
+    binding.run(data);
     this.tui.requestRender();
   }
 
@@ -161,18 +196,23 @@ export class ThemeSelector implements Component {
     const { height, tiny, inner, bodyHeight } = pickerGeometry(width, this.tui.terminal.rows);
     const choice = this.choice();
     const current = this.current();
-    const actions = this.actions();
+    const { move, save, back, open, close } = this.controlsForPane();
+    const title = pageTitle(th, "Theme", this.embedded);
+    const style = this.style();
     const index = this.variants[this.selected] ?? 0;
     const unavailable = this.right
       ? this.controls.confirmUnavailable ? "No save key available; adjust tui.select keybindings" : ""
       : this.controls.openUnavailable ? "No palette key available; adjust tui.select keybindings" : "";
     const footer = unavailable ? th.fg("error", `✕ ${unavailable}`)
-      : !choice ? th.fg("error", "✕ No themes available")
+      : style ? "" : !choice ? th.fg("error", "✕ No themes available")
         : !current ? th.fg("error", "✕ No palettes available")
           : this.error ? th.fg("error", `✕ ${this.error}`) : "";
 
     if (tiny) {
-      const titleLine = this.right ? th.style(themeTitle(choice), { fg: "accent", bold: true }) : th.fg("muted", "Slate themes");
+      this.stopAnimation();
+      const actions = [move, save, back, open].filter(item => item.active && (item !== back || back.action.key !== close.key)).map(item => item.action);
+      actions.push(close);
+      const titleLine = this.right ? th.style(style?.label ?? themeTitle(choice), { fg: "accent", bold: true }) : title;
       const paletteLabel = current?.label ?? "No palettes";
       const fullLabel = `${themeTitle(choice)} · ${paletteLabel}`;
       const shortLabel = `${choice?.label ?? themeTitle(choice)} · ${paletteLabel}`;
@@ -184,25 +224,35 @@ export class ThemeSelector implements Component {
         : focusRow(th, visibleWidth(fullLabel) <= width - 2 ? fullLabel : shortLabel, true, true, width);
       return compactPicker(priorityLines([
         { text: titleLine, priority: 2 },
-        { text: active, priority: 7 },
+        { text: style ? focusRow(th, this.edit ? style.labels[this.edit.index]! : style.label, true, true, width) : active, priority: 7 },
         ...(footer ? [{ text: footer, priority: 9 }] : []),
         { text: footerHints(th, actions, width), priority: 5 },
       ], height), width, height);
     }
 
-    const hints = footerHints(th, actions, inner);
-    const themeViewport = (columns: number, rows: number) => {
-      const valueWidth = 16;
-      const showValues = columns >= 36;
-      return sectionedViewport(th, "Themes", this.choices, this.selected, columns, rows, (theme, index) => {
-        const selected = index === this.selected;
-        const value = theme.variants[this.variants[index] ?? 0]?.label ?? "—";
-        const valueCell = showValues ? rightAlign(selected ? value : th.fg("muted", value), valueWidth) : "";
-        const text = showValues ? aligned(theme.label, valueCell, columns - 2, 1, valueWidth) : theme.label;
-        return focusRow(th, text, selected, !this.right, columns);
-      });
-    };
+    const hints = settingsHints(th, inner, move, save, back, open, close);
+    const themeViewport = (columns: number, rows: number) => sectionedViewport(th, "Themes", [...this.choices, ...this.styleRows],
+      this.selected, columns, rows, (row, index) => focusRow(th, row.label, index === this.selected, !this.right, columns), this.choices.length, "Style");
+    let showAnimation = false;
     const detail = (columns: number, rows: number) => {
+      if (style) {
+        let options = valueRows(th, style, columns, this.edit);
+        if (style.label === "Logo" && columns >= 18 && rows >= 7) {
+          options = [piLogoLines(th), piMinimalLogoLines(th)].flatMap(([top, bottom], i) => [
+            ` ${top}  ${valueRows(th, style, columns - 7, this.edit)[i]}`, ` ${bottom}`,
+          ]);
+        }
+        const title = th.style(style.label, { fg: "accent", bold: true });
+        if (rows < options.length + 4) return compactPicker([title, ...options.slice(this.edit && rows <= options.length ? Math.max(0, this.edit.index - rows + 2) : 0)], columns, rows);
+        const lines = [title, style.detail, "", sectionRow(th, "Options"), ...options];
+        if (style.label === "Working animation" && rows >= lines.length + 3 && columns >= 17 && !this.closed) {
+          showAnimation = true;
+          this.animationTimer ??= setInterval(() => { this.animationTick++; this.tui.requestRender(); }, WAVE_STEP_MS);
+          const frame = progressFrame(this.animationTick, columns - 9, PROGRESS_STYLES[this.edit?.index ?? style.current()]);
+          return bottomAligned(lines, [sectionRow(th, "Preview"), `${th.fg("accent", frame)} ${th.fg("muted", "Working…")}`], columns, rows);
+        }
+        return compactPicker(lines, columns, rows);
+      }
       if (!choice) return compactPicker([footer], columns, rows);
       const titleLine = th.style(themeTitle(choice), { fg: "accent", bold: true });
       if (rows < 5) return compactPicker([titleLine, this.paletteRow(th, columns, index)], columns, rows);
@@ -210,43 +260,58 @@ export class ThemeSelector implements Component {
       return compactPicker(lines, columns, rows);
     };
     const body = pickerBody(th, width, inner, bodyHeight, themeViewport, detail);
-    return framedPicker(th, width, "Slate themes", body, ["", hints, footer]);
+    if (!showAnimation) this.stopAnimation();
+    return framedPicker(th, width, title, body, ["", hints, footer]);
   }
 
   invalidate(): void {} // Render uses the live theme and current terminal size; no styled cache.
 }
 
-export async function selectSlateTheme(ctx: ExtensionContext, save: (name: string) => boolean): Promise<void> {
-  if (ctx.mode !== "tui") { ctx.ui.notify("/theme requires interactive terminal mode", "error"); return; }
+export function themeInteraction(ctx: ExtensionContext, save: (name: string) => boolean, styles: readonly ValueSetting[]) {
   // ui.theme is Pi's live styling proxy, not a concrete Theme: its name changes
   // during previews and setTheme(proxy) can take the persistent string path.
   // Resolve through this host's API (not an imported Theme constructor, whose
   // identity can differ across Pi's bundled host and extension module loaders).
-  const originalName = ctx.ui.theme.name;
-  const original = originalName ? ctx.ui.getTheme(originalName) : undefined;
+  const ui = ctx.ui;
+  const originalName = ui.theme.name;
+  const original = originalName ? ui.getTheme(originalName) : undefined;
   if (!original) {
-    ctx.ui.notify("Could not snapshot the current theme. Run /reload before previewing.", "error");
+    ui.notify("Could not snapshot the current theme. Run /reload before previewing.", "error");
     return;
   }
-  let confirmed = false;
   let previewed = false;
-  try {
-    const selected = await ctx.ui.custom<string | undefined>((tui, _theme, keys, done) => new ThemeSelector(
-      slateThemeChoices(originalName), originalName, tui, () => ctx.ui.theme, keys,
+  let panel: ThemeSelector | undefined;
+  const restore = () => {
+    panel?.dispose();
+    if (!previewed) return;
+    previewed = false;
+    const result = ui.setTheme(original);
+    if (!result.success) ui.notify(result.error ?? "Could not restore original theme", "error");
+  };
+  return {
+    create: (tui: TUI, keys: PanelKeys, done: (name?: string) => void, embedded = false) => panel = new ThemeSelector(
+      slateThemeChoices(originalName), originalName, tui, () => ui.theme, keys,
       name => {
         // Pi persists string setTheme calls. Theme instances preview without touching settings.
-        const theme = ctx.ui.getTheme(name);
+        const theme = ui.getTheme(name);
         if (!theme) return `Could not load ${name}. Run /reload.`;
         previewed = true;
-        const result = ctx.ui.setTheme(theme);
+        const result = ui.setTheme(theme);
         return result.success ? undefined : result.error ?? `Could not preview ${name}`;
-      }, done,
-    ), PICKER_OVERLAY);
-    if (selected) confirmed = save(selected);
-  } finally {
-    if (!confirmed && previewed) {
-      const result = ctx.ui.setTheme(original);
-      if (!result.success) ctx.ui.notify(result.error ?? "Could not restore original theme", "error");
-    }
-  }
+      }, done, { embedded, styles }),
+    finish: (name?: string) => {
+      try { if (name && save(name)) previewed = false; }
+      finally { restore(); }
+    },
+    restore,
+  };
+}
+
+export async function selectSlateTheme(ctx: ExtensionContext, save: (name: string) => boolean, styles: readonly ValueSetting[] = []): Promise<void> {
+  if (ctx.mode !== "tui") { ctx.ui.notify("/theme requires interactive terminal mode", "error"); return; }
+  const page = themeInteraction(ctx, save, styles);
+  if (!page) return;
+  try {
+    page.finish(await ctx.ui.custom<string | undefined>((tui, _theme, keys, done) => page.create(tui, keys, done), PICKER_OVERLAY));
+  } finally { page.restore(); }
 }

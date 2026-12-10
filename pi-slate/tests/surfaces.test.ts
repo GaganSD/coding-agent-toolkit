@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSlateArgs, slateArgumentCompletions } from "../extensions/pi-slate/layout.ts";
-import { FRESH_SURFACES, formatSurfaces, has, parseSurfaceConfig, SURFACES } from "../extensions/pi-slate/surfaces.ts";
+import { FRESH_SURFACES, has, parseSurfaceConfig, SURFACES } from "../extensions/pi-slate/surfaces.ts";
 
 test("missing file selects the fresh three, with sidebar selected but focused", () => {
   const parsed = parseSurfaceConfig(undefined);
@@ -31,7 +30,6 @@ test("none and focused do not enable a disabled sidebar", () => {
     assert.equal(parsed.ok, true);
     assert.deepEqual(parsed.value.surfaces, []);
     assert.equal(has(parsed.value.surfaces, "sidebar"), false);
-    assert.equal(formatSurfaces(parsed.value.surfaces), "none");
   }
 });
 
@@ -42,14 +40,4 @@ test("invalid JSON, unknown surfaces and unsupported versions fail closed", () =
     assert.deepEqual(parsed.value.surfaces, []);
     if (!parsed.ok) assert.match(parsed.error, /preserved/);
   }
-});
-
-test("surface commands expand full, accept none and closed-enum combinations", () => {
-  assert.deepEqual(parseSlateArgs("surfaces"), { ok: true, kind: "surfaces" });
-  assert.deepEqual(parseSlateArgs("surfaces full"), { ok: true, kind: "surfaces", value: [...SURFACES] });
-  assert.deepEqual(parseSlateArgs("surfaces none"), { ok: true, kind: "surfaces", value: [] });
-  assert.deepEqual(parseSlateArgs("surfaces set editor"), { ok: true, kind: "surfaces", value: ["editor"] });
-  assert.deepEqual(parseSlateArgs("surfaces set header tool-cards"), { ok: true, kind: "surfaces", value: ["header", "tool-cards"] });
-  for (const arg of ["surfaces set", "surfaces set unknown", "surfaces full editor", "surfaces none sidebar", "surfaces *"]) assert.deepEqual(parseSlateArgs(arg), { ok: false });
-  assert.deepEqual(slateArgumentCompletions("surfaces set editor tool-"), [{ value: "surfaces set editor tool-cards", label: "surfaces set editor tool-cards" }]);
 });

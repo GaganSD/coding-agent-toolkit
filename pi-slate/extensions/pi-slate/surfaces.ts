@@ -12,10 +12,6 @@ export function has(surfaces: readonly Surface[], surface: Surface): boolean {
   return surfaces.includes(surface);
 }
 
-export function formatSurfaces(surfaces: readonly Surface[]): string {
-  return surfaces.length ? surfaces.join(" ") : "none";
-}
-
 export type SurfaceConfig = {
   version: typeof SURFACE_CONFIG_VERSION;
   surfaces: Surface[];

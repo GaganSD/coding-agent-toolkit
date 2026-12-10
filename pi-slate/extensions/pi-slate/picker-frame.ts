@@ -14,7 +14,14 @@ export function compactPicker(lines: string[], width: number, height: number): s
   return Array.from({ length: height }, (_, i) => fit(lines[i] ?? "", width));
 }
 
+/** Pin `bottom` to the last rows so it stays put while `top` changes; drop it when there is no gap left. */
+export function bottomAligned(top: string[], bottom: string[], width: number, height: number): string[] {
+  const gap = height - top.length - bottom.length;
+  return compactPicker(gap >= 1 ? [...top, ...Array<string>(gap).fill(""), ...bottom] : top, width, height);
+}
+
 export const sectionRow = (th: Theme, label: string) => th.fg("muted", `── ${label}`);
+export const pickerRule = (th: Theme, columns: number) => th.fg("border", "─".repeat(columns));
 
 export function selectedRow(th: Theme, text: string, selected: boolean, columns: number): string {
   // Accent on selectedBg drops below 3:1 on light flavors.
@@ -22,14 +29,19 @@ export function selectedRow(th: Theme, text: string, selected: boolean, columns:
   return selected ? th.style(row, { fg: "text", bg: "selectedBg", bold: true }) : row;
 }
 
-export function viewport(th: Theme, title: string, position: number, total: number, selectedRowIndex: number,
-  rowCount: number, columns: number, rows: number, row: (index: number) => string): string[] {
+export function viewport(th: Theme, title: string, position: number | undefined, total: number, selectedRowIndex: number,
+  rowCount: number, columns: number, rows: number, row: (index: number) => string, overflowAtBottom = false): string[] {
   const slots = Math.max(1, rows - 1);
   const start = Math.max(0, Math.min(selectedRowIndex - Math.floor(slots / 2), rowCount - slots));
   const end = Math.min(rowCount, start + slots);
   const overflow = `${start ? ` ↑${start}` : ""}${end < rowCount ? ` ↓${rowCount - end}` : ""}`;
-  return [th.fg("muted", fit(`${title} ${total ? position + 1 : 0}/${total}${overflow}`, columns)),
-    ...Array.from({ length: rows - 1 }, (_, i) => start + i < end ? fit(row(start + i), columns) : fit("", columns))];
+  const lines = Array.from({ length: rows - 1 }, (_, i) => start + i < end ? fit(row(start + i), columns) : fit("", columns));
+  if (overflowAtBottom) {
+    const more = [start ? `↑ ${start} more` : "", end < rowCount ? `↓ ${rowCount - end} more` : ""].filter(Boolean).join(" · ");
+    return [...lines, th.fg("dim", fit(more ? `  ${more}` : "", columns))];
+  }
+  const count = position === undefined ? "" : ` ${total ? position + 1 : 0}/${total}`;
+  return [th.fg("muted", fit(`${title}${count}${overflow}`, columns)), ...lines];
 }
 
 type Pane = (columns: number, rows: number) => string[];

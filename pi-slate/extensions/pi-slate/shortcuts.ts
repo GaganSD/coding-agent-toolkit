@@ -22,17 +22,17 @@ const EDITING_KEYS = [...SPECIAL.values()].filter(key => !isFunctionKey(key));
 
 export type SlateShortcut = string | false;
 export const SHORTCUT_ACTIONS = [
-  { id: "sidebar", section: "Layout", label: "Toggle sidebar", detail: "Shows or hides the sidebar.", command: "/slate focused" },
-  { id: "prompts", section: "Pickers", label: "Prompt picker", detail: "Opens the prompt picker.", command: "/prompts" },
-  { id: "skills", section: "Pickers", label: "Skill picker", detail: "Opens the skill picker.", command: "/skills" },
-  { id: "theme", section: "Pickers", label: "Theme picker", detail: "Opens the theme picker.", command: "/theme" },
-  { id: "pid", section: "Display", label: "Process ID", detail: "Shows or hides the process ID.", command: "/slate pid" },
-  { id: "effort-border", section: "Display", label: "Effort border", detail: "Colors the composer border by effort.", command: "/slate effort-border" },
-  { id: "density", section: "Display", label: "Spacing", detail: "Switches comfortable or compact spacing.", command: "/slate density" },
-  { id: "footer", section: "Display", label: "Composer details", detail: "Switches standard or minimal composer details.", command: "/slate footer" },
-  { id: "clear-prompt", section: "Composer", label: "Clear prompt", detail: "Clears the prompt.", command: undefined },
-  { id: "copy-prompt", section: "Composer", label: "Copy prompt", detail: "Copies the prompt.", command: undefined },
-  { id: "select-all", section: "Composer", label: "Select all", detail: "Selects the prompt.", command: undefined },
+  { id: "sidebar", section: "Layout", label: "Sidebar", detail: "Shows or hides the sidebar.", location: "Settings › Layout › Sidebar" },
+  { id: "prompts", section: "Pickers", label: "Prompts", detail: "Opens the prompt picker.", location: "/prompts" },
+  { id: "skills", section: "Pickers", label: "Skills", detail: "Opens the skill picker.", location: "/skills" },
+  { id: "theme", section: "Pickers", label: "Theme", detail: "Opens the theme picker.", location: "/theme" },
+  { id: "pid", section: "Display", label: "Process ID", detail: "Shows or hides the process ID.", location: "Settings › Layout › Process ID" },
+  { id: "effort-border", section: "Display", label: "Effort border", detail: "Colors the composer border by effort.", location: "Theme › Style › Effort border" },
+  { id: "density", section: "Display", label: "Spacing", detail: "Switches comfortable or compact spacing.", location: "Settings › Layout › Spacing" },
+  { id: "footer", section: "Display", label: "Composer details", detail: "Switches standard or minimal composer details.", location: "Settings › Layout › Composer details" },
+  { id: "clear-prompt", section: "Composer", label: "Clear prompt", detail: "Clears the prompt.", location: undefined },
+  { id: "copy-prompt", section: "Composer", label: "Copy prompt", detail: "Copies the prompt.", location: undefined },
+  { id: "select-all", section: "Composer", label: "Select all", detail: "Selects the prompt.", location: undefined },
 ] as const;
 export type ShortcutActionId = typeof SHORTCUT_ACTIONS[number]["id"];
 export type SlateShortcuts = Partial<Record<ShortcutActionId, SlateShortcut>>;

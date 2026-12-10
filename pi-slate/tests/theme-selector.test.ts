@@ -5,6 +5,9 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { parseColor, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { FLAVOR_LABELS, catppuccinThemeName, stylesFor } from "../extensions/pi-slate/catppuccin.ts";
+import { valueSetting } from "../extensions/pi-slate/panel-focus.ts";
+import { helixFrame } from "../extensions/pi-slate/working-helix.ts";
+import { WAVE_STEP_MS, waveFrame } from "../extensions/pi-slate/working-wave.ts";
 import { selectSlateTheme, slateThemeChoices, ThemeSelector, type ThemeChoice } from "../extensions/pi-slate/theme-selector.ts";
 import { InteractiveMode } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js";
 import { initTheme, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -52,6 +55,37 @@ test("theme choices group the Catppuccin family and keep every palette", () => {
     const hues = Object.entries(accents(index)).filter(([label]) => label !== "Default");
     assert.equal(new Set(hues.map(([, color]) => color)).size, index === 4 ? 15 : 14, "hues are distinct");
   }
+});
+
+test("working animation previews the chosen option and stops when hidden or disposed", t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const requestRender = t.mock.fn();
+  const styles = [valueSetting("Working animation", "Shown while Pi is working.",
+    [["waves", "Waves"], ["dna-helix", "DNA helix"], ["snake", "Snake"], ["cylon-scanner", "Cylon scanner"]] as const,
+    () => "waves", () => true)];
+  const selector = new ThemeSelector(slateThemeChoices("system"), "system",
+    { terminal: { rows: 40 } as TUI["terminal"], requestRender }, () => theme, keys,
+    () => undefined, () => {}, { styles });
+  const preview = () => pane(selector, 88).find(line => line.includes("Working…"))?.trim();
+  selector.handleInput(up);
+  assert.match(pane(selector, 88).join("\n"), /── Options[\s\S]*── Preview/);
+  assert.equal(preview(), waveFrame(0) + " Working…");
+  t.mock.timers.tick(WAVE_STEP_MS);
+  assert.equal(preview(), waveFrame(1) + " Working…");
+  selector.handleInput(right);
+  selector.handleInput(down);
+  assert.equal(preview(), helixFrame(1) + " Working…");
+  selector.handleInput(left);
+  selector.handleInput(down);
+  const hidden = requestRender.mock.callCount();
+  t.mock.timers.tick(WAVE_STEP_MS * 2);
+  assert.equal(requestRender.mock.callCount(), hidden);
+  selector.handleInput(up);
+  assert.equal(preview(), waveFrame(0) + " Working…");
+  selector.dispose();
+  const disposed = requestRender.mock.callCount();
+  t.mock.timers.tick(WAVE_STEP_MS * 2);
+  assert.equal(requestRender.mock.callCount(), disposed);
 });
 
 test("theme navigation previews immediately and keeps each flavor's palette", () => {
@@ -148,7 +182,7 @@ test("back and repeat never save a theme the user did not choose", () => {
   assert.deepEqual(leftConfirm.done, ["catppuccin-mocha-pink"]);
 
   const repeated = fixture();
-  repeated.selector.handleInput(enter);
+  repeated.selector.handleInput(right);
   repeated.selector.handleInput("\x1b[13;1:2u");
   assert.deepEqual(repeated.done, [], "a held Enter does not save");
   repeated.selector.handleInput(" ");
@@ -160,7 +194,7 @@ test("back and repeat never save a theme the user did not choose", () => {
   downRight.selector.handleInput("\x1b[1;1:2C");
   const backLeft = downRight.selector.render(88).join("\n");
   assert.match(backLeft, /Close/);
-  assert.doesNotMatch(backLeft, /Back/);
+  assert.match(backLeft, /←\s+Back/, "inactive Back stays in its footer slot");
 });
 
 test("stacked frames keep the selected palette visible at three detail rows", () => {
@@ -250,11 +284,12 @@ test("Right never opens when it is the configured navigation key", () => {
   assert.match(f.selector.render(88).join("\n"), /Save/);
 });
 
-test("Enter opens only when it is not configured navigation", () => {
+test("Enter saves only when it is not configured navigation", () => {
   const f = fixture("catppuccin-mocha-pink", new KeybindingsManager({ "tui.select.down": "ctrl+m" }));
   f.selector.handleInput(enter);
   assert.equal(f.previews.at(-1), "tokyo-night");
-  assert.doesNotMatch(f.selector.render(88).join("\n"), /Save/);
+  assert.doesNotMatch(f.selector.render(88).join("\n"), /Enter\s+Save/);
+  assert.deepEqual(f.done, []);
 });
 
 test("a cancel key shadows the confirm hint", () => {
@@ -344,9 +379,9 @@ test("shadowed navigation, confirm, and cancel keep Open and Save reachable", ()
     "tui.select.up": "enter", "tui.select.down": ["right", "space"],
     "tui.select.cancel": "tab", "tui.select.confirm": "left",
   }));
-  assert.match(f.selector.render(88).join("\n"), /Ctrl\+Right\s+Palettes/);
+  assert.match(f.selector.render(100).join("\n"), /Ctrl\+Right\s+Palettes/);
   f.selector.handleInput("\x1b[1;5C");
-  assert.match(f.selector.render(88).join("\n"), /Ctrl\+Enter\s+Save/);
+  assert.match(f.selector.render(100).join("\n"), /Ctrl\+Enter\s+Save/);
   f.selector.handleInput("\x1b[13;5u");
   assert.deepEqual(f.done, ["catppuccin-mocha-pink"]);
 });
@@ -479,7 +514,7 @@ test("tiny terminals keep the active theme or palette", () => {
   const f = fixture();
   f.terminal.rows = 6;
   const leftText = f.selector.render(50).join("\n");
-  assert.match(leftText, /Slate themes/);
+  assert.match(leftText, /Slate theme\b/);
   assert.match(leftText, /› Catppuccin Mocha · Pink/);
   assert.match(leftText, /↑↓/);
   f.selector.handleInput(right);
@@ -742,13 +777,10 @@ test("selected background survives clipped cells", () => {
   const choices: ThemeChoice[] = [{ label: "界".repeat(40), variants: [{ name: "long", label: "Mauve", color: "#cba6f7" }] }];
   const selector = new ThemeSelector(choices, "long", { terminal: { rows: 30 } as TUI["terminal"], requestRender() {} },
     () => live, keys, () => undefined, () => {});
-  const selected = selector.render(100).join("\n").split("\n").find(line => stripVTControlCharacters(line).includes("Mauve"))!;
+  const selected = selector.render(100).join("\n").split("\n").find(line => stripVTControlCharacters(line).includes("› 界"))!;
   const cell = selected.split("│")[1] ?? "";
-  const value = cell.indexOf("Mauve");
-  const bg = live.getBgAnsi("selectedBg");
-  assert(value >= 0, "clipped row keeps the palette value");
-  const reset = cell.lastIndexOf("\x1b[0m", value);
-  assert(reset < 0 ? cell.includes(bg) : cell.slice(reset).includes(bg), "background must continue through the value column");
+  assert.doesNotMatch(cell, /Mauve/, "the left pane shows names only");
+  assert(cell.includes(live.getBgAnsi("selectedBg")), "background survives clipping");
 });
 
 test("non-terminal modes do not start a selector or change themes", async () => {
