@@ -471,17 +471,6 @@ export class WebSearchPanel implements Component, Focusable {
 		if (error) {
 			items.push(hint(panelAction("o", "Open file", 5, (data) => letter(data, "o"),
 				() => this.openFile(error.configPath, error.issue?.line))));
-		} else if (!editor && row && isAccount(row)) {
-			const state = accountState(row);
-			if (state.editable) items.push(hint(panelAction("a", state.stored === "literal" ? "Replace key" : "Add key", 5,
-				(data) => letter(data, "a"), () => {
-					this.editor = { kind: "key", value: "", revision: credentialRevision(row), controller: new AbortController() };
-					this.message = undefined;
-				}), this.right && !this.removing));
-			if (state.editable && (state.stored === "literal" || this.removing)) items.push(hint(panelAction("r", this.removing ? "Confirm removal" : "Remove key", 6,
-				(data) => letter(data, "r"), () => this.removeKey(row)), this.right));
-			if (state.source === "auth") items.push(hint(panelAction("k", "Check key", 7,
-				(data) => letter(data, "k"), () => this.checkSavedKey(row)), this.right));
 		} else if (!editor && !error) {
 			if (this.backupFamily && active?.provider) {
 				const family = this.backupFamily;
@@ -640,7 +629,7 @@ export function editorInvocation(configured: string | undefined, path: string, l
 	return [executable, ...args, windows ? win32.resolve(path) : resolve(path)];
 }
 
-const letter = (data: string, key: "a" | "k" | "o" | "r") => matchesKey(data, key) || matchesKey(data, `shift+${key}`);
+const letter = (data: string, key: "a" | "o") => matchesKey(data, key) || matchesKey(data, `shift+${key}`);
 
 export async function openWebSearchPanel(ctx: PanelContext, focus: PanelRow) {
 	const resolved = await resolveSettings();

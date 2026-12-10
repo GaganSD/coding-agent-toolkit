@@ -55,7 +55,7 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	const tiny = await make("thorough", { rows: 8 });
 	assert.ok(tiny.render(35).length <= 6);
-	assert.match(screen(tiny, 35), /Multi-source · .*Off/);
+	assert.match(screen(tiny, 35), /Multi-source/);
 	await panel.handleInput("q");
 	assert.equal(closed, 1);
 }));

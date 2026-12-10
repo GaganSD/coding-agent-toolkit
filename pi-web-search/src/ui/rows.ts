@@ -16,8 +16,6 @@ export const descriptions: Partial<Record<PanelRow, string>> = {
 };
 
 export const sections: Partial<Record<PanelRow, string>> = { web: "Search", exa: "Accounts", classifier: "Ranking", enabled: "Tool" };
-/** Sections that start a separate group, drawn under a full-width rule. */
-export const ruledSections = new Set(["Tool"]);
 
 /** Extra words for search, never shown. */
 export const aliases: Partial<Record<PanelRow, string>> = {

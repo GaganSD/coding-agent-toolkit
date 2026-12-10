@@ -7,7 +7,7 @@ import { aligned, focusRow, groupedHints, type FooterHint } from "./control-pane
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
 import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
-import { descriptions, labels, ruledSections, sections } from "./rows.ts";
+import { descriptions, labels, sections } from "./rows.ts";
 import { plainLine } from "./transcript.ts";
 
 export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted"; text: string };
@@ -36,15 +36,6 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	const field = (name: string, value: string) => `${th.fg("text", name)}  ${chip(`[ ${value} ]`)}`;
 	const status = (tone: Message["tone"], text: string) => th.fg(tone, text);
 	const accountValues = new Map<CredentialProviderId, string>(CREDENTIAL_PROVIDER_IDS.map((id) => [id, accountValue(id)]));
-	const value = (id: PanelRow): string => {
-		if (isAccount(id)) return accountValues.get(id)!;
-		if (id === "enabled") return settings.enabled ? "On" : "Off";
-		if (id === "web" || id === "code") return providerName[settings[id].provider];
-		if (id === "fallback") return settings.web.fallback.filter((kind) => kind !== settings.web.provider).map((kind) => providerName[kind]).join(" → ") || "None";
-		if (id === "thorough") return settings.researchEnabled ? "On" : "Off";
-		if (id === "results") return String(settings.maxResults);
-		return panel.pin ?? "None";
-	};
 	const searchLine = (columns: number) => {
 		const label = columns >= 9 ? "Search  " : "";
 		const size = columns - label.length;
@@ -164,7 +155,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	};
 
 	if (tiny) {
-		const identity = `${!right && !error ? th.fg("accent", "›") + " " : gutter}${th.style(row ? labels[row] : "No matches", { bold: true })}${row ? ` · ${chip(`[ ${plainLine(value(row))} ]`)}` : ""}`;
+		const identity = `${!right && !error ? th.fg("accent", "›") + " " : gutter}${th.style(row ? labels[row] : "No matches", { bold: true })}`;
 		if (!error && (right || editor)) return compactPicker([...detailContent(width, Math.max(0, height - Number(!!priority))), ...(priority ? [priority] : [])], width, height);
 		if (height === 1) return compactPicker([priority || identity], width, height);
 		return compactPicker([searchLine(width), priority || identity, "Web search settings"], width, height);
@@ -175,7 +166,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	panel.matches.forEach((id, index) => {
 		const section = sections[id];
 		if (section && section !== sections[panel.matches[index - 1] as PanelRow]) {
-			if (ruledSections.has(section) && index) listEntries.push(RULE);
+			if (id === "enabled" && index) listEntries.push(RULE); // The tool switch is its own group.
 			listEntries.push(section);
 		}
 		listEntries.push(index);
@@ -192,16 +183,12 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	const hints = (columns: number) => {
 		const actions = panel.actions();
 		// The first two groups keep the settings slots on every row; row-specific actions follow in a third group.
-		const label = (hint: FooterHint): FooterHint => {
-			const short = { a: hint.action.label === "Accounts" ? "Accounts" : "Add", r: "Remove", k: "Check" }[hint.action.key];
-			return short && hint.action.label !== "Confirm removal" ? { ...hint, action: { ...hint.action, label: short } } : hint;
-		};
 		// Pad the labels themselves: groupedHints drops labelWidth padding on wide rows, which would shift the slots.
 		const pad = (hint: FooterHint, width: number): FooterHint => ({ ...hint, action: { ...hint.action, label: hint.action.label.padEnd(width) } });
 		const groups = [
 			[pad(actions.move, 6), pad(actions.confirm, 6)],
 			[pad(actions.back, 4), pad(actions.open, 4)],
-			actions.items.map(label),
+			actions.items,
 		].filter((group) => group.length);
 		// One gap size in every state, so the shared slots never move. groupedHints would pick a
 		// wider gap when a row has no item actions.
