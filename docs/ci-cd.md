@@ -133,6 +133,15 @@ A release includes every change already merged into each selected package.
 It does not cherry-pick individual feature PRs. Unselected packages remain
 unpublished. Finish or recover an outstanding release before preparing another.
 
+### Replacing unpublished patch releases
+
+After unpublishing one or more consecutive patch versions, prepare a fresh
+patch without reusing the withdrawn versions. For one package at a time, pass
+`--replace-unpublished <oldest>,<newest>` (or just one version) and supply the
+complete user-facing notes since npm's remaining `latest`. The plan verifies
+that those versions are absent and replaces their changelog sections with the
+new release entry. Preview using `--dry-run` before opening the release PR.
+
 ### Publication and recovery
 
 Publication starts only when **main's CI jobs succeed**, including the Snyk

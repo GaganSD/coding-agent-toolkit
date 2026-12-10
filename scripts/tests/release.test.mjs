@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { packages } from "../packages.mjs";
-import { bumpVersion, checkRelease, isReleasePullRequest, makePlan, planPath, publicationState, releaseFiles, repository, selections, validatePlan, verifyArtifact, verifyUnpublished } from "../release.mjs";
+import { bumpVersion, checkRegistry, checkRelease, isReleasePullRequest, makePlan, planPath, publicationState, releaseFiles, repository, selections, validatePlan, verifyArtifact, verifyUnpublished } from "../release.mjs";
 
 const base = "a".repeat(40), head = "b".repeat(40);
 function fixture() {
@@ -61,6 +61,40 @@ test("reviewed notes that match Unreleased appear once in the new release", () =
   const files = releaseFiles(plan, path => before[path]);
   assert.equal(files["pi-ask/CHANGELOG.md"],
     "# Changelog\n\n## Unreleased\n\n## 0.1.3\n\n- Pending fix\n\n## 0.1.2\n\n- Old release\n");
+});
+
+test("replacement publishes a fresh patch and lists the withdrawn changes only once", async () => {
+  const { before } = fixture();
+  before["pi-ask/CHANGELOG.md"] = "# Changelog\n\n## Unreleased\n\n## 0.1.2\n\n- Packaging note\n\n## 0.1.1\n\n- User fix\n\n## 0.1.0\n\n- Original\n";
+  const read = path => before[path];
+  const plan = makePlan(base, selections(["pi-ask:patch"]), "- User fix", read, ["0.1.1", "0.1.2"]);
+  const generated = releaseFiles(plan, read);
+  assert.equal(generated["pi-ask/CHANGELOG.md"],
+    "# Changelog\n\n## Unreleased\n\n## 0.1.3\n\n- User fix\n\n## 0.1.0\n\n- Original\n");
+  const after = { ...before, ...generated };
+  assert.deepEqual(checkRelease(base, head, sha => path => (sha === base ? before : after)[path],
+    () => Object.keys(generated)), plan);
+
+  const latest = { version: "0.1.0" };
+  const lookup = versions => async (_, version) => versions[version] ?? null;
+  await checkRegistry(plan, lookup({ latest }));
+  await assert.rejects(checkRegistry(plan, lookup({ latest, "0.1.1": {} })), /still published/);
+  await assert.rejects(checkRegistry(plan, lookup({ latest: { version: "0.1.1" } })), /release baseline/);
+  const [item] = plan.packages;
+  assert.equal(publicationState(item, "test", null, latest), "publish");
+  assert.throws(() => publicationState(item, "test", null, { version: item.from }), /out-of-order/);
+  assert.throws(() => releaseFiles(plan, path => path.endsWith("CHANGELOG.md") ? "" : read(path)),
+    /Missing unpublished changelog section/);
+});
+
+test("replacement requires a single patch release and consecutive versions", () => {
+  const { before } = fixture();
+  const make = (selected, replaces) => makePlan(base, selections(selected), "- User fix", path => before[path], replaces);
+  for (const versions of [[], ["0.1.1"], ["0.1.2", "0.1.1"], ["0.1.0", "0.1.1", "0.1.2"], ["0.1.2", "0.1.2"]]) {
+    assert.throws(() => make(["pi-ask:patch"], versions));
+  }
+  assert.throws(() => make(["pi-ask:minor"], ["0.1.2"]), /patch bump/);
+  assert.throws(() => make(["pi-ask:patch", "pi-slate:patch"], ["0.1.2"]), /one package/);
 });
 
 test("release metadata is strictly validated", () => {
