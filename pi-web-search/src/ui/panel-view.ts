@@ -62,7 +62,8 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		const connection = auth === "required" && opt.provider && isAccount(opt.provider) ? accountValues.get(opt.provider) : undefined;
 		// A plain word in one right-hand column; problems keep their colour, normal states stay muted.
 		const word = connection?.replace(/^[●○] /u, "");
-		const hint = connection ? status(connection.startsWith("▲") ? "warning" : connection.startsWith("○") ? "dim" : "muted", word!)
+		// Every connected source (saved key, shell key, gh auth) uses the same success colour.
+		const hint = connection ? status(connection.startsWith("▲") ? "warning" : connection.startsWith("○") ? "dim" : "success", word!)
 			: opt.hint ? status(opt.hint.tone, opt.hint.text) : "";
 		return { opt, auth, hint };
 	});
@@ -111,11 +112,12 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 			return [`Key  ${chip(bullets + (panel.focused ? CURSOR_MARKER : "") + th.fg("accent", "▏"))}`, status("dim", "Paste a key. Enter checks it and saves.")];
 		}
 		const managed = acct.stored === "managed" ? [status("dim", "Stored credential: Managed by Pi")] : [];
-		if (acct.source === "env") return [status("muted", "Read-only · set in your shell."), field("Key", acct.variable ?? "Environment"), ...managed];
+		if (acct.source === "env") return [status("success", "● Connected"), field("Key", acct.variable ?? "Environment"), status("muted", "Read-only · set in your shell."), ...managed];
 		if (acct.source === "auth") return [status("success", "● Connected"), field("Key", "saved · auth.json"), ...managed];
 		if (acct.stored === "managed") return [status("muted", "Read-only · Managed by Pi"), ...managed];
 		if (acct.stored === "broken") return [status("warning", "Broken credential — edit it in Pi’s auth settings."), ...managed];
-		return [status("dim", acct.source === "gh" ? "● gh auth" : "○ No key"), field("Key", acct.source === "gh" ? "gh auth" : "No key"), ...managed];
+		if (acct.source === "gh") return [status("success", "● Connected"), field("Key", "gh auth"), ...managed];
+		return [status("dim", "○ No key"), field("Key", "No key"), ...managed];
 	};
 	const ranking = () => [
 		...(settings.offTopicFallback ? [status("dim", "Fast off-topic fallback requires vercel-ai-gateway/typesafe-ai/jev.")] : []),
