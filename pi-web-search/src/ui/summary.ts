@@ -4,29 +4,34 @@ import { accountState } from "./accounts.ts";
 import { providerName } from "./provider-names.ts";
 import { labels } from "./rows.ts";
 
-/** Current setup as label/value pairs, shared by the panel's Status row and headless `/web-search`. */
-export function settingsSummary(config: ResolvedSettings): [string, string][] {
+export type SummaryRow = { label: string; value: string; tone?: "success" | "dim" };
+export type SummarySection = { title: string; rows: SummaryRow[] };
+
+/** Current setup grouped like the panel, shared by the Status row and headless `/web-search`. */
+export function settingsSummary(config: ResolvedSettings): SummarySection[] {
 	const { enabled, provider, model } = config.classifier;
-	const names = (ids: readonly string[]) => ids.map((id) => providerName[id as keyof typeof providerName]).join(", ") || "None";
-	// One credential read per provider; each accountState call reads auth.json.
-	const connected = CREDENTIAL_PROVIDER_IDS.filter((id) => accountState(id).source);
-	const missing = CREDENTIAL_PROVIDER_IDS.filter((id) => !connected.includes(id));
+	const chain = (ids: readonly string[]) => ids.map((id) => providerName[id as keyof typeof providerName]).join(" → ") || "None";
 	return [
-		[labels.enabled, config.enabled ? "On" : "Off"],
-		[labels.web, providerName[config.web.provider]],
-		[labels.fallback, config.web.fallback.filter((id) => id !== config.web.provider).map((id) => providerName[id]).join(" → ") || "None"],
-		[labels.code, [...new Set([config.code.provider, ...config.code.fallback])].map((kind) => providerName[kind]).join(" → ")],
-		[labels.thorough, config.researchEnabled ? "On" : "Off"],
-		...(config.offTopicFallback ? [["Off-topic fallback", "On"] as [string, string]] : []),
-		[labels.classifier, (enabled || config.offTopicFallback) && provider && model ? `${provider}/${model}` : "None"],
-		["Connected", names(connected)],
-		["No key", names(missing)],
-		["Brave mode", config.brave?.mode === "web" ? "Web search" : "LLM Context"],
+		{ title: "Search", rows: [
+			{ label: labels.web, value: providerName[config.web.provider] },
+			{ label: labels.fallback, value: chain(config.web.fallback.filter((id) => id !== config.web.provider)) },
+			{ label: labels.code, value: chain([...new Set([config.code.provider, ...config.code.fallback])]) },
+			{ label: labels.thorough, value: config.researchEnabled ? "On" : "Off" },
+		] },
+		{ title: "Accounts", rows: CREDENTIAL_PROVIDER_IDS.map((id) => accountState(id).source
+			? { label: providerName[id], value: "Connected", tone: "success" as const }
+			: { label: providerName[id], value: "No key", tone: "dim" as const }) },
+		{ title: "Ranking", rows: [
+			{ label: labels.classifier, value: (enabled || config.offTopicFallback) && provider && model ? `${provider}/${model}` : "None" },
+		] },
+		{ title: "Tool", rows: [{ label: labels.enabled, value: config.enabled ? "On" : "Off" }] },
 	];
 }
 
 export function summaryText(config: ResolvedSettings): string {
-	const rows = settingsSummary(config);
-	const width = Math.max(...rows.map(([label]) => label.length));
-	return ["Web search", ...rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`)].join("\n");
+	const sections = settingsSummary(config);
+	const width = Math.max(...sections.flatMap(({ rows }) => rows.map(({ label }) => label.length)));
+	return ["Web search", ...sections.flatMap(({ title, rows }) => [
+		`── ${title}`, ...rows.map(({ label, value }) => `${label.padEnd(width)}  ${value}`),
+	])].join("\n");
 }

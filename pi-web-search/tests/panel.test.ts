@@ -788,22 +788,19 @@ test("Status sits below the Search tool switch and is read-only", () => isolated
 	const panel = await make("status");
 	const view = screen(panel);
 	assert.match(view, /── Tool[\s\S]*Search tool[\s\S]*› Status/);
-	assert.match(view, /Main Search Provider\s+Exa/);
-	assert.match(view, /Enter\s+Open\s+·\s+←\s+Back\s+→\s+Edit/);
+	assert.match(view, /── Search[\s\S]*Main Search Provider\s+Exa/);
+	assert.match(view, /── Accounts[\s\S]*Brave\s+No key/);
 	await press(panel, enter);
 	assert.equal(panel.right, false);
-	await assert.rejects(readFile(config, "utf8"));
-	// On a short terminal → opens Status and ↑↓ reach every hidden line.
+	// → moves the cursor into the summary like any other pane; nothing is saved.
 	const short = await make("status", { rows: 18 });
-	assert.match(screen(short), /↓ \d+ more/);
 	await press(short, right);
+	assert.match(screen(short), /│ › Main Search Provider/);
 	for (let i = 0; i < 12; i++) await short.handleInput(down);
-	assert.match(screen(short), /Brave mode/);
-	assert.match(screen(short), /↑ \d+ more/);
+	assert.match(screen(short), /› Search tool\s+On/);
+	await press(short, enter, left);
+	assert.equal(short.right, false);
 	await assert.rejects(readFile(config, "utf8"));
-	// Every summary line stays whole at the real overlay width, and search finds the row.
-	assert.match(screen(panel, 88), /Code Provider\(s\)[\s\S]*GitHub/);
-	assert.match(screen(panel, 88), /Context7/);
 	const searched = await make("web");
 	await press(searched, "s", "t", "a", "t", "u", "s");
 	assert.match(screen(searched), /› Status/);

@@ -63,7 +63,7 @@ export type PanelActions = {
 export class WebSearchPanel implements Component, Focusable {
 	selected: PanelRow;
 	right = false;
-	/** First visible Status line while the Status pane is open. */
+	/** Highlighted Status line while the Status pane has focus. */
 	statusScroll = 0;
 	editor?: Editor;
 	readonly search = new Input({ prompt: "" });
@@ -446,7 +446,7 @@ export class WebSearchPanel implements Component, Focusable {
 				const index = row ? visible.indexOf(row) : 0;
 				this.selectRow(visible[cycle(index, step, visible.length)]!);
 			}
-		}, this.right ? row === "status" ? "Scroll" : "Choose" : "Move");
+		}, this.right && row !== "status" ? "Choose" : "Move");
 
 		const activate = () => {
 			this.right = true;

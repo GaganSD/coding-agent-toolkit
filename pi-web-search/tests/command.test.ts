@@ -119,15 +119,21 @@ test("the default command prints the status summary outside the TUI", async () =
 		assert.equal(messages.length, 1);
 		assert.equal(messages[0].content, [
 			"Web search",
-			"Search tool                On",
+			"── Search",
 			"Main Search Provider       Exa",
 			"Backup Search Provider(s)  Parallel",
 			"Code Provider(s)           grep.app → Sourcegraph → GitHub",
 			"Multi-source               Off",
+			"── Accounts",
+			"Exa                        No key",
+			"Parallel                   No key",
+			"GitHub                     No key",
+			"Brave                      No key",
+			"Context7                   No key",
+			"── Ranking",
 			"Classifier                 None",
-			"Connected                  None",
-			"No key                     Exa, Parallel, GitHub, Brave, Context7",
-			"Brave mode                 LLM Context",
+			"── Tool",
+			"Search tool                On",
 			"Open /web-search in the terminal UI to change these.",
 		].join("\n"));
 	});

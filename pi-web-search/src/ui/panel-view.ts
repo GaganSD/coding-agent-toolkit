@@ -126,30 +126,32 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		// Ready is the normal state; only say something when the provider will be skipped.
 		return provider && !providerReady(provider) ? [status("warning", skipped)] : [];
 	};
-	// Label and value on one line when they fit; otherwise the value wraps under its label.
+	// Same rows as the provider lists: name left, value right-aligned, cursor only while focused.
 	const statusRows = (columns: number) => {
-		const summary = settingsSummary(settings);
-		const width = Math.max(...summary.map(([label]) => label.length));
-		return summary.flatMap(([label, text]) => {
-		const line = `${th.fg("muted", label.padEnd(width))}  ${th.fg("text", text)}`;
-		if (visibleWidth(line) <= columns) return [line];
-		return [th.fg("muted", label), ...wrapTextWithAnsi(th.fg("text", text), Math.max(1, columns - 2)).map((part) => `  ${part}`)];
-		});
+		const lines: string[] = [];
+		let index = 0;
+		const sections = settingsSummary(settings);
+		const count = sections.reduce((sum, { rows }) => sum + rows.length, 0);
+		panel.statusScroll = Math.min(panel.statusScroll, count - 1);
+		let activeLine = 0;
+		for (const { title, rows } of sections) {
+			lines.push(sectionRow(th, title));
+			for (const { label, value, tone } of rows) {
+				const tail = th.fg(tone ?? "muted", value);
+				const text = aligned(th.fg("text", label), tail, columns - 2, 2, Math.min(visibleWidth(tail), Math.floor((columns - 2) * 0.6)));
+				if (right && index === panel.statusScroll) activeLine = lines.length;
+				lines.push(right ? focusRow(th, text, index === panel.statusScroll, true, columns) : fit(`${gutter}${text}`, columns));
+				index++;
+			}
+		}
+		return { lines, activeLine };
 	};
 	const detailContent = (columns: number, slots: number) => {
 		if (row === "status") {
 			const info = wrapTextWithAnsi(th.fg("text", descriptions.status!), columns);
-			const rows = statusRows(columns);
-			const intro = info.length + 1 + rows.length <= slots ? [...info, ""] : [];
-			const room = slots - intro.length;
-			if (rows.length <= room) return [...intro, ...rows];
-			// Too tall: → opens the pane and ↑↓ scroll, with markers for hidden lines.
-			const visible = Math.max(1, room - 2);
-			const top = Math.min(panel.statusScroll, rows.length - visible);
-			panel.statusScroll = top;
-			const above = top ? th.fg("dim", `↑ ${top} more`) : "";
-			const below = rows.length - top - visible;
-			return [...intro, above, ...rows.slice(top, top + visible), below ? th.fg("dim", `↓ ${below} more`) : ""];
+			const { lines, activeLine } = statusRows(columns);
+			const intro = info.length + 1 + lines.length <= slots ? [...info, ""] : [];
+			return [...intro, ...optionPage(lines, activeLine, slots - intro.length)];
 		}
 		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;
 		const link = row && isAccount(row) ? providerHelp[row].keyUrl : undefined;
