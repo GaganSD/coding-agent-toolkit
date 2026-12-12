@@ -70,7 +70,7 @@ export function stackedBar(parts: readonly number[], width: number): number[] {
 
 // ---- row composition -------------------------------------------------------------------------
 // One grammar for CONTEXT, SPEED and CACHE: heading row (label left, key figure right), one
-// full-width visual row, then `label value · label value` detail rows. Padding is always spaces.
+// full-width visual row, then one `label value · label value` detail row. Padding is always spaces.
 
 export type PerfInput = { perf: SidebarPerf; usage: SidebarUsage; inner: number; tier: SidebarTier } & PerfPaint;
 type Seg = readonly [Tone, string];
@@ -115,10 +115,14 @@ function statRows(i: PerfInput, stats: readonly Seg[][], sep: Seg = DOT, label?:
 const detailStat = (label: string, value: string, tone?: Tone): Seg[] =>
   [["dim", label + " "], [tone ?? (value === "—" ? "muted" : "text"), value]];
 
-/** Lay out ordinary values and placeholders alike; let unusually long values wrap. */
-function shapedRows(i: PerfInput, stats: readonly Seg[][], widths: readonly number[]): string[] {
-  return wrapStats(stats.map((stat, n) => ({ stat, width: widths[n]! })), i.inner, visibleWidth(DOT[1]), s => s.width)
-    .flatMap(row => statRows(i, row.map(s => s.stat)));
+/** Keep details on one line; add the optional stat only if all the actual values fit. */
+function detailRow(i: PerfInput, stats: Seg[][], extra?: { stat: Seg[]; at: number }): string {
+  const sepWidth = visibleWidth(DOT[1]);
+  if (extra && stats.reduce((width, stat) => width + segWidth(stat) + sepWidth, segWidth(extra.stat)) <= i.inner) {
+    stats.splice(extra.at, 0, extra.stat);
+  }
+  const [row] = wrapStats(stats, i.inner, sepWidth, segWidth);
+  return row!.map(stat => truncateToWidth(paintSegs(i, stat), i.inner, "…")).join(i.paint(...DOT));
 }
 
 const rowBudget = (i: PerfInput, widths: readonly number[], sep = DOT, label?: string): number =>
@@ -169,7 +173,6 @@ function speedSparkline(rates: readonly number[], width: number, rows = 1): stri
 }
 
 const SPEED_RATE_WIDTH = visibleWidth("99.9 tok/s");
-const SPEED_DETAIL_WIDTHS = ["avg 20.9", "peak 27.2"].map(visibleWidth);
 const SPEED_CAPTION = "last timed reply";
 
 /** Headline is always the exact last eligible response. */
@@ -179,11 +182,10 @@ function speedRows(i: PerfInput, showOutput: boolean): string[] {
   const empty = digits === "—";
   const rate: Seg[] = [[empty ? "muted" : "text", digits], [empty ? "muted" : "dim", " tok/s"]];
   const stats = [detailStat("avg", formatRate(perf.turn.rate)), detailStat("peak", formatRate(perf.peak))];
-  if (showOutput) stats.push(detailStat("out", formatCompactTokenCount(perf.turn.output)));
-  const detail = shapedRows(i, stats, showOutput ? [...SPEED_DETAIL_WIDTHS, visibleWidth("out 2.7k")] : SPEED_DETAIL_WIDTHS);
+  const detail = detailRow(i, stats, showOutput ? { stat: detailStat("out", formatCompactTokenCount(perf.turn.output)), at: 2 } : undefined);
   const graph = (height: number): string[] => empty ? [...Array<string>(height - 1).fill(""), baseline(i)]
     : speedSparkline(perf.rates, inner, height).map(g => paint("accent", g));
-  if (i.tier !== "full") return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph(1), ...detail];
+  if (i.tier !== "full") return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph(1), detail];
   const parts = visibleWidth(SPEED_CAPTION) <= inner ? [SPEED_CAPTION] : SPEED_CAPTION.split(" ");
   const rows = statRows(i, parts.map(text => [["dim", text]]), ["dim", " "], "SPEED");
   const [a, b, c] = bigDigits(digits) as [string, string, string];
@@ -197,7 +199,7 @@ function speedRows(i: PerfInput, showOutput: boolean): string[] {
   }
   const graphHeight = inner >= 22 ? 2 : 0;
   if (graphHeight) rows.push(...graph(graphHeight));
-  return [...rows, ...detail];
+  return [...rows, detail];
 }
 
 export function formatCacheHit(rate: number | null): string {
@@ -206,7 +208,6 @@ export function formatCacheHit(rate: number | null): string {
   return `${Math.min(99.99, Math.round(rate * 10_000) / 100)}%`;
 }
 
-const CACHE_TOKEN_WIDTHS = ["read 87.6k", "new 30.2k"].map(visibleWidth);
 const CACHE_HIT_WIDTH = visibleWidth("99.99% hit");
 
 /** Headline uses the same branch totals as the bar. */
@@ -227,12 +228,11 @@ function cacheSection(i: PerfInput, showWrites: boolean): string[] {
   const { usage } = i;
   const tone = usage.total === 0 ? "muted" : undefined;
   const bar = cacheBar(i);
-  const tokens = [detailStat("read", formatCompactTokenCount(usage.cacheRead), tone)];
-  if (showWrites) tokens.push(detailStat("write", formatCompactTokenCount(usage.cacheWrite), tone));
-  tokens.push(detailStat("new", formatCompactTokenCount(usage.uncached), tone));
-  const widths = showWrites ? [CACHE_TOKEN_WIDTHS[0]!, visibleWidth("write 578"), CACHE_TOKEN_WIDTHS[1]!] : CACHE_TOKEN_WIDTHS;
+  const tokens = [detailStat("read", formatCompactTokenCount(usage.cacheRead), tone),
+    detailStat("new", formatCompactTokenCount(usage.uncached), tone)];
+  const detail = detailRow(i, tokens, showWrites ? { stat: detailStat("write", formatCompactTokenCount(usage.cacheWrite), tone), at: 1 } : undefined);
   const heading = statRows(i, [cacheHit(i)], DOT, "CACHE", CACHE_HIT_WIDTH);
-  return [...heading, bar, ...shapedRows(i, tokens, widths)];
+  return [...heading, bar, detail];
 }
 
 /** SPEED above CACHE, each a full-width section. */

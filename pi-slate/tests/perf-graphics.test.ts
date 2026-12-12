@@ -177,8 +177,8 @@ test("narrow full-tier SPEED wraps its caption, drops the graph, and keeps the r
   assert.equal(narrow[2]!.trim(), "14.6 tok/s", "big digits need more than 12 columns");
   const tinyRows = stacked(input(perf, 20, "full")).speed;
   assert.deepEqual(tinyRows.slice(0, 2).map(row => row.trim()), ["SPEED", "last timed reply"]);
-  assert.equal(tinyRows.length, 7, "two heading, three digit, and two detail rows: no graph rows");
-  assert.deepEqual(tinyRows.slice(5), ["avg 26.7 · peak 45.0", "out 12k"]);
+  assert.equal(tinyRows.length, 6, "two heading rows, three digit rows, and one detail row: no graph rows");
+  assert.deepEqual(tinyRows.slice(5), ["avg 26.7 · peak 45.0"]);
   assert.match(stacked(input(perf, 40, "full")).speed.join("\n"), /[▁-█]/);
 });
 
@@ -209,26 +209,42 @@ test("CACHE uses one track color for non-hits and shows no savings estimate", ()
   assert.equal(stacked(input(perfFixture(1000), 40, "compact")).cache[2], full[2]);
 });
 
-test("narrow stats wrap at segment boundaries, including right-aligned heading stats", () => {
+test("narrow perf details drop extras without wrapping; context heading stats can still wrap", () => {
   const now = 3_000_000;
   const base = perfFixture(now);
   const perf = base;
   const totals = { ...usage, input: 117_800, cacheRead: 87_600, cacheWrite: 0, uncached: 30_200, cost: 0.09 };
   const i = input(perf, 20, "compact", now, totals);
   const { cache, speed } = stacked(i);
-  assert.deepEqual(cache, ["CACHE     74.36% hit", "━".repeat(20), "read 87.6k", "write 0", "new 30.2k"]);
-  assert.deepEqual(speed.slice(2), ["avg 26.7 · peak 45.0", "out 12k"]);
+  assert.deepEqual(cache, ["CACHE     74.36% hit", "━".repeat(20), "read 87.6k"]);
+  assert.deepEqual(speed.slice(2), ["avg 26.7 · peak 45.0"]);
+  assert.equal(stacked({ ...i, inner: 22 }).cache[2], "read 87.6k · new 30.2k");
   assert.deepEqual(stacked({ ...i, tier: "full" }).cache.slice(2), cache.slice(2));
   const context = contextRows(i, { percent: 11, tokens: 30_200, window: 272_000, estimated: false });
   assert.deepEqual(context.slice(0, 2), ["CONTEXT          11%", "          30.2k/272k"]);
 });
 
-test("a segment is ellipsized only when it cannot fit even on its own line", () => {
+test("optional details fit based on their rendered widths, not sample values", () => {
+  const perf = { ...perfFixture(1000), peak: 33.5, turn: { output: 1000, rate: 27.2 } };
+  for (const [state, speedLine, cacheLine, cachePrimary] of [
+    [input(EMPTY_PERF, 40, "compact", 1000, sidebarUsage([])), "avg — · peak — · out 0", "read 0 · write 0 · new 0", "read 0 · new 0"],
+    [input(perf, 40, "compact"), "avg 27.2 · peak 33.5 · out 1k", "read 1.3M · write 108k · new 141k", "read 1.3M · new 141k"],
+  ] as const) {
+    const speedWidth = visibleWidth(speedLine);
+    assert.deepEqual(stacked({ ...state, inner: speedWidth }).speed.slice(2), [speedLine]);
+    assert.deepEqual(stacked({ ...state, inner: speedWidth - 1 }).speed.slice(2), [speedLine.split(" · out")[0]]);
+    const cacheWidth = visibleWidth(cacheLine);
+    assert.deepEqual(stacked({ ...state, inner: cacheWidth }).cache.slice(2), [cacheLine]);
+    assert.deepEqual(stacked({ ...state, inner: cacheWidth - 1 }).cache.slice(2), [cachePrimary]);
+  }
+});
+
+test("an individual detail is ellipsized only when it cannot fit on its own", () => {
   const perf = perfFixture(1000);
-  assert.deepEqual(stacked(input(perf, 10, "compact")).cache, ["CACHE", "84.03% hit", "━━━━━━━━━━", "read 1.3M", "write 108k", "new 141k"]);
+  assert.deepEqual(stacked(input(perf, 10, "compact")).cache, ["CACHE", "84.03% hit", "━━━━━━━━━━", "read 1.3M"]);
   const paint = (_t: string, x: string) => `\x1b[90m${x}\x1b[0m`;
   const rows = stacked({ ...input(perf, 6, "compact"), paint }).cache;
-  assert.deepEqual(rows.map(strip), ["CACHE", "84.03…", "━━━━━━", "read …", "write…", "new 1…"]);
+  assert.deepEqual(rows.map(strip), ["CACHE", "84.03…", "━━━━━━", "read …"]);
   assert(rows.every(row => visibleWidth(row) <= 6));
 });
 
