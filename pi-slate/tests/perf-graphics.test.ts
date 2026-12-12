@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TUI } from "@earendil-works/pi-tui";
-import { bigDigits, contextBar, contextRows, formatCountdown, formatRate, perfRows, stackedBar, stackedPerfRows, type PerfInput } from "../extensions/pi-slate/perf-graphics.ts";
+import { contextBar, contextRows, formatCountdown, formatRate, perfRows, stackedBar, stackedPerfRows, type PerfInput } from "../extensions/pi-slate/perf-graphics.ts";
 import { branchPerf, EMPTY_PERF, type SidebarPerf } from "../extensions/pi-slate/perf-stats.ts";
 import { Sidebar } from "../extensions/pi-slate/sidebar.ts";
 import { sidebarPerfColumns } from "../extensions/pi-slate/sidebar-layout.ts";
@@ -28,17 +28,6 @@ test("formatCountdown is m:ss and h:mm:ss after an hour, clamped", () => {
   assert.equal(formatCountdown(3_725_000), "1:02:05"); assert.equal(formatCountdown(-5), "0:00"); assert.equal(formatCountdown(Number.NaN), "0:00");
 });
 
-test("bigDigits draws three equal-width rows and blanks unknown characters", () => {
-  const rows = bigDigits("14.6");
-  assert.equal(rows.length, 3);
-  assert(rows.every(r => visibleWidth(r) === visibleWidth(rows[0]!)));
-  assert.deepEqual(bigDigits("0"), ["█▀█", "█ █", "▀▀▀"]);
-  assert.equal(visibleWidth(bigDigits("1.2k")[0]!), 3 + 1 + 1 + 1 + 3 + 1 + 3);
-  const unknown = bigDigits("1—1");
-  assert.equal(unknown[1]!.slice(4, 6), "  ", "unknown glyph is blank");
-  assert.deepEqual(bigDigits(""), ["", "", ""]);
-});
-
 test("stackedBar sums exactly to width and keeps non-zero parts visible", () => {
   for (const width of [1, 2, 3, 7, 30, 44, 60]) for (const parts of [[1, 1, 1], [1.31e6, 1.08e5, 1.41e5], [1, 0, 0], [0, 0, 5], [1, 1e9, 1], [3, 2, 1], [0.1, 0.2, 0.7], [1e308, 1e308, 1e308]]) {
     const out = stackedBar(parts, width);
@@ -55,7 +44,7 @@ test("stackedBar sums exactly to width and keeps non-zero parts visible", () => 
 test("full-layout speed graph is two rows of block bars scaled to the peak; compact keeps one row", () => {
   const perf = { ...EMPTY_PERF, rates: [100, 10, 55, 1], peak: 100 } as SidebarPerf;
   const full = stacked(input(perf, 30, "full")).speed;
-  const graph = full.slice(4, 6);
+  const graph = full.slice(1, 3);
   assert.equal(graph.length, 2);
   for (const row of graph) assert.match(row, /^[ ▁▂▃▄▅▆▇█]+$/);
   const [top, bottom] = graph as [string, string];
@@ -89,7 +78,8 @@ test("empty perf keeps the chart and footer shape, with muted placeholders", () 
   assert.deepEqual(compact.cache.slice(1), ["─".repeat(inner), "read 0 · write 0 · new 0"]);
 
   const full = stacked(input(EMPTY_PERF, inner, "full", 1000, emptyUsage));
-  assert.deepEqual(full.speed.slice(1), ["", "— tok/s", "", "", "─".repeat(inner), "avg — · peak — · out 0"]);
+  assert.equal(full.speed[0], compact.speed[0]);
+  assert.deepEqual(full.speed.slice(1), ["", "─".repeat(inner), "avg — · peak — · out 0"]);
   assert.deepEqual(full.cache.slice(1), ["─".repeat(inner), "read 0 · write 0 · new 0"]);
 
   const paint = (t: string, x: string) => t === "muted" ? `\x1b[90m${x}\x1b[0m` : x;
@@ -141,14 +131,12 @@ test("a single rate renders one block at the right", () => {
   assert.match(stacked(input(perf, 40, "compact")).speed[1]!, /^ +█$/);
 });
 
-test("full SPEED: big digits, two block-bar rows, then the same detail row", () => {
+test("full SPEED keeps the inline rate above the two-row graph", () => {
   const rows = stacked(input(perfFixture(1000), 40, "full")).speed;
-  assert.equal(rows.length, 7);
-  assert.match(rows[0]!, /^SPEED\s+last timed reply$/);
-  assert.equal(rows[2], " █  ▀▀█   █▀█ tok/s");
-  assert.match(rows[4]!, /[▁-█]/); assert.match(rows[5]!, /[▁-█]/);
-  assert.equal(rows[6], "avg 26.7 · peak 45.0 · out 12k");
-  assert(!rows.join("").includes("Turn avg"), "the 3-column table is gone");
+  assert.equal(rows.length, 4);
+  assert.match(rows[0]!, /^SPEED\s+14\.6 tok\/s$/);
+  assert.match(rows[1]!, /[▁-█]/); assert.match(rows[2]!, /[▁-█]/);
+  assert.equal(rows[3], "avg 26.7 · peak 45.0 · out 12k");
 });
 
 test("untimed replies show unknown rates rather than zeros", () => {
@@ -161,7 +149,7 @@ test("untimed replies show unknown rates rather than zeros", () => {
 test("huge numbers and tiny widths stay inside the width", () => {
   const base = perfFixture(1000);
   const perf: SidebarPerf = { ...base, peak: 1e9, rates: [12_345, 1e9], turn: { output: 9e12, rate: 1e15 } };
-  assert.equal(stacked(input(perf, 40, "full")).speed[2], "1B tok/s", "unsupported big glyphs fall back to text");
+  assert.match(stacked(input(perf, 40, "full")).speed[0]!, /^SPEED\s+1B tok\/s$/);
   for (const inner of [1, 4, 10, 16, 21, 22, 24, 30, 44, 60]) for (const tier of ["full", "compact"] as const) for (const cost of [1.2e6, 1e308, null]) {
     const i = input(perf, inner, tier, 1000, { ...usage, cacheWrite: 1e12, uncached: 1e15, cost });
     for (const r of [...perfRows(i).flat().filter(r => r !== null), ...contextRows(i, { percent: 91, tokens: 1e12, window: 1e15, estimated: true })]) {
@@ -170,16 +158,16 @@ test("huge numbers and tiny widths stay inside the width", () => {
   }
 });
 
-test("narrow full-tier SPEED wraps its caption, drops the graph, and keeps the rate", () => {
+test("narrow full-tier SPEED keeps a one-row graph and wraps the rate only when needed", () => {
   const perf = perfFixture(1000);
   const narrow = stacked(input(perf, 12, "full")).speed;
-  assert.deepEqual(narrow.slice(0, 2).map(row => row.trim()), ["SPEED   last", "timed reply"]);
-  assert.equal(narrow[2]!.trim(), "14.6 tok/s", "big digits need more than 12 columns");
-  const tinyRows = stacked(input(perf, 20, "full")).speed;
-  assert.deepEqual(tinyRows.slice(0, 2).map(row => row.trim()), ["SPEED", "last timed reply"]);
-  assert.equal(tinyRows.length, 6, "two heading rows, three digit rows, and one detail row: no graph rows");
-  assert.deepEqual(tinyRows.slice(5), ["avg 26.7 · peak 45.0"]);
-  assert.match(stacked(input(perf, 40, "full")).speed.join("\n"), /[▁-█]/);
+  assert.deepEqual(narrow.slice(0, 2).map(row => row.trim()), ["SPEED", "14.6 tok/s"]);
+  assert.match(narrow[2]!, /[▁-█]/);
+  const inline = stacked(input(perf, 20, "full")).speed;
+  assert.equal(inline.length, 3);
+  assert.match(inline[0]!, /^SPEED\s+14\.6 tok\/s$/);
+  assert.match(inline[1]!, /[▁-█]/);
+  assert.equal(inline[2], "avg 26.7 · peak 45.0");
 });
 
 test("CACHE headline and bar use branch totals and distinguish near-perfect from exact hits", () => {
@@ -263,8 +251,8 @@ test("default stacks full-width sections at 40 columns, and compact keeps the ca
   assert.equal(detailedSpeed![2], "avg 86.6 · peak 131 · out 2.7k");
   assert.equal(detailedCache![2], "read 404k · write 0 · new 29k");
   const full = perfRows({ ...i, tier: "full" }, "default");
-  assert.match(full[0]![0]!, /^SPEED +last timed reply$/);
-  assert.equal(full[0]![6], speed![2]);
+  assert.equal(full[0]![0], speed![0]);
+  assert.equal(full[0]![3], speed![2]);
   assert.deepEqual(full[1], cache);
   const cards = perfRows(i, "compact");
   assert.deepEqual(perfRows(i, "compact", true), cards);

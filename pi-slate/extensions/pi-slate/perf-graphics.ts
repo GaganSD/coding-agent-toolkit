@@ -34,19 +34,6 @@ export function formatCountdown(ms: number): string {
   return `${Math.floor(total / 3600)}:${String(Math.floor(total % 3600 / 60)).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-// 3-row block digits; every glyph row of a glyph has the same width.
-const FONT: Record<string, readonly [string, string, string]> = {
-  "0": ["█▀█", "█ █", "▀▀▀"], "1": ["▀█ ", " █ ", "▀▀▀"], "2": ["▀▀█", "█▀▀", "▀▀▀"], "3": ["▀▀█", " ▀█", "▀▀▀"],
-  "4": ["█ █", "▀▀█", "  ▀"], "5": ["█▀▀", "▀▀█", "▀▀▀"], "6": ["█▀▀", "█▀█", "▀▀▀"], "7": ["▀▀█", "  █", "  ▀"],
-  "8": ["█▀█", "█▀█", "▀▀▀"], "9": ["█▀█", "▀▀█", "▀▀▀"], ".": [" ", " ", "▀"],
-  "k": ["█ ▄", "██ ", "█ ▀"], " ": ["  ", "  ", "  "],
-};
-
-/** Three rows of block-drawn text; unknown characters render as blank. Glyphs joined by one space. */
-export function bigDigits(text: string): string[] {
-  const glyphs = [...text].map(ch => FONT[ch] ?? FONT[" "]!);
-  return [0, 1, 2].map(r => glyphs.map(g => g[r]!).join(" "));
-}
 /** Round proportional boundaries; keep positive segments visible when they fit. */
 export function stackedBar(parts: readonly number[], width: number): number[] {
   const w = Math.max(0, Math.floor(width));
@@ -69,8 +56,8 @@ export function stackedBar(parts: readonly number[], width: number): number[] {
 }
 
 // ---- row composition -------------------------------------------------------------------------
-// One grammar for CONTEXT, SPEED and CACHE: heading row (label left, key figure right), one
-// full-width visual row, then one `label value · label value` detail row. Padding is always spaces.
+// CONTEXT, SPEED and CACHE put the label left and key figure right, above a full-width
+// visualization and any detail row. Padding is always spaces.
 
 export type PerfInput = { perf: SidebarPerf; usage: SidebarUsage; inner: number; tier: SidebarTier } & PerfPaint;
 type Seg = readonly [Tone, string];
@@ -181,7 +168,6 @@ function speedSparkline(rates: readonly number[], width: number, rows = 1): stri
 const DETAIL_RATE_WIDTH = visibleWidth("99.9");
 const DETAIL_TOKEN_WIDTH = visibleWidth("99.9k");
 const SPEED_RATE_WIDTH = visibleWidth("99.9 tok/s");
-const SPEED_CAPTION = "last timed reply";
 
 /** Headline is always the exact last eligible response. */
 function speedRows(i: PerfInput, showOutput: boolean): string[] {
@@ -193,23 +179,10 @@ function speedRows(i: PerfInput, showOutput: boolean): string[] {
     detailStat("peak", formatRate(perf.peak), DETAIL_RATE_WIDTH)];
   const detail = detailRow(i, stats,
     showOutput ? { stat: detailStat("out", formatCompactTokenCount(perf.turn.output), DETAIL_TOKEN_WIDTH), at: 2 } : undefined);
-  const graph = (height: number): string[] => empty ? [...Array<string>(height - 1).fill(""), baseline(i)]
-    : speedSparkline(perf.rates, inner, height).map(g => paint("accent", g));
-  if (i.tier !== "full") return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph(1), detail];
-  const parts = visibleWidth(SPEED_CAPTION) <= inner ? [SPEED_CAPTION] : SPEED_CAPTION.split(" ");
-  const rows = statRows(i, parts.map(text => [["dim", text]]), ["dim", " "], "SPEED");
-  const [a, b, c] = bigDigits(digits) as [string, string, string];
-  const digitWidth = visibleWidth(a);
-  const big = inner >= 19; // Room for a typical block rate (14.6) and its unit.
-  if (big && digitWidth + " tok/s".length <= inner && [...digits].every(ch => ch in FONT)) {
-    rows.push(paint("text", a), paint("text", b) + " " + paint("dim", "tok/s"), paint("text", c));
-  } else {
-    const text = truncateToWidth(paintSegs(i, rate), inner, "…");
-    rows.push(...(big ? ["", text, ""] : [text]));
-  }
-  const graphHeight = inner >= 22 ? 2 : 0;
-  if (graphHeight) rows.push(...graph(graphHeight));
-  return [...rows, detail];
+  const graphHeight = i.tier === "full" && inner >= 22 ? 2 : 1;
+  const graph = empty ? [...Array<string>(graphHeight - 1).fill(""), baseline(i)]
+    : speedSparkline(perf.rates, inner, graphHeight).map(g => paint("accent", g));
+  return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph, detail];
 }
 
 export function formatCacheHit(rate: number | null): string {
