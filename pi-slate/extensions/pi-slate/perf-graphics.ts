@@ -112,17 +112,23 @@ function statRows(i: PerfInput, stats: readonly Seg[][], sep: Seg = DOT, label?:
   });
 }
 
-const detailStat = (label: string, value: string, tone?: Tone): Seg[] =>
-  [["dim", label + " "], [tone ?? (value === "—" ? "muted" : "text"), value]];
+type DetailStat = { segs: Seg[]; width: number };
 
-/** Keep details on one line; add the optional stat only if all the actual values fit. */
-function detailRow(i: PerfInput, stats: Seg[][], extra?: { stat: Seg[]; at: number }): string {
+function detailStat(label: string, value: string, minValueWidth: number, tone?: Tone): DetailStat {
+  return {
+    segs: [["dim", label + " "], [tone ?? (value === "—" ? "muted" : "text"), value]],
+    width: visibleWidth(label) + 1 + Math.max(minValueWidth, visibleWidth(value)),
+  };
+}
+
+/** Budget for populated values even while the session is empty; never spill onto a second line. */
+function detailRow(i: PerfInput, stats: DetailStat[], extra?: { stat: DetailStat; at: number }): string {
   const sepWidth = visibleWidth(DOT[1]);
-  if (extra && stats.reduce((width, stat) => width + segWidth(stat) + sepWidth, segWidth(extra.stat)) <= i.inner) {
+  if (extra && stats.reduce((width, stat) => width + stat.width + sepWidth, extra.stat.width) <= i.inner) {
     stats.splice(extra.at, 0, extra.stat);
   }
-  const [row] = wrapStats(stats, i.inner, sepWidth, segWidth);
-  return row!.map(stat => truncateToWidth(paintSegs(i, stat), i.inner, "…")).join(i.paint(...DOT));
+  const [row] = wrapStats(stats, i.inner, sepWidth, stat => stat.width);
+  return row!.map(stat => truncateToWidth(paintSegs(i, stat.segs), i.inner, "…")).join(i.paint(...DOT));
 }
 
 const rowBudget = (i: PerfInput, widths: readonly number[], sep = DOT, label?: string): number =>
@@ -172,6 +178,8 @@ function speedSparkline(rates: readonly number[], width: number, rows = 1): stri
   });
 }
 
+const DETAIL_RATE_WIDTH = visibleWidth("99.9");
+const DETAIL_TOKEN_WIDTH = visibleWidth("99.9k");
 const SPEED_RATE_WIDTH = visibleWidth("99.9 tok/s");
 const SPEED_CAPTION = "last timed reply";
 
@@ -181,8 +189,10 @@ function speedRows(i: PerfInput, showOutput: boolean): string[] {
   const digits = formatRate(perf.rates.at(-1));
   const empty = digits === "—";
   const rate: Seg[] = [[empty ? "muted" : "text", digits], [empty ? "muted" : "dim", " tok/s"]];
-  const stats = [detailStat("avg", formatRate(perf.turn.rate)), detailStat("peak", formatRate(perf.peak))];
-  const detail = detailRow(i, stats, showOutput ? { stat: detailStat("out", formatCompactTokenCount(perf.turn.output)), at: 2 } : undefined);
+  const stats = [detailStat("avg", formatRate(perf.turn.rate), DETAIL_RATE_WIDTH),
+    detailStat("peak", formatRate(perf.peak), DETAIL_RATE_WIDTH)];
+  const detail = detailRow(i, stats,
+    showOutput ? { stat: detailStat("out", formatCompactTokenCount(perf.turn.output), DETAIL_TOKEN_WIDTH), at: 2 } : undefined);
   const graph = (height: number): string[] => empty ? [...Array<string>(height - 1).fill(""), baseline(i)]
     : speedSparkline(perf.rates, inner, height).map(g => paint("accent", g));
   if (i.tier !== "full") return [...statRows(i, [rate], SPACE, "SPEED", SPEED_RATE_WIDTH), ...graph(1), detail];
@@ -204,7 +214,7 @@ function speedRows(i: PerfInput, showOutput: boolean): string[] {
 
 export function formatCacheHit(rate: number | null): string {
   if (rate === null) return "—";
-  if (rate === 1) return "all cached";
+  if (rate === 1) return "100%";
   return `${Math.min(99.99, Math.round(rate * 10_000) / 100)}%`;
 }
 
@@ -214,7 +224,7 @@ const CACHE_HIT_WIDTH = visibleWidth("99.99% hit");
 function cacheHit(i: PerfInput): Seg[] {
   const rate = sidebarCacheHit(i.usage);
   return rate === null ? [["muted", "—% hit"]]
-    : rate === 1 ? [["text", formatCacheHit(rate)]] : [["text", formatCacheHit(rate)], ["dim", " hit"]];
+    : [["text", formatCacheHit(rate)], ["dim", " hit"]];
 }
 
 /** Hit share of input; writes still count toward input, so all non-hit input shares one color. */
@@ -228,15 +238,15 @@ function cacheSection(i: PerfInput, showWrites: boolean): string[] {
   const { usage } = i;
   const tone = usage.total === 0 ? "muted" : undefined;
   const bar = cacheBar(i);
-  const tokens = [detailStat("read", formatCompactTokenCount(usage.cacheRead), tone),
-    detailStat("new", formatCompactTokenCount(usage.uncached), tone)];
-  const detail = detailRow(i, tokens, showWrites ? { stat: detailStat("write", formatCompactTokenCount(usage.cacheWrite), tone), at: 1 } : undefined);
+  const tokenStat = (label: string, count: number | null) => detailStat(label, formatCompactTokenCount(count), DETAIL_TOKEN_WIDTH, tone);
+  const tokens = [tokenStat("read", usage.cacheRead), tokenStat("new", usage.uncached)];
+  const detail = detailRow(i, tokens, showWrites ? { stat: tokenStat("write", usage.cacheWrite), at: 1 } : undefined);
   const heading = statRows(i, [cacheHit(i)], DOT, "CACHE", CACHE_HIT_WIDTH);
   return [...heading, bar, detail];
 }
 
 /** SPEED above CACHE, each a full-width section. */
-export function stackedPerfRows(i: PerfInput, details = true): Array<Array<string | null>> {
+export function stackedPerfRows(i: PerfInput, details = false): Array<Array<string | null>> {
   return [[...speedRows(i, details), null], [...cacheSection(i, details), null]];
 }
 
@@ -269,8 +279,8 @@ function cacheCard(i: PerfInput): string[] {
 }
 
 /** Null is a droppable separator; empty strings are reserved content rows. */
-export function perfRows(i: PerfInput, style: SidebarStyle = "default"): Array<Array<string | null>> {
-  if (style !== "compact") return stackedPerfRows(i);
+export function perfRows(i: PerfInput, style: SidebarStyle = "default", tokenDetails = false): Array<Array<string | null>> {
+  if (style !== "compact") return stackedPerfRows(i, tokenDetails);
   const columns = sidebarPerfColumns(i.inner);
   if (!columns) return stackedPerfRows({ ...i, tier: "compact" }, false);
   const speed = speedCard({ ...i, inner: columns.speed });

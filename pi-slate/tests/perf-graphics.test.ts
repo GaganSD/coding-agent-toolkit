@@ -74,7 +74,7 @@ test("full-layout speed graph is two rows of block bars scaled to the peak; comp
 });
 
 function stacked(i: PerfInput) {
-  const [speed, cache] = stackedPerfRows(i);
+  const [speed, cache] = stackedPerfRows(i, true);
   assert(speed && cache, "expected stacked layout");
   return { speed: speed.filter(row => row !== null), cache: cache.filter(row => row !== null) };
 }
@@ -185,7 +185,7 @@ test("narrow full-tier SPEED wraps its caption, drops the graph, and keeps the r
 test("CACHE headline and bar use branch totals and distinguish near-perfect from exact hits", () => {
   const base = perfFixture(1000);
   const perf = { ...base, cache: { ...base.cache, lastHit: 0.9956 } };
-  for (const [read, label, cells] of [[86_000, "86% hit", 34], [95_200, "95.2% hit", 38], [99_560, "99.56% hit", 39], [99_999, "99.99% hit", 39], [100_000, "all cached", 40]] as const) {
+  for (const [read, label, cells] of [[86_000, "86% hit", 34], [95_200, "95.2% hit", 38], [99_560, "99.56% hit", 39], [99_999, "99.99% hit", 39], [100_000, "100% hit", 40]] as const) {
     const totals = { ...usage, input: 100_000, cacheRead: read, cacheWrite: 0, uncached: 100_000 - read };
     const i = input(perf, 40, "compact", 1000, totals);
     const [heading, bar] = stacked({ ...i, paint: (t, x) => t === "accent" ? x.replaceAll("━", "█") : x }).cache;
@@ -224,18 +224,18 @@ test("narrow perf details drop extras without wrapping; context heading stats ca
   assert.deepEqual(context.slice(0, 2), ["CONTEXT          11%", "          30.2k/272k"]);
 });
 
-test("optional details fit based on their rendered widths, not sample values", () => {
-  const perf = { ...perfFixture(1000), peak: 33.5, turn: { output: 1000, rate: 27.2 } };
+test("detail visibility is stable as empty counters grow to three digits or compact token counts", () => {
+  const perf = { ...perfFixture(1000), peak: 131, turn: { output: 712, rate: 27.2 } };
   for (const [state, speedLine, cacheLine, cachePrimary] of [
     [input(EMPTY_PERF, 40, "compact", 1000, sidebarUsage([])), "avg — · peak — · out 0", "read 0 · write 0 · new 0", "read 0 · new 0"],
-    [input(perf, 40, "compact"), "avg 27.2 · peak 33.5 · out 1k", "read 1.3M · write 108k · new 141k", "read 1.3M · new 141k"],
+    [input(perf, 40, "compact", 1000, { ...usage, cacheRead: 712_000, cacheWrite: 108_000, uncached: 99_900 }),
+      "avg 27.2 · peak 131 · out 712", "read 712k · write 108k · new 99.9k", "read 712k · new 99.9k"],
   ] as const) {
-    const speedWidth = visibleWidth(speedLine);
-    assert.deepEqual(stacked({ ...state, inner: speedWidth }).speed.slice(2), [speedLine]);
-    assert.deepEqual(stacked({ ...state, inner: speedWidth - 1 }).speed.slice(2), [speedLine.split(" · out")[0]]);
-    const cacheWidth = visibleWidth(cacheLine);
-    assert.deepEqual(stacked({ ...state, inner: cacheWidth }).cache.slice(2), [cacheLine]);
-    assert.deepEqual(stacked({ ...state, inner: cacheWidth - 1 }).cache.slice(2), [cachePrimary]);
+    assert.deepEqual(stacked({ ...state, inner: 32 }).speed.slice(2), [speedLine]);
+    assert.deepEqual(stacked({ ...state, inner: 31 }).speed.slice(2), [speedLine.split(" · out")[0]]);
+    assert.deepEqual(stacked({ ...state, inner: 36 }).cache.slice(2), [cacheLine]);
+    assert.deepEqual(stacked({ ...state, inner: 35 }).cache.slice(2), [cachePrimary]);
+    assert.deepEqual(stacked({ ...state, inner: 22 }).cache.slice(2), [cachePrimary]);
   }
 });
 
@@ -255,15 +255,19 @@ test("default stacks full-width sections at 40 columns, and compact keeps the ca
   const [speed, cache] = perfRows(i);
   assert.match(speed![0]!, /^SPEED +131 tok\/s$/);
   assert.equal(visibleWidth(speed![1]!), 40);
-  assert.equal(speed![2], "avg 86.6 · peak 131 · out 2.7k");
+  assert.equal(speed![2], "avg 86.6 · peak 131");
   assert.match(cache![0]!, /^CACHE +93\.3% hit$/);
   assert.equal(cache![1], "━".repeat(40));
-  assert.equal(cache![2], "read 404k · write 0 · new 29k");
+  assert.equal(cache![2], "read 404k · new 29k");
+  const [detailedSpeed, detailedCache] = perfRows(i, "default", true);
+  assert.equal(detailedSpeed![2], "avg 86.6 · peak 131 · out 2.7k");
+  assert.equal(detailedCache![2], "read 404k · write 0 · new 29k");
   const full = perfRows({ ...i, tier: "full" }, "default");
   assert.match(full[0]![0]!, /^SPEED +last timed reply$/);
   assert.equal(full[0]![6], speed![2]);
   assert.deepEqual(full[1], cache);
   const cards = perfRows(i, "compact");
+  assert.deepEqual(perfRows(i, "compact", true), cards);
   assert.equal(cards.length, 1);
   assert.match(cards[0]![0]!, /^SPEED +CACHE$/);
 });

@@ -114,6 +114,8 @@ Change or remove these keys in [Shortcuts](#shortcuts), or add one to clear the 
 
 Run `/slate` to customize your layout, theme, shortcuts, and UI surfaces in one searchable panel.
 
+Under Layout, **Sidebar token details** is hidden by default. Turn it on to show output tokens and cache writes in the Default sidebar when they fit on one line.
+
 ![Slate settings panel with a live theme preview](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-settings.png)
 
 ## Independent Surfaces

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep sidebar speed and cache stats on one line without changing which stats appear as counts grow. Output tokens and cache writes are hidden by default; enable **Sidebar token details** in `/slate` to show them on wider sidebars.
+- Show cache hit percentages from `0%` to `100%`.
+
 ## 0.4.4
 
 - Deleted 13 `/slate` commands and organized everything in a new settings panel. (Try it out with `/slate`) 
