@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.4
+
 - Deleted 13 `/slate` commands and organized everything in a new settings panel. (Try it out with `/slate`) 
 - Redesigned `/prompts` picker ui & built `/skills` picker ui.
 - Fix mismatched border corners on the composer and sidebar.

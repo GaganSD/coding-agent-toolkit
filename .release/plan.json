@@ -1,18 +1,14 @@
 {
   "schema": 1,
-  "sourceSha": "a1fe6acedd1068f62e1c89b801c32c72d05bfcd7",
-  "notes": "- Support Pi 1.9 (#239).\n- Remove 4 commands and merged it into a simpified `/web-search` panel. (Try it out with `/web-search`)\n- Bug Fix: code search stopping when GitHub hits a rate limit; it now falls back to your backup providers (#239).\n- Bug Fix: Exa citations breaking on responses with Windows line endings (#239).\n- Security dependency bump: `undici` (#239).",
+  "sourceSha": "fef3c2e8f1345411a4953637e8e330ecf60c10de",
+  "notes": "\n- Deleted 13 `/slate` commands and organized everything in a new settings panel. (Try it out with `/slate`) \n- Redesigned `/prompts` picker ui & built `/skills` picker ui.\n- Fix mismatched border corners on the composer and sidebar.",
   "packages": [
     {
-      "path": "pi-web-search",
-      "name": "@gagansd/pi-web-search",
-      "from": "0.5.2",
-      "to": "0.5.3",
-      "bump": "patch",
-      "replaces": [
-        "0.5.1",
-        "0.5.2"
-      ]
+      "path": "pi-slate",
+      "name": "pi-slate",
+      "from": "0.4.3",
+      "to": "0.4.4",
+      "bump": "patch"
     }
   ]
 }
