@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.5
+
 - Regression Bug fix & added **Sidebar token details** in `/slate` to show them for wider sidebars.
 
 ## 0.4.4

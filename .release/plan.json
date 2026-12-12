@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "sourceSha": "fef3c2e8f1345411a4953637e8e330ecf60c10de",
-  "notes": "\n- Deleted 13 `/slate` commands and organized everything in a new settings panel. (Try it out with `/slate`) \n- Redesigned `/prompts` picker ui & built `/skills` picker ui.\n- Fix mismatched border corners on the composer and sidebar.",
+  "sourceSha": "6409e3fa9239dc8fbbbb86745b3d8307e30be184",
+  "notes": "- Regression Bug fix & added **Sidebar token details** in `/slate` to show them for wider sidebars.",
   "packages": [
     {
       "path": "pi-slate",
       "name": "pi-slate",
-      "from": "0.4.3",
-      "to": "0.4.4",
+      "from": "0.4.4",
+      "to": "0.4.5",
       "bump": "patch"
     }
   ]
