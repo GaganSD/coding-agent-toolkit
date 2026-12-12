@@ -23,7 +23,7 @@ pi install npm:pi-slate
 ```
 
 - Use Pi 1.4.0 or later and a terminal that supports the Kitty or iTerm2 image protocol.
-- Keep other UI extensions enabled and select only the surfaces you want pi-slate to own.
+- Open [`/slate`](#settings) to customize Slate.
 
 ## Performance Benchmarks
 
@@ -50,7 +50,7 @@ In `/slate` → Layout → Sidebar, toggle between Shown and Hidden.
 
 ### Themes
 
-Open Theme from `/slate`, or run `/theme` directly. Choose System default, Catppuccin (Latte, Frappé, Macchiato, or Mocha), Tokyo Night, or Black Metal and preview its palettes live. The Style section lets you choose the header logo and working animation or color the composer border by effort.
+Preview and customize themes in `/slate` → Theme.
 
 ![Slate theme picker previewing the Lavender palette for Catppuccin Mocha](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-theme-picker.png)
 
@@ -66,9 +66,9 @@ In Theme → Style → Working animation, choose Waves, DNA helix, Snake, or Cyl
 
 ![Slate working indicator animation](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-working.gif)
 
-### Prompt Templates
+### Prompt and Skill Pickers
 
-Run `/prompts` to find a prompt template or `/skills` to find a skill by name, description, or body. Use ↑/↓ to browse, → to focus the full preview, and ↑/↓ to scroll. ← returns to search. Enter inserts the prompt body or `/skill:<name>` without sending. In the preview, `o` opens the source file in its default app and `c` copies the body. Esc closes the picker without changing the draft.
+Use `/prompts` and `/skills` to find, preview, and insert prompts or skills without sending them.
 
 ### Claude Code Tool Style
 
@@ -91,7 +91,7 @@ Use the sidebar to view pi-subagents conversations. Enable `editor` and `sidebar
 
 ### Shortcuts
 
-Open Shortcuts from `/slate`, or run `/shortcuts` directly to assign keys to Slate actions. Saved keys take effect after the panel closes and Pi reloads.
+Customize keybindings in `/slate` → Shortcuts.
 
 ![Slate shortcuts panel with F8 assigned to Sidebar](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-shortcuts.png)
 
@@ -108,24 +108,13 @@ These work when `editor` is selected.
 | Submit selected prompt | `Enter` |
 | Expand or collapse a paste | Click the `[paste #N]` token |
 
-Change or remove these keys in `/shortcuts`, or add one to clear the prompt.
+Change or remove these keys in [Shortcuts](#shortcuts), or add one to clear the prompt.
 
-## Commands
+## Settings
 
-| Command | What it does |
-| --- | --- |
-| `/slate`, `/slate settings` | Open Slate settings. Outside the TUI, print the diagnostics report. |
-| `/theme` | Open the [Theme page](#themes) directly. `/theme slate` is also accepted. |
-| `/shortcuts` | Open the [Shortcuts page](#shortcuts) directly. |
-| `/prompts` | Search and insert a prompt template. Available only with the `editor` surface enabled. |
-| `/skills` | Search skills and insert a skill command. Available only with the `editor` surface enabled. |
-| `/exit` | Quit Pi, like `/quit`. |
+Run `/slate` to customize your layout, theme, shortcuts, and UI surfaces in one searchable panel.
 
-Type to filter settings. Use ↑/↓ to move, Enter to toggle, or Enter/→ to open a choice or page. For choices, ↑/↓ previews, Enter saves, and ← or Esc restores the previous value.
-
-- **Layout**: Show or hide the sidebar, adjust its width, change **Message Spacing** or composer details, show the process ID, and set the visible message history. The default sidebar width is 20%, capped at 40 columns; Narrow uses the minimum, Medium is 30%, and Wide is 40%. Custom widths accept 0–80%. **Session Name** shows the short ID (default), the name set by `/name`, or neither. **Sidebar styling** defaults to stacked speed and cache sections; Compact shows them side by side when they fit. Message history defaults to 100 and accepts 1–2000 or All when the transcript surface is enabled.
-- **Surfaces**: Turn individual surfaces on or off. Slate offers to reload when you close settings after making changes.
-- **Help**: Open Diagnostics or open the GitHub repo or issues from Report a bug.
+![Slate settings panel with a live theme preview](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-settings.png)
 
 ## Independent Surfaces
 
@@ -142,12 +131,9 @@ Changes are saved and require `/reload`; appearance settings stay live. A fresh 
 | `tool-cards` | Highlighted edit/write cards and grouped reads |
 | `transcript` | Visible-message window |
 
-## Compatibility and diagnostics
+## Diagnostics
 
-- Use Pi 1.4.0 or later. GitHub callouts require Pi 1.5 or later.
-- If a Slate feature is not available, Slate leaves the Pi interface unchanged for that feature.
-- Open `/slate` → Help → Diagnostics to see which features are active and why others are not available.
-- Run `/reload` to try again after a failure.
+Open `/slate` → Help → Diagnostics to see which features are active.
 
 ## License
 
