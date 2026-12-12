@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- Replace `/slate <subcommand>` and `/logo` with the `/slate` settings panel (also `/slate settings`). Theme and Shortcuts are pages in the panel and still open directly via `/theme` and `/shortcuts`.
-- Fix inconsistency with border corners.
-- Restyle the `/prompts` picker to match the other Slate panels.
-- Add `/skills` to browse skills and insert a skill command into the composer.
+- One searchable `/slate` settings panel replaces 12 `/slate` subcommands and the standalone `/logo` command.
+- Redesigned `/prompts` with scrollable previews, and added `/skills` to browse and insert skill commands.
+- Choose how speed and cache stats are laid out and how the session name appears in the sidebar.
+- Fixed mismatched border corners on the composer and sidebar.
 
 ## 0.4.3
 
