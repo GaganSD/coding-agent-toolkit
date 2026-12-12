@@ -906,6 +906,25 @@ const perfPreviewSession: SidebarSession = { ...session, working: false, lastTur
   perf: { timedReplies: 10, rates: [9, 16, 12, 20, 21, 17, 24, 20, 27.2, 22.4], peak: 27.2,
     turn: { output: 1700, rate: 20.9 }, cache: { lastHit: 0.74 } } };
 
+test("default sidebar keeps the speed headline inline across the full-height breakpoint", () => {
+  for (const height of [43, 44, 60]) for (const inner of [19, 22, 40, 64]) {
+    const { sidebar } = fixture(height);
+    sidebar.setSession(perfPreviewSession);
+    const lines = plain(sidebar.render(inner + 4));
+    const speed = lines.findIndex(line => line.startsWith("SPEED"));
+    const cache = lines.findIndex(line => line.startsWith("CACHE"));
+    const size = `${inner}×${height}`;
+    assert.ok(speed >= 0 && cache > speed, size);
+    assert.equal(lines[speed], "SPEED" + "22.4 tok/s".padStart(inner - 5), size);
+    const graphRows = height >= 44 && inner >= 22 ? 2 : 1;
+    const graph = lines.slice(speed + 1, speed + 1 + graphRows);
+    assert.ok(graph.every(line => /^[ ▁▂▃▄▅▆▇█]+$/.test(line)), size);
+    const detail = inner < 20 ? "avg 20.9" : "avg 20.9 · peak 27.2";
+    assert.deepEqual(lines.slice(speed + 1 + graphRows, cache), [detail, ""], size);
+    assert.match(lines[cache]!, /^CACHE +\d+(?:\.\d+)?% hit$/);
+  }
+});
+
 test("performance cards switch at 23 inner columns and align within the painted rails", () => {
   const { sidebar } = fixture(38);
   sidebar.setStyle("compact");
