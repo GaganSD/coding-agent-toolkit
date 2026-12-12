@@ -59,6 +59,7 @@ export class Sidebar implements Component {
   private resizeStartWidth = 0;
   private _preferredWidth?: number;
   private style: SidebarStyle = "default";
+  private tokenDetails = false;
   private sessionLabel: SessionLabel = "id";
   hidden = false;
   get splitActive(): boolean { return this.splitDispose?.active() === true; }
@@ -113,6 +114,11 @@ export class Sidebar implements Component {
   setStyle(style: SidebarStyle = "default"): void {
     if (this.style === style) return;
     this.style = style;
+    this.changed();
+  }
+  setTokenDetails(shown: boolean): void {
+    if (this.tokenDetails === shown) return;
+    this.tokenDetails = shown;
     this.changed();
   }
   setSessionLabel(label: SessionLabel = "id"): void {
@@ -364,7 +370,7 @@ export class Sidebar implements Component {
     const input: PerfInput = { perf: s.perf, usage: s.usage, inner: width, tier, paint: (t, x) => this.paint(t, x), heading: x => this.heading(x) };
     const context: Row[] = contextRows(input, { percent, tokens: s.tokens, window: s.contextWindow, estimated: s.estimated })
       .map(text => ({ text, action: branchUsage }));
-    const performance = perfRows(input, this.style).flat().map(text => text === null ? HEADER_GAP : { text });
+    const performance = perfRows(input, this.style, this.tokenDetails).flat().map(text => text === null ? HEADER_GAP : { text });
     return [status, ...(identity ? [identity] : []), model, HEADER_GAP, ...context, HEADER_GAP, ...performance, divider];
   }
   private middle(width: number, now: number): Row[] {

@@ -888,14 +888,16 @@ test("the first reply fills the performance charts without shifting the resource
     assert(empty.some(line => line.includes("— tok/s")));
     assert(empty.some(line => line.includes("—% hit")));
     assert(empty.some(line => /read +0/.test(line)));
-    assert(empty.some(line => /new +0/.test(line)));
+    const fitsNew = width - 4 >= 22;
+    assert.equal(empty.some(line => /new +0/.test(line)), fitsNew);
     assert(empty[1]!.includes("$0.00"), "$0.00 stays visible before the first reply");
     sidebar.setSession(session);
     const full = plain(sidebar.render(width)).map(line => line.replace(/ {2,}/g, " "));
     assert.equal(full.findIndex(line => line.includes("MCP")), mcp, `${width}×${height}`);
-    for (const stat of ["avg 26.7", "peak 45.0", "78.18% hit", "read 48k", "new 7.3k"]) {
+    for (const stat of ["avg 26.7", "peak 45.0", "78.18% hit", "read 48k"]) {
       assert(full.some(line => line.includes(stat)), `missing ${stat} at ${width}×${height}`);
     }
+    assert.equal(full.some(line => line.includes("new 7.3k")), fitsNew);
   }
 });
 

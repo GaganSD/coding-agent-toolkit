@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Regression Bug fix & added **Sidebar token details** in `/slate` to show them for wider sidebars.
+
 ## 0.4.4
 
 - Deleted 13 `/slate` commands and organized everything in a new settings panel. (Try it out with `/slate`) 

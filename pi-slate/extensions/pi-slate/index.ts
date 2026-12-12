@@ -96,6 +96,7 @@ type SlateConfig = SurfaceConfig & {
   density: "comfortable" | "compact";
   sidebarPercent?: number;
   sidebarStyle?: SidebarStyle;
+  sidebarTokenDetails: boolean;
   sessionLabel?: SessionLabel;
   focused?: boolean;
   messageLength?: number | "all";
@@ -163,6 +164,7 @@ function parseConfig(text: string | undefined): { config: SlateConfig; raw: Reco
       density: value.density === "compact" ? "compact" : "comfortable",
       ...(sidebarPercent === undefined ? {} : { sidebarPercent }),
       ...(value.sidebarStyle === "compact" || value.sidebarStyle === "default" ? { sidebarStyle: value.sidebarStyle } : {}),
+      sidebarTokenDetails: value.sidebarTokenDetails === true,
       ...(value.sessionLabel === "id" || value.sessionLabel === "name" || value.sessionLabel === "off" ? { sessionLabel: value.sessionLabel } : {}),
       focused: value.focused !== false,
       ...(messageLength === undefined ? {} : { messageLength }),
@@ -538,6 +540,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       sidebar.setFolds(config.sidebarSections);
       sidebar.setResources(resources);
       sidebar.setStyle(config.sidebarStyle);
+      sidebar.setTokenDetails(config.sidebarTokenDetails);
       sidebar.setSessionLabel(config.sessionLabel);
       sidebar.setPreferredWidth(config.sidebarPercent);
       sidebar.setHidden(config.focused === true);
@@ -888,6 +891,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       setProgressStyle(config.progress ?? "waves");
       if (owns("sidebar")) {
         sidebar.setStyle(config.sidebarStyle);
+        sidebar.setTokenDetails(config.sidebarTokenDetails);
         sidebar.setSessionLabel(config.sessionLabel);
         sidebar.setPreferredWidth(config.sidebarPercent);
         sidebar.setHidden(config.focused === true);
@@ -1049,6 +1053,10 @@ export default function piSlate(pi: ExtensionAPI): void {
         [["default", "Default"], ["compact", "Compact"]] as const, () => config.sidebarStyle ?? "default",
         (sidebarStyle, preview) => apply({ sidebarStyle }, `Sidebar styling set to ${sidebarStyle}`, ctx, preview)),
         "style", () => ({ ...saved(), part: "perf", on: true, sidebarStyle: config.sidebarStyle })),
+      layout(valueSetting("Sidebar token details", "Show output tokens and cache writes in the Default sidebar when they fit.",
+        [[false, "Hidden"], [true, "Shown"]] as const, () => config.sidebarTokenDetails,
+        (sidebarTokenDetails, preview) => apply({ sidebarTokenDetails }, `Sidebar token details ${sidebarTokenDetails ? "shown" : "hidden"}`, ctx, preview)),
+        "out output write cache speed"),
       layout(valueSetting<number | undefined>("Sidebar width", "Default uses 20%, up to 40 columns.",
         [[undefined, "Default"], [SIDEBAR_PERCENT_NARROW, "Narrow"], [SIDEBAR_PERCENT_MEDIUM, "Medium"], [SIDEBAR_PERCENT_WIDE, "Wide"]],
         () => config.sidebarPercent, (sidebarPercent, preview) => apply({ sidebarPercent }, widthMessage(sidebarPercent), ctx, preview), {

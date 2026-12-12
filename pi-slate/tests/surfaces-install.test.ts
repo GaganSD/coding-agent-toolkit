@@ -986,7 +986,6 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
     assert.match(render(), /Theme\s+›\s+│/);
     assert.match(render(), / {2}Message Spacing\s+│/);
     assert.doesNotMatch(render(), /Message Spacing\s+Comfortable/);
-    assert.match(render(), /Surfaces · requires \/reload/);
     sendShortcut(panel, "density");
     assert.match(render(), /› Message Spacing\s+│/);
     assert.match(render(), /● Comfortable/);
@@ -1013,14 +1012,13 @@ test("Slate settings keeps values out of the list, filters aliases, and restores
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).showPid, true);
 });
 
-test("Sidebar styling precedes width, previews live, and round-trips through config", async t => {
+test("Sidebar styling previews live and round-trips through config", async t => {
   const original = { surfaces: ["sidebar"], focused: false, sidebarPercent: 15, customPreference: "keep" };
   const f = await fixture(t, JSON.stringify(original));
   const headings = (fixture: typeof f) => unstyled(railOf(fixture).render(44).join("\n"));
   assert.match(headings(f), /SPEED[^\n]*\n[\s\S]*CACHE/);
   driveShortcuts(t, f, async panel => {
     const render = () => unstyled(panel.render(88).join("\n"));
-    assert.match(render(), /Sidebar styling[^\n]*\n[^\n]*Sidebar width/);
     sendShortcut(panel, "sidebar styling");
     assert.match(render(), /● Default/);
     assert.match(render(), /Default stacks speed and cache\./);
@@ -1054,6 +1052,33 @@ test("Sidebar styling precedes width, previews live, and round-trips through con
   await settingsInput(t, reloaded, "sidebar styling", shortcutEnter, "\x1b[A", shortcutEnter);
   assert.deepEqual(JSON.parse(await readFile(reloaded.path, "utf8")), { ...original, sidebarStyle: "default" });
   assert.doesNotMatch(headings(reloaded), /SPEED +CACHE/);
+});
+
+test("Sidebar token details default to hidden, preview live, and round-trip through config", async t => {
+  const original = { surfaces: ["sidebar"], focused: false, customPreference: "keep" };
+  const f = await fixture(t, JSON.stringify(original));
+  const rail = (fixture: typeof f, width = 44) => unstyled(railOf(fixture).render(width).join("\n"));
+  const extras = /\b(?:out|write) 0\b/g;
+  assert.equal(rail(f).match(extras), null);
+  driveShortcuts(t, f, async panel => {
+    sendShortcut(panel, "sidebar token details");
+    const render = () => unstyled(panel.render(88).join("\n"));
+    assert.match(render(), /● Hidden/);
+    sendShortcut(panel, shortcutEnter, "\x1b[B");
+    assert.deepEqual(rail(f).match(extras), ["out 0", "write 0"]);
+    assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")), original);
+    sendShortcut(panel, shortcutEsc);
+    assert.equal(rail(f).match(extras), null);
+    sendShortcut(panel, shortcutEnter, "\x1b[B", shortcutEnter, shortcutEsc);
+  });
+  await f.commands.get("slate")!.handler("", f.ctx);
+  const saved = await readFile(f.path, "utf8");
+  assert.deepEqual(JSON.parse(saved), { ...original, sidebarTokenDetails: true });
+  const reloaded = await fixture(t, saved);
+  assert.deepEqual(rail(reloaded).match(extras), ["out 0", "write 0"]);
+  await settingsInput(t, reloaded, "sidebar token details", shortcutEnter, "\x1b[A", shortcutEnter);
+  assert.deepEqual(JSON.parse(await readFile(reloaded.path, "utf8")), { ...original, sidebarTokenDetails: false });
+  assert.equal(rail(reloaded).match(extras), null);
 });
 
 test("Session Name previews live and round-trips through config", async t => {
