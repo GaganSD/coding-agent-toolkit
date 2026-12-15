@@ -1,3 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { sliceText } from "../evidence.ts";
 import { providerError } from "../providers/types.ts";
@@ -15,6 +20,53 @@ export interface DocumentText {
 	source?: "local" | "github";
 }
 
+interface PdfSession { directory?: string; closed?: boolean }
+const pdfSessions = new Map<string, PdfSession>();
+const pdfScope = new AsyncLocalStorage<PdfSession>();
+
+export function withPdfSession<T>(owner: string | undefined, run: () => T): T {
+	if (!owner) return run();
+	let session = pdfSessions.get(owner);
+	if (!session) pdfSessions.set(owner, session = {});
+	return pdfScope.run(session, run);
+}
+
+export function clearPdfSession(owner: string): void {
+	const session = pdfSessions.get(owner);
+	if (!session) return;
+	session.closed = true;
+	try {
+		if (session.directory) rmSync(session.directory, { recursive: true, force: true });
+	} catch {
+		// Temp directory cleanup is best-effort and must not interrupt shutdown.
+	} finally {
+		pdfSessions.delete(owner);
+	}
+}
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+function pdfHandoff(page: Page, url: URL): string {
+	if (page.truncated) {
+		return `PDF too large (5 MiB limit). Try: curl -L -o file.pdf ${shellQuote(url.href)} && pdftotext -layout file.pdf -`;
+	}
+	const session = pdfScope.getStore();
+	// Standalone reads have no Pi shutdown hook to remove a saved file.
+	if (!session) return `PDF not extracted: ${url.href}. Download it and pass it to the model directly.`;
+	if (session.closed) throw providerError("aborted", "PDF hand-off stopped because the session ended.");
+	let path: string;
+	try {
+		// mkdtemp creates the directory with mode 0700.
+		session.directory ??= mkdtempSync(join(tmpdir(), "pi-web-search-pdf-"));
+		path = join(session.directory, `${createHash("sha256").update(url.href).digest("hex")}.pdf`);
+		writeFileSync(path, page.bytes, { mode: 0o600 });
+	} catch {
+		throw providerError("parse_error", "Could not save the PDF to a temporary file.");
+	}
+	const file = shellQuote(path);
+	return `PDF saved: ${path}. Read it with: pdftotext -layout ${file} - (scanned? ocrmypdf ${file} out.pdf first)`;
+}
+
 export function textOf(page: Page): string {
 	const charset = /(?:^|;)\s*charset=["']?([\w-]+)/iu.exec(page.contentType)?.[1] ?? "utf-8";
 	let decoder: TextDecoder;
@@ -30,9 +82,7 @@ export async function documentFromPage(
 	slotHeld = false,
 ): Promise<DocumentText> {
 	const mime = page.contentType.split(";")[0].trim().toLowerCase();
-	if (page.pdf) {
-		return { text: `PDF not extracted: ${url.href}. Download it and pass it to the model directly.`, source: "local" };
-	}
+	if (page.pdf) return { text: pdfHandoff(page, url), source: "local" };
 	const text = textOf(page);
 	const base = page.url ?? url;
 	if (mime === "text/html" || mime === "application/xhtml+xml" || (!mime && /^\s*<(?:!doctype\s+html|html|head|body)\b/iu.test(text))) {
