@@ -11,7 +11,7 @@ import type { WebSearchDetails } from "./format.ts";
 import type { RunSearchOptions } from "./providers/index.ts";
 import { providerError, searchAbortError } from "./providers/types.ts";
 import { type SearchToolName, formatSearchError, isSearchArgumentError, searchDisabledError } from "./utils.ts";
-import { searchReadRef } from "./search_read.ts";
+import { searchReadRef, validateRefArgs } from "./search_read.ts";
 
 export const SEARCH_SCOPES = ["web", "code", "both"] as const;
 export const SEARCH_EFFORTS = ["fast", "thorough"] as const;
@@ -69,12 +69,6 @@ const SEARCH_EXAMPLES = {
 const SEARCH_SELECTORS = ["query", "urls", "ref"] as const;
 type SearchSelector = (typeof SEARCH_SELECTORS)[number];
 
-const FIELD_MODES: Partial<Record<keyof SearchInput, readonly SearchSelector[]>> = {
-	recency: ["query"], domains: ["query"],
-	find: ["ref"], cursor: ["ref"],
-	scope: ["query", "urls"], effort: ["query", "urls"],
-};
-
 const SEARCH_ALIASES = new Map<string, keyof SearchInput>([
 	["q", "query"], ["queries", "query"], ["searchquery", "query"],
 	["url", "urls"], ["uri", "urls"], ["uris", "urls"],
@@ -86,17 +80,37 @@ function example(field: keyof SearchInput): string {
 	return JSON.stringify(SEARCH_EXAMPLES[field]);
 }
 
-function unknownParameter(key: string, selectors: readonly SearchSelector[]): string {
-	const name = JSON.stringify(sliceText(key, 60));
+function callExample(selector: SearchSelector, { scope, effort }: SearchInput): SearchInput {
+	return {
+		...SEARCH_EXAMPLES[selector],
+		...(scope === undefined ? {} : { scope }),
+		...(effort === undefined ? {} : { effort }),
+	};
+}
+
+function retryExample(field: keyof SearchInput, params: SearchInput): string | undefined {
+	// Check a hypothetical retry, never using an alias value or changing params.
+	const sample: SearchInput = SEARCH_EXAMPLES[field];
+	const value = field === "effort" && params.scope === "both" ? "thorough" : sample[field];
+	const replacement = { [field]: value };
+	const candidate = { ...params, ...replacement };
+	const validated = validateKnownSearchParams(candidate, { examples: false });
+	if (validated instanceof Error || !hasValidRefArgs(validated, candidate)) return;
+	return JSON.stringify({ ...callExample(validated.kind, candidate), ...replacement });
+}
+
+function unknownParameter(key: string, fallback: string, params: SearchInput): string {
+	const label = `Unknown parameter ${parameterName(key)}.`;
 	const normalized = key.toLowerCase().replace(/[-_]/gu, "");
 	const field = Object.hasOwn(SEARCH_EXAMPLES, normalized) ? normalized as keyof SearchInput : SEARCH_ALIASES.get(normalized);
-	if (!field) return `Unknown parameter ${name}. Remove it. Example: ${example("query")}`;
-	const modes = FIELD_MODES[field];
-	const incompatible = modes && selectors.find((selector) => !modes.includes(selector));
-	if (incompatible) return `Unknown parameter ${name}. Remove it: "${field}" is not valid with "${incompatible}". Example: ${example(incompatible)}`;
+	const retry = field && params[field] === undefined ? retryExample(field, params) : undefined;
+	if (!retry) return `${label} ${fallback}`;
 	const shape = field === "urls" || field === "domains" ? " (array of strings)" : field === "query" ? " (string or array of strings)" : "";
-	const otherSelector = SEARCH_SELECTORS.some((selector) => selector === field) && selectors.some((selector) => selector !== field);
-	return `Unknown parameter ${name}. ${otherSelector ? "Remove it, or use only" : "Use"} "${field}"${shape}: ${example(field)}`;
+	return `${label} Use "${field}"${shape}: ${retry}`;
+}
+
+function parameterName(key: string): string {
+	return JSON.stringify(sliceText(key, 60));
 }
 
 /** The registered unified tool. */
@@ -109,24 +123,43 @@ type ValidatedSearch =
 
 type SearchDetails = WebSearchDetails & { rawArgs?: Readonly<Record<string, unknown>> };
 
+function hasValidRefArgs(validated: ValidatedSearch, params: SearchInput): boolean {
+	return validated.kind !== "ref" || !validateRefArgs({ ref: validated.ref, find: params.find, cursor: params.cursor }).error;
+}
+
 /**
  * Local ref reads never start a provider. Validate before any retrieval begins.
  */
 function validateSearchParams(params: SearchInput): ValidatedSearch | Error {
+	const unknown = Object.keys(params).filter((key) => !Object.hasOwn(SearchSchema.properties, key));
+	const validated = validateKnownSearchParams(params, { hasUnknown: unknown.length > 0 });
+	if (!unknown.length) return validated;
+
+	const valid = !(validated instanceof Error) && hasValidRefArgs(validated, params);
+	const removal = unknown.length === 1 ? "Remove it" : "Remove them";
+	const fallback = valid
+		? `${removal}. Example: ${JSON.stringify(callExample(validated.kind, params))}`
+		: `${removal} and fix the other arguments. Example: ${example(SEARCH_SELECTORS.find((field) => params[field] !== undefined) ?? "query")}`;
+	// With multiple unknowns no single alias correction would make the call valid.
+	const hint = unknown.length === 1 ? unknownParameter(unknown[0], fallback, params)
+		: `Unknown parameters ${unknown.map(parameterName).join(", ")}. ${fallback}`;
+	return providerError("invalid_input", validated instanceof Error ? `${validated.message}\n${hint}` : hint);
+}
+
+function validateKnownSearchParams(params: SearchInput, { examples = true, hasUnknown = false } = {}): ValidatedSearch | Error {
 	const invalid: string[] = [];
 	const conflicts: string[] = [];
-	const add = (field: keyof SearchInput, message: string) => invalid.push(`${message} Example: ${example(field)}`);
+	const add = (field: keyof SearchInput, message: string) => {
+		const retry = examples ? retryExample(field, params) : undefined;
+		invalid.push(message + (retry ? ` Example: ${retry}` : examples ? ` Retry with: ${example(field)}` : ""));
+	};
 	const { query, urls, ref, recency } = params;
 	const selectors = SEARCH_SELECTORS.filter((field) => params[field] !== undefined);
-	for (const key of Object.keys(params)) {
-		if (!Object.hasOwn(SearchSchema.properties, key)) invalid.push(unknownParameter(key, selectors));
-	}
 
 	if (selectors.length !== 1) {
 		const message = `Use exactly one of query, urls, or ref. Sent: ${selectors.join(", ") || "none"}.`;
 		// A near-miss hint already includes a call; avoid suggesting a different mode.
-		if (!selectors.length && invalid.length) invalid.push(message);
-		else add(selectors[0] ?? "query", message);
+		invalid.push(examples && (selectors.length || !hasUnknown) ? `${message} Example: ${example(selectors[0] ?? "query")}` : message);
 	}
 
 	if (params.scope !== undefined && !SEARCH_SCOPES.includes(params.scope)) {
