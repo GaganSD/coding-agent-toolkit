@@ -74,6 +74,8 @@ export interface SearchResultDetail {
 	queryGroup?: number;
 	status?: string;
 	type?: string;
+	/** Link-only hit that must not be stored or assigned a passage ref. */
+	noRef?: true;
 	/** Stable one-based hit handle, assigned in stored order before preview selection. */
 	ref?: string;
 }

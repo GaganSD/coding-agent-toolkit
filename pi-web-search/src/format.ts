@@ -195,7 +195,9 @@ export function formatWebSearchResult(
 			Math.floor((OUTPUT_BUDGET_CHARS - 600 - 240 * resultHits.length) / Math.max(1, resultHits.length))))
 		: previewChars;
 	const previewSources = new Map<EvidenceHit, { text: string; totalChars: number }>();
-	const hits = resultHits.map((hit, index) => {
+	let storedIndex = 0;
+	const hits = resultHits.map(({ noRef, ref, ...hit }, index) => {
+		if (!noRef) storedIndex++;
 		const original = result.searchResults![index];
 		const fullText = normalizedText(original.citedText ?? "", hit.source);
 		const text = original.previewText === undefined ? fullText : normalizedText(original.previewText, hit.source);
@@ -203,8 +205,8 @@ export function formatWebSearchResult(
 		const rendered: EvidenceHit = {
 			...hit,
 			...(hit.title ? { title: markedClip(hit.title, 120) } : {}),
-			...(hit.ref ? {} : continuation?.resultId && index < (continuation.storedCount ?? 0)
-				? { ref: `${continuation.resultId}:${index + 1}` } : {}),
+			...(noRef ? {} : ref ? { ref } : continuation?.resultId && storedIndex <= (continuation.storedCount ?? 0)
+				? { ref: `${continuation.resultId}:${storedIndex}` } : {}),
 			...previewFields(text, totalChars, effectivePreviewChars),
 		};
 		previewSources.set(rendered, { text, totalChars });
@@ -377,7 +379,7 @@ export function formatWebSearchResult(
 	return formatResult(text, {
 		...visible,
 		// Rich renderer details never become another copy of the model evidence.
-		searchResults: compact.searchResults?.map(({ highlight: _highlight, previewText: _previewText, ...hit }, index) => ({
+		searchResults: compact.searchResults?.map(({ highlight: _highlight, previewText: _previewText, noRef: _noRef, ref: _ref, ...hit }, index) => ({
 			...hit, ...(hits[index]?.ref ? { ref: hits[index].ref } : {}),
 		})),
 		...(clippedExcerptRows?.length ? { clippedExcerptRows } : {}),

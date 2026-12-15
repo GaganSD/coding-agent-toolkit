@@ -149,8 +149,8 @@ function resolveProviderChain(
 
 /**
  * Walks the chain in order. Retryable errors continue to the next entry;
- * a non-retryable error (including `missing_credentials` and `aborted`)
- * propagates immediately. The last error is what surfaces.
+ * a non-retryable error or an abort propagates immediately. The last error
+ * is what surfaces.
  *
  * A parent operation abort (e.g. a deadline signal composed with `withTimeout`)
  * stops the walk immediately, so a stage timeout stays retryable while an
@@ -235,7 +235,7 @@ export async function runSearch(
 				}
 				throw reason;
 			}
-			const providerErr = toProviderError(error);
+			const providerErr = toProviderError(error, kind);
 			req.onRetrieval?.(retrievalFailure(kind, providerErr));
 			if (providerErr.code === "aborted") throw providerErr;
 			if (providerErr.retryable !== true && !firstOffTopic) throw providerErr;
@@ -332,9 +332,13 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal !== undefined && signal.aborted;
 }
 
-function toProviderError(error: unknown): ProviderError {
-	if (isProviderError(error)) {
-		return error;
+function toProviderError(error: unknown, kind?: ProviderKind): ProviderError {
+	if (isProviderError(error) && (kind !== "openai" || error.retryable === true || error.code === "aborted")) return error;
+	// A failure outside the ChatGPT adapter (e.g. in result normalization)
+	// must also allow fallback, without surfacing an upstream diagnostic.
+	if (kind === "openai") {
+		if (error instanceof Error && error.name === "AbortError") return searchAbortError(undefined);
+		return providerError("tool_error", "ChatGPT search did not complete.", { retryable: true });
 	}
 	const message = error instanceof Error ? error.message : String(error);
 	return providerError("unknown", message);

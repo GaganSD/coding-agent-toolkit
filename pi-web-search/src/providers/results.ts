@@ -51,10 +51,12 @@ export function previewEvidence(result: StreamResult, maxResults: number, urls: 
 	const searchResults = selectPreview(ordered, maxResults);
 	const chosen = new Set(searchResults.flatMap((hit) => hit.url ? [hit.url] : []));
 	const omitted = all.length - searchResults.length;
+	const shown = new Set(searchResults);
+	const hasStoredOmissions = continuation && all.some((hit) => !hit.noRef && !shown.has(hit));
 	return {
 		...result, searchResults,
 		sources: all.length ? (result.sources ?? []).filter((source) => chosen.has(source.url)) : result.sources,
-		warnings: [...(result.warnings ?? []), ...(omitted ? [`${omitted} additional result(s) omitted from the preview; ${continuation ? "use search({ref}) for stored evidence" : "retrieve cited URLs again for more evidence"}.`] : [])],
+		warnings: [...(result.warnings ?? []), ...(omitted ? [`${omitted} additional result(s) omitted from the preview; ${hasStoredOmissions ? "use search({ref}) for stored evidence" : "retrieve cited URLs again for more evidence"}.`] : [])],
 	};
 }
 
