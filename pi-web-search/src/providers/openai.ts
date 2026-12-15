@@ -3,7 +3,7 @@ import { domainPolicy } from "./filters.ts";
 import type { SearchRequest } from "./index.ts";
 import { publicResultUrl } from "./result-url.ts";
 import { sourcesFromResults } from "./results.ts";
-import { asRecord, providerError, searchAbortError, type SearchResultDetail, type StreamResult } from "./types.ts";
+import { asRecord, isProviderError, providerError, searchAbortError, type ProviderError, type SearchResultDetail, type StreamResult } from "./types.ts";
 
 const CHATGPT_MODEL = "gpt-6.2-sol";
 const USAGE_LIMIT = /usage[_ ]limit|usage_not_included|rate[_ ]limit|insufficient_quota|too many requests/iu;
@@ -13,10 +13,24 @@ const routes = [
 ];
 
 const missingLogin = () => providerError("missing_credentials", "ChatGPT search needs a Pi OAuth login.", { retryable: true });
+const failedSearch = () => providerError("tool_error", "ChatGPT search did not complete.", { retryable: true });
+const abortedSearch = () => searchAbortError(undefined, "ChatGPT search was aborted.");
 
 export async function openaiSearch(req: SearchRequest): Promise<StreamResult> {
+	if (req.signal?.aborted) throw searchAbortError(req.signal.reason);
+	const outcome = await searchChatGPT(req).catch((error: unknown) => {
+		if (req.signal?.aborted) return searchAbortError(req.signal.reason);
+		if ((error instanceof Error && error.name === "AbortError") || (isProviderError(error) && error.code === "aborted")) return abortedSearch();
+		// Registry and SDK exceptions can contain credentials or provider diagnostics.
+		return failedSearch();
+	});
+	if (outcome instanceof Error) throw outcome;
+	return outcome;
+}
+
+async function searchChatGPT(req: SearchRequest): Promise<StreamResult | ProviderError> {
 	const registry = req.modelRegistry;
-	if (!registry) throw missingLogin();
+	if (!registry) return missingLogin();
 	const models = registry.getAll();
 	for (const route of routes) {
 		const candidates = models.filter((model) => model.provider === route.provider && model.api === route.api && registry.isUsingOAuth(model));
@@ -27,7 +41,7 @@ export async function openaiSearch(req: SearchRequest): Promise<StreamResult> {
 		const provider = registry.getProvider(route.provider);
 		if (!provider) continue;
 		const auth = await registry.getApiKeyAndHeaders(model);
-		if (req.signal?.aborted) throw searchAbortError(req.signal.reason);
+		if (req.signal?.aborted) return searchAbortError(req.signal.reason);
 		if (!auth.ok || !auth.apiKey || auth.apiKey.startsWith("sk-")) continue;
 		// Never forward subscription credentials to a model or auth URL override.
 		if ((auth.baseUrl ?? model.baseUrl).replace(/\/+$/u, "") !== route.base) continue;
@@ -74,22 +88,21 @@ export async function openaiSearch(req: SearchRequest): Promise<StreamResult> {
 			},
 		};
 		const result = await provider.stream({ ...model, baseUrl: route.base }, context, options).result();
-		if (req.signal?.aborted) throw searchAbortError(req.signal.reason);
+		if (req.signal?.aborted) return searchAbortError(req.signal.reason);
+		if (result.stopReason === "aborted") return abortedSearch();
 		if (usageLimited || status === 429 || USAGE_LIMIT.test(result.errorMessage ?? "")) {
-			throw providerError("rate_limited", "ChatGPT search reached its plan usage limit.", { status: 429 });
+			return providerError("rate_limited", "ChatGPT search reached its plan usage limit.", { status: 429 });
 		}
-		if (status === 401 || status === 403) throw missingLogin();
-		if (status !== undefined && status >= 400) throw providerError("http_error", `ChatGPT search failed with status ${status}.`, { status });
-		if (result.stopReason === "error" || result.stopReason === "aborted") {
-			throw providerError("tool_error", "ChatGPT search did not complete.", { retryable: true });
-		}
+		if (status === 401 || status === 403) return missingLogin();
+		if (status !== undefined && status >= 400) return providerError("http_error", `ChatGPT search failed with status ${status}.`, { status });
+		if (result.stopReason === "error") return failedSearch();
 		const searchResults = [...cited.values(), ...[...searched].flatMap(([url, hit]) => cited.has(url) ? [] : [hit])];
 		return {
 			providerKind: "openai", searchResults, sources: sourcesFromResults(searchResults),
 			text: cited.size ? result.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n") : "",
 		};
 	}
-	throw missingLogin();
+	return missingLogin();
 }
 
 function collectItem(value: unknown, cited: Map<string, SearchResultDetail>, searched: Map<string, SearchResultDetail>) {
