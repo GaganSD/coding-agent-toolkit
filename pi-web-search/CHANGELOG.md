@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Explain how to fix invalid search arguments and retain the rejected call in result details.
 
 ## 0.5.3
 

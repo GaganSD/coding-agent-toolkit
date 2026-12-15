@@ -260,9 +260,9 @@ test("unified search rejects absent, multiple, unknown, and inappropriate select
 		[{ urls: ["https://example.test"], ref: "0:1" }, /Use exactly one of query, urls, or ref/],
 		[{ query: "   " }, /query must not be blank/],
 		[{ urls: [] }, /urls must contain at least one URL/],
-		[{ query: "one", find: "needle" }, /find and cursor require ref/],
-		[{ urls: ["https://example.test"], cursor: "next" }, /find and cursor require ref/],
-		[{ query: "one", limit: 5 }, /Unknown parameter: limit/],
+		[{ query: "one", find: "needle" }, /find requires ref/],
+		[{ urls: ["https://example.test"], cursor: "next" }, /cursor requires ref/],
+		[{ query: "one", limit: 5 }, /Unknown parameter "limit"/],
 		[{ urls: ["https://example.test"], scope: "code" }, /urls accept only web scope/, "scope_conflict"],
 		[{ ref: "0:1", scope: "web" }, /ref does not accept scope/, "scope_conflict"],
 		[{ ref: "0:1", effort: "fast" }, /ref does not accept effort/],
@@ -507,7 +507,7 @@ test("batches run three queries concurrently and preserve their order, refs, and
 		assert.equal((response.structuredContent as WebSearchDetails).searchResults?.[1].queryGroup, 2);
 	});
 	const rejected = await search("call", { query: ["a", "b", "c", "d"] }, undefined, undefined, ctx);
-	assert.equal(rejected.details.error?.message, "search failed (invalid_input): query accepts 1 to 3 strings.");
+	assert.equal(rejected.details.error?.message, 'search failed (invalid_input): query accepts 1 to 3 strings. Example: {"query":"weather forecast"}');
 });
 
 test("a batch shares the 8000-character budget with evidence from each query", async () => {
