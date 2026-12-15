@@ -11,6 +11,19 @@ This file is a navigation index for agents, not an API specification. Paths are 
 - [Efficiency and continuation](docs/efficiency.md): URL-only fetch, local evidence refs, preview budgets, and reuse/cooldowns.
 - [Multi-source search and Jev](docs/research.md): judgment settings, exact Pi classifier pin, and fail-open behavior.
 
+## Codemode
+
+Search in parallel and return only passages from the first two unique URLs:
+
+```js
+const queries = ["AbortSignal timeout", "AbortSignal any", "AbortController examples"];
+const results = await Promise.all(queries.map(query => tools.search({ query })));
+const urls = [...new Set(results.flatMap(r => (r.searchResults ?? []).map(hit => hit.url)).filter(Boolean))].slice(0, 2);
+if (!urls.length) return [];
+const pages = await tools.search({ urls });
+return (pages.searchResults ?? []).map(hit => hit.citedText).filter(Boolean);
+```
+
 ## Source contracts
 
 - [Tool registration](src/index.ts): the single registered `search` tool, first-run welcome, and `/web-search`.

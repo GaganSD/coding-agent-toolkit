@@ -46,6 +46,17 @@ The agent sends exactly one of `query`, `urls` or `ref`:
 | `ref` | Read a stored result again, without a network request |
 | `effort` | `fast` (default) or `thorough`. Thorough queries several sources at once. |
 
+In codemode, search in parallel and return only passages from the first two unique URLs:
+
+```js
+const queries = ["AbortSignal timeout", "AbortSignal any", "AbortController examples"];
+const results = await Promise.all(queries.map(query => tools.search({ query })));
+const urls = [...new Set(results.flatMap(r => (r.searchResults ?? []).map(hit => hit.url)).filter(Boolean))].slice(0, 2);
+if (!urls.length) return [];
+const pages = await tools.search({ urls });
+return (pages.searchResults ?? []).map(hit => hit.citedText).filter(Boolean);
+```
+
 ## Sources
 
 | Scope | Default order | Optional |

@@ -1,9 +1,9 @@
 # Changelog
 
 ## Unreleased
-
 - Explain how to fix invalid search arguments and retain the rejected call in result details.
 - Save PDFs from URL reads to private session temp files and return a `pdftotext` hint.
+- Document and test structured search results and offline refs in codemode.
 - Add opt-in ChatGPT plan web search using Pi’s OAuth login, with Exa and Parallel as backups.
 
 ## 0.5.3
