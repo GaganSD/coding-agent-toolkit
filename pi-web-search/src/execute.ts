@@ -179,6 +179,7 @@ export async function executeSearch(
 				settings: resolved,
 				sessionId: ctx.sessionManager?.getSessionId?.(),
 				modelId: ctx.model?.id,
+				modelRegistry: ctx.modelRegistry,
 				onRetrieval: retrieval.observe,
 			};
 			const availability = options.availability ?? providerAvailability(family);
@@ -245,14 +246,16 @@ export async function executeSearch(
 			// Store only post-policy evidence. Suppressed passages must never reappear.
 			const unique = batched ? judged : previewEvidence(uniqueEvidence(judged), Number.MAX_SAFE_INTEGER, urls.urls);
 			const owner = evidenceOwner(ctx);
-			const continuation = owner ? evidenceStore.put(owner, unique) : undefined;
+			const storedHits = unique.searchResults?.filter((hit) => !hit.noRef);
+			const continuation = owner ? evidenceStore.put(owner, { ...unique, searchResults: storedHits }) : undefined;
 			// Assign refs once, in stored order, before family selection or output budgeting.
+			let storedIndex = 0;
 			const referenced = continuation ? {
 				...unique,
-				searchResults: unique.searchResults?.map((hit, index) => ({
-					...hit,
-					...(index < continuation.storedCount ? { ref: `${continuation.resultId}:${index + 1}` } : {}),
-				})),
+				searchResults: unique.searchResults?.map((hit) => {
+					if (hit.noRef || storedIndex >= continuation.storedCount) return { ...hit, noRef: true as const };
+					return { ...hit, ref: `${continuation.resultId}:${++storedIndex}` };
+				}),
 			} : unique;
 			const selected = batched ? referenced : previewEvidence(referenced, resolved.maxResults, urls.urls, !!continuation);
 			const preview = {

@@ -17,6 +17,7 @@ export function settingsSummary(config: ResolvedSettings): SummarySection[] {
 			{ label: labels.fallback, value: chain(config.web.fallback.filter((id) => id !== config.web.provider)) },
 			{ label: labels.code, value: chain([...new Set([config.code.provider, ...config.code.fallback])]) },
 			{ label: labels.thorough, value: config.researchEnabled ? "On" : "Off" },
+			...(config.openaiEnabled ? [{ label: labels.openai, value: "On" }] : []),
 		] },
 		{ title: "Accounts", rows: CREDENTIAL_PROVIDER_IDS.map((id) => accountState(id).source
 			? { label: providerName[id], value: "Connected", tone: "success" as const }

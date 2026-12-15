@@ -58,6 +58,7 @@ export interface ResolvedSettings {
 	web: FamilyChain;
 	code: FamilyChain;
 	researchEnabled: boolean;
+	openaiEnabled?: true;
 	classifier: ClassifierSettings;
 	offTopicFallback?: typeof OFF_TOPIC_CALIBRATION;
 	brave?: { mode: "context" | "web" };
@@ -88,6 +89,7 @@ export interface WebSearchConfig {
 	web?: Partial<FamilyChain> & { fallbackOnOffTopic?: boolean };
 	code?: Partial<FamilyChain>;
 	research?: { enabled?: boolean };
+	openai?: { enabled?: boolean };
 	brave?: { mode?: "context" | "web" };
 	fetch?: { jinaFallback?: boolean };
 	classifier?: Partial<Omit<ClassifierSettings, "weights">> & {
@@ -107,8 +109,9 @@ export type WebSearchConfigResult =
 	| { status: "invalid"; path: string; error: InvalidConfigError }
 	| { status: "ok"; path: string; config: WebSearchConfig };
 
-const PROVIDER_KIND_SET = new Set<string>(PROVIDER_KINDS);
-const CONFIG_KEYS = new Set(["enabled", "web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch"]);
+const CHAIN_PROVIDERS = PROVIDER_KINDS.filter((provider) => provider !== "openai");
+const PROVIDER_KIND_SET = new Set<string>(CHAIN_PROVIDERS);
+const CONFIG_KEYS = new Set(["enabled", "web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch", "openai"]);
 
 export const DEFAULT_CLASSIFIER_SETTINGS: ClassifierSettings = {
 	enabled: false,
@@ -195,8 +198,8 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 		if (!(key in parsed)) continue;
 		const block = parsed[key];
 		const message = key === "web"
-			? `"web" accepts provider, fallback, and boolean fallbackOnOffTopic. Providers: ${quotedList(PROVIDER_KINDS)}.`
-			: `"code" must contain only a valid provider and/or fallback array: ${quotedList(PROVIDER_KINDS)}.`;
+			? `"web" accepts provider, fallback, and boolean fallbackOnOffTopic. Providers: ${quotedList(CHAIN_PROVIDERS)}.`
+			: `"code" must contain only a valid provider and/or fallback array: ${quotedList(CHAIN_PROVIDERS)}.`;
 		if (!isPlainObject(block)) return fail(message, [key]);
 		const allowed = new Set(["provider", "fallback"]);
 		if (key === "web") allowed.add("fallbackOnOffTopic");
@@ -226,15 +229,16 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 		config.fetch = block;
 	}
 
-	if ("research" in parsed) {
-		const research = parsed.research;
-		const message = '"research" must be an object with an optional boolean "enabled".';
-		if (!isPlainObject(research)) return fail(message, ["research"]);
+	for (const key of ["research", "openai"] as const) {
+		if (!(key in parsed)) continue;
+		const block = parsed[key];
+		const message = `"${key}" must be an object with an optional boolean "enabled".`;
+		if (!isPlainObject(block)) return fail(message, [key]);
 		const allowed = new Set(["enabled"]);
-		const [extra] = unknownKeys(research, allowed);
-		if (extra !== undefined) return fail(message, ["research", extra], { allowed, object: research });
-		if ("enabled" in research && typeof research.enabled !== "boolean") return fail(message, ["research", "enabled"]);
-		config.research = research;
+		const [extra] = unknownKeys(block, allowed);
+		if (extra !== undefined) return fail(message, [key, extra], { allowed, object: block });
+		if ("enabled" in block && typeof block.enabled !== "boolean") return fail(message, [key, "enabled"]);
+		config[key] = block;
 	}
 
 	if ("classifier" in parsed) {
@@ -301,7 +305,7 @@ export async function configureJudgment(
 
 export type SearchSettingEdit =
 	| { kind: "set"; field: "enabled"; value: boolean }
-	| { kind: "set"; field: "research"; value: boolean }
+	| { kind: "set"; field: "research" | "openai"; value: boolean }
 	| { kind: "set"; field: "maxResults"; value: number }
 	| { kind: "promote" | "include" | "remove"; family: ProviderFamily; provider: ProviderKind }
 	| { kind: "reorder"; family: ProviderFamily; provider: ProviderKind; delta: -1 | 1 };
@@ -310,9 +314,9 @@ export type SearchSettingEdit =
 export async function saveSearchSetting(edit: SearchSettingEdit): Promise<boolean> {
 	return updateConfig((config) => {
 		if (edit.kind === "set") {
-			if (edit.field === "enabled") config.enabled = edit.value;
-			else if (edit.field === "research") config.research = { ...config.research, enabled: edit.value };
-			else config.maxResults = clampMaxResults(edit.value);
+			if (edit.field === "maxResults") config.maxResults = clampMaxResults(edit.value);
+			else if (edit.field === "enabled") config.enabled = edit.value;
+			else config[edit.field] = { enabled: edit.value };
 			return;
 		}
 		const { family, provider } = edit;
@@ -482,6 +486,7 @@ export function applyConfig(
 		web,
 		code,
 		researchEnabled: config.research?.enabled === true,
+		...(config.openai?.enabled === true ? { openaiEnabled: true as const } : {}),
 		classifier: applyClassifierConfig(config.classifier, notices),
 		...(offTopicFallback ? { offTopicFallback } : {}),
 		brave: { mode: config.brave?.mode ?? "context" },

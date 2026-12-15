@@ -1,4 +1,4 @@
-export type ProviderKind = "exa" | "parallel" | "grep" | "sourcegraph" | "github" | "brave" | "context7";
+export type ProviderKind = "exa" | "parallel" | "grep" | "sourcegraph" | "github" | "brave" | "context7" | "openai";
 /** Jina extracts known pages; it never participates in search routing. */
 export type EvidenceProvider = ProviderKind | "jina" | "local";
 
@@ -18,6 +18,7 @@ export const PROVIDER_FAMILY: Record<ProviderKind, ProviderFamily> = {
 	github: "code",
 	brave: "web",
 	context7: "code",
+	openai: "web",
 };
 
 export const PROVIDER_KINDS: readonly ProviderKind[] = [
@@ -28,6 +29,7 @@ export const PROVIDER_KINDS: readonly ProviderKind[] = [
 	"github",
 	"brave",
 	"context7",
+	"openai",
 ];
 
 const SOURCE_FAMILIES = new Map<string, ProviderFamily>([...Object.entries(PROVIDER_FAMILY), ["jina", "web"], ["local", "web"]]);
@@ -72,6 +74,8 @@ export interface SearchResultDetail {
 	queryGroup?: number;
 	status?: string;
 	type?: string;
+	/** Link-only hit that must not be stored or assigned a passage ref. */
+	noRef?: true;
 	/** Stable one-based hit handle, assigned in stored order before preview selection. */
 	ref?: string;
 }

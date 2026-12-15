@@ -49,9 +49,11 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
+	assert.match(screen(panel), /› ChatGPT plan search/);
+	await panel.handleInput("j");
 	assert.match(screen(panel), /› Exa/);
 	await panel.handleInput("k");
-	assert.match(screen(panel), /› Results/);
+	assert.match(screen(panel), /› ChatGPT plan search/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	const tiny = await make("thorough", { rows: 8 });
 	assert.ok(tiny.render(35).length <= 6);

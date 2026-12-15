@@ -1,3 +1,4 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { braveApiKey, githubToken } from "../env.ts";
 import type { OffTopicAssessment } from "../classifier/offtopic.ts";
 import { type ResolvedSettings } from "./config.ts";
@@ -36,6 +37,8 @@ export interface SearchRequest {
 	/** Optional analytics for Parallel; the session ID is hashed before sending. */
 	sessionId?: string;
 	modelId?: string;
+	/** Pi's request-time credentials for ChatGPT-plan web search. */
+	modelRegistry?: Pick<ExtensionContext["modelRegistry"], "getAll" | "getApiKeyAndHeaders" | "getProvider" | "isUsingOAuth">;
 	onRetrieval?: (event: RetrievalEvent) => void;
 }
 
@@ -69,6 +72,7 @@ export function providerAvailability(family?: ProviderFamily): Record<ProviderKi
 	return {
 		exa: true,
 		brave: family !== "code" && braveApiKey() !== undefined,
+		openai: family !== "code",
 		parallel: true,
 		grep: code,
 		sourcegraph: code,
@@ -95,6 +99,7 @@ function listRunnableProviders(
 	const chain: ProviderKind[] = [];
 	for (const kind of preferred) {
 		if (
+			kind !== "openai" &&
 			availability[kind] === true &&
 			!chain.includes(kind)
 		) {
@@ -127,8 +132,12 @@ function resolveProviderChain(
 		}
 	};
 
+	if (family === "web" && settings.openaiEnabled) {
+		for (const kind of ["openai", ...DEFAULT_CHAIN.web] as const) add(kind);
+		return chain;
+	}
 	for (const kind of [configured.provider, ...configured.fallback]) {
-		add(kind);
+		if (kind !== "openai") add(kind);
 	}
 	if (chain.length === 0) {
 		for (const kind of DEFAULT_CHAIN[family]) {
@@ -140,8 +149,8 @@ function resolveProviderChain(
 
 /**
  * Walks the chain in order. Retryable errors continue to the next entry;
- * a non-retryable error (including `missing_credentials` and `aborted`)
- * propagates immediately. The last error is what surfaces.
+ * a non-retryable error or an abort propagates immediately. The last error
+ * is what surfaces.
  *
  * A parent operation abort (e.g. a deadline signal composed with `withTimeout`)
  * stops the walk immediately, so a stage timeout stays retryable while an
@@ -204,7 +213,7 @@ export async function runSearch(
 				req.onRetrieval?.(outcome(kind, result));
 				continue;
 			}
-			if (webSearch && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
+			if (webSearch && kind !== "openai" && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
 				const assessment = await options.reviewRelevance(result);
 				if (assessment.warning) notes.push(assessment.warning);
 				if (assessment.offTopic) {
@@ -226,7 +235,7 @@ export async function runSearch(
 				}
 				throw reason;
 			}
-			const providerErr = toProviderError(error);
+			const providerErr = toProviderError(error, kind);
 			req.onRetrieval?.(retrievalFailure(kind, providerErr));
 			if (providerErr.code === "aborted") throw providerErr;
 			if (providerErr.retryable !== true && !firstOffTopic) throw providerErr;
@@ -286,7 +295,7 @@ function withNotes(result: StreamResult, notes: string[]): StreamResult {
 async function retrieve(kind: ProviderKind, req: SearchRequest, transport: SearchTransport): Promise<StreamResult> {
 	const web = providerFamily(kind) === "web";
 	const request = web ? { ...req, library: undefined } : { ...req, filters: undefined, objective: undefined };
-	const result = await runTransport((input) => reuseTransport(kind, input, transport), request);
+	const result = await runTransport(kind === "openai" ? transport : (input) => reuseTransport(kind, input, transport), request);
 	return web ? applyDomainFilter(result, req.filters?.domains) : result;
 }
 
@@ -323,9 +332,13 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal !== undefined && signal.aborted;
 }
 
-function toProviderError(error: unknown): ProviderError {
-	if (isProviderError(error)) {
-		return error;
+function toProviderError(error: unknown, kind?: ProviderKind): ProviderError {
+	if (isProviderError(error) && (kind !== "openai" || error.retryable === true || error.code === "aborted")) return error;
+	// A failure outside the ChatGPT adapter (e.g. in result normalization)
+	// must also allow fallback, without surfacing an upstream diagnostic.
+	if (kind === "openai") {
+		if (error instanceof Error && error.name === "AbortError") return searchAbortError(undefined);
+		return providerError("tool_error", "ChatGPT search did not complete.", { retryable: true });
 	}
 	const message = error instanceof Error ? error.message : String(error);
 	return providerError("unknown", message);
@@ -465,6 +478,7 @@ const transportLoaders: Record<ProviderKind, [load: () => Promise<unknown>, expo
 	sourcegraph: [() => import("./sourcegraph.ts"), "sourcegraphSearch"],
 	github: [() => import("./github.ts"), "githubSearch"],
 	brave: [() => import("./brave.ts"), "braveSearch"],
+	openai: [() => import("./openai.ts"), "openaiSearch"],
 	context7: [() => import("./context7.ts"), "context7Search"],
 };
 const loadedTransports = new Map<ProviderKind, SearchTransport | ProviderError>();

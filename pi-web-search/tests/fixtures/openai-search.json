@@ -1,0 +1,48 @@
+[
+  {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+      "type": "web_search_call",
+      "status": "completed",
+      "action": {
+        "type": "search",
+        "query": "site:iana.org domains reserved IANA Example Domains official",
+        "sources": [
+          { "type": "url", "url": "https://www.iana.org/domains/reserved" },
+          { "type": "url", "url": "https://www.iana.org/help/example-domains" },
+          { "type": "url", "url": "https://www.iana.org/help/example-domains?a=b" },
+          { "type": "url", "url": "https://www.iana.org/domains/root/db/example.html" }
+        ]
+      }
+    }
+  },
+  {
+    "type": "response.output_item.done",
+    "output_index": 1,
+    "item": { "type": "web_search_call", "status": "completed", "action": { "type": "open_page" } }
+  },
+  {
+    "type": "response.output_item.done",
+    "output_index": 2,
+    "item": {
+      "id": "msg_fixture",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "IANA’s official “Example Domains” page explains that `example.com` and `example.org` are reserved for use in documentation. ([iana.org](https://www.iana.org/help/example-domains))",
+          "annotations": [
+            { "type": "url_citation", "url": "https://www.iana.org/help/example-domains", "title": "Example Domains", "start_index": 124, "end_index": 179 }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "type": "response.completed",
+    "response": { "status": "completed", "output": [] }
+  }
+]

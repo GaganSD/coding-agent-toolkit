@@ -52,11 +52,15 @@ export function domainMatcher(domains: readonly string[]): (value?: string) => b
 export function applyDomainFilter(result: StreamResult, domains?: string[]): StreamResult {
 	if (!domains?.length) return result;
 	const allows = domainMatcher(domains);
+	const searchResults = result.searchResults?.filter((hit) => allows(hit.url));
+	// Unbound provider summaries may mention blocked sources. ChatGPT marks
+	// individual answer passages with citations, so retain only allowed passages.
+	const text = result.providerKind === "openai"
+		? [...new Set(searchResults?.flatMap((hit) => hit.citedText ? [hit.citedText] : []))].join("\n\n") : "";
 	return {
 		...result,
-		// Provider summaries are not individually bound to an allowed source.
-		text: "",
-		searchResults: result.searchResults?.filter((hit) => allows(hit.url)),
+		text,
+		searchResults,
 		sources: result.sources?.filter((source) => allows(source.url)),
 	};
 }
