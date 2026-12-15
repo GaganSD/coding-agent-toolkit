@@ -165,7 +165,7 @@ export async function executeSearch(
 			throw searchAbortError(signal.reason);
 		}
 		if (params.fetchOnly && urls.urls.length === 0) {
-			throw providerError("invalid_input", "Supply a query or at least one valid HTTP(S) URL.");
+			throw providerError("invalid_input", 'urls must contain at least one valid HTTP(S) URL. Example: {"urls":["https://example.com"]}');
 		}
 		const family = params.scope === "both" ? undefined : params.scope;
 		const composed = withTimeout(signal, resolved.timeoutMs);
@@ -189,7 +189,7 @@ export async function executeSearch(
 			const retrieveQuery = async (original: string): Promise<QueryResult> => {
 				const trimmed = original.trim();
 				const parsed = family === "web" ? { query: trimmed } : parseLibraryQuery(trimmed);
-				if (parsed.library && !parsed.query) throw providerError("invalid_input", "library: requires search terms.");
+				if (parsed.library && !parsed.query) throw providerError("invalid_input", 'query with library: requires search terms. Example: {"scope":"code","query":"useEffect library:/facebook/react"}');
 				const req: SearchRequest = {
 					...request,
 					...parsed,

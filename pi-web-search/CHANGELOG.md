@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Explain how to fix invalid search arguments and retain the rejected call in result details.
 
 - Save PDFs from URL reads to private session temp files and return a `pdftotext` hint.
 

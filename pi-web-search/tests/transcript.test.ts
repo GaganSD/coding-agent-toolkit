@@ -146,7 +146,7 @@ test("expanded saved results offer the exact listing and passage continuations",
 
 test("input and scope errors show the caller's remedy without suggesting provider setup", async () => {
 	for (const [args, expected] of [
-		[{ query: [] }, "query accepts 1 to 3 strings."],
+		[{ query: [] }, 'query accepts 1 to 3 strings. Example: {"query":"weather forecast"}'],
 		[{ query: "setTimeout", scope: "code", recency: "day" }, "recency requires query and web scope."],
 		[{ urls: ["http://127.0.0.1/private"] }, "URL reading blocked a non-public network address."],
 	] as const) {

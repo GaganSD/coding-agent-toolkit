@@ -6,11 +6,12 @@ import type {
 import { Type, type Static } from "typebox";
 import { MAX_DOMAINS, RECENCIES, normalizeDomain, type WebFilters } from "./providers/filters.ts";
 import { MAX_QUERY_CHARS, resolveSettings } from "./providers/config.ts";
+import { sliceText } from "./evidence.ts";
 import type { WebSearchDetails } from "./format.ts";
 import type { RunSearchOptions } from "./providers/index.ts";
 import { providerError, searchAbortError } from "./providers/types.ts";
-import { type SearchToolName, formatSearchError, searchDisabledError } from "./utils.ts";
-import { searchReadRef } from "./search_read.ts";
+import { type SearchToolName, formatSearchError, isSearchArgumentError, searchDisabledError } from "./utils.ts";
+import { searchReadRef, validateRefArgs } from "./search_read.ts";
 
 export const SEARCH_SCOPES = ["web", "code", "both"] as const;
 export const SEARCH_EFFORTS = ["fast", "thorough"] as const;
@@ -31,13 +32,13 @@ export const SearchSchema = Type.Object({
 	domains: Type.Optional(Type.Array(Type.String(), { maxItems: MAX_DOMAINS, description: "Web hostnames with subdomains; prefix - to exclude" })),
 	scope: Type.Optional(StringEnum(SEARCH_SCOPES, { description: "Default web" })),
 	urls: Type.Optional(Type.Array(Type.String(), {
-		description: "Fetch HTTP(S) pages",
+		description: 'Fetch HTTP(S) pages: ["https://example.com"]',
 		maxItems: 20,
 	})),
 	ref: Type.Optional(Type.String({
 		minLength: 1,
 		maxLength: 200,
-		description: "List saved hits by result ID or read one by its full ID:index ref",
+		description: "List hits by result ID or read one by ID:index, e.g. abc123:1",
 	})),
 	find: Type.Optional(Type.String({
 		minLength: 1,
@@ -53,7 +54,64 @@ export const SearchSchema = Type.Object({
 
 export type SearchInput = Static<typeof SearchSchema>;
 
-const SEARCH_PARAMS = Object.keys(SearchSchema.properties);
+const SEARCH_EXAMPLES = {
+	query: { query: "weather forecast" },
+	urls: { urls: ["https://example.com"] },
+	ref: { ref: "abc123:1" },
+	scope: { query: "weather forecast", scope: "web" },
+	effort: { query: "weather forecast", effort: "fast" },
+	recency: { query: "weather forecast", recency: "week" },
+	domains: { query: "weather forecast", domains: ["example.com", "-blog.example.com"] },
+	find: { ref: "abc123:1", find: "keyword" },
+	cursor: { ref: "abc123:1", cursor: "pageToken" },
+} satisfies Record<keyof SearchInput, SearchInput>;
+
+const SEARCH_SELECTORS = ["query", "urls", "ref"] as const;
+type SearchSelector = (typeof SEARCH_SELECTORS)[number];
+
+const SEARCH_ALIASES = new Map<string, keyof SearchInput>([
+	["q", "query"], ["queries", "query"], ["searchquery", "query"],
+	["url", "urls"], ["uri", "urls"], ["uris", "urls"],
+	["reference", "ref"], ["resultid", "ref"], ["resultref", "ref"], ["refs", "ref"],
+	["domain", "domains"], ["hostnames", "domains"],
+]);
+
+function example(field: keyof SearchInput): string {
+	return JSON.stringify(SEARCH_EXAMPLES[field]);
+}
+
+function callExample(selector: SearchSelector, { scope, effort }: SearchInput): SearchInput {
+	return {
+		...SEARCH_EXAMPLES[selector],
+		...(scope === undefined ? {} : { scope }),
+		...(effort === undefined ? {} : { effort }),
+	};
+}
+
+function retryExample(field: keyof SearchInput, params: SearchInput): string | undefined {
+	// Check a hypothetical retry, never using an alias value or changing params.
+	const sample: SearchInput = SEARCH_EXAMPLES[field];
+	const value = field === "effort" && params.scope === "both" ? "thorough" : sample[field];
+	const replacement = { [field]: value };
+	const candidate = { ...params, ...replacement };
+	const validated = validateKnownSearchParams(candidate, { examples: false });
+	if (validated instanceof Error || !hasValidRefArgs(validated, candidate)) return;
+	return JSON.stringify({ ...callExample(validated.kind, candidate), ...replacement });
+}
+
+function unknownParameter(key: string, fallback: string, params: SearchInput): string {
+	const label = `Unknown parameter ${parameterName(key)}.`;
+	const normalized = key.toLowerCase().replace(/[-_]/gu, "");
+	const field = Object.hasOwn(SEARCH_EXAMPLES, normalized) ? normalized as keyof SearchInput : SEARCH_ALIASES.get(normalized);
+	const retry = field && params[field] === undefined ? retryExample(field, params) : undefined;
+	if (!retry) return `${label} ${fallback}`;
+	const shape = field === "urls" || field === "domains" ? " (array of strings)" : field === "query" ? " (string or array of strings)" : "";
+	return `${label} Use "${field}"${shape}: ${retry}`;
+}
+
+function parameterName(key: string): string {
+	return JSON.stringify(sliceText(key, 60));
+}
 
 /** The registered unified tool. */
 const SEARCH_TOOL: SearchToolName = "search";
@@ -63,113 +121,128 @@ type ValidatedSearch =
 	| { kind: "urls"; urls: string[] }
 	| { kind: "ref"; ref: string };
 
+type SearchDetails = WebSearchDetails & { rawArgs?: Readonly<Record<string, unknown>> };
+
+function hasValidRefArgs(validated: ValidatedSearch, params: SearchInput): boolean {
+	return validated.kind !== "ref" || !validateRefArgs({ ref: validated.ref, find: params.find, cursor: params.cursor }).error;
+}
+
 /**
  * Local ref reads never start a provider. Validate before any retrieval begins.
  */
 function validateSearchParams(params: SearchInput): ValidatedSearch | Error {
-	for (const key of Object.keys(params)) {
-		if (!SEARCH_PARAMS.includes(key)) {
-			return providerError("invalid_input", `Unknown parameter: ${key}.`);
-		}
-	}
+	const unknown = Object.keys(params).filter((key) => !Object.hasOwn(SearchSchema.properties, key));
+	const validated = validateKnownSearchParams(params, { hasUnknown: unknown.length > 0 });
+	if (!unknown.length) return validated;
 
-	const hasQuery = params.query !== undefined;
-	const hasUrls = params.urls !== undefined;
-	const hasRef = params.ref !== undefined;
-	if ([hasQuery, hasUrls, hasRef].filter(Boolean).length !== 1) {
-		return providerError("invalid_input", "Use exactly one of query, urls, or ref.");
-	}
+	const valid = !(validated instanceof Error) && hasValidRefArgs(validated, params);
+	const removal = unknown.length === 1 ? "Remove it" : "Remove them";
+	const fallback = valid
+		? `${removal}. Example: ${JSON.stringify(callExample(validated.kind, params))}`
+		: `${removal} and fix the other arguments. Example: ${example(SEARCH_SELECTORS.find((field) => params[field] !== undefined) ?? "query")}`;
+	// With multiple unknowns no single alias correction would make the call valid.
+	const hint = unknown.length === 1 ? unknownParameter(unknown[0], fallback, params)
+		: `Unknown parameters ${unknown.map(parameterName).join(", ")}. ${fallback}`;
+	return providerError("invalid_input", validated instanceof Error ? `${validated.message}\n${hint}` : hint);
+}
 
-	const filter = params.recency !== undefined ? "recency" : params.domains !== undefined ? "domains" : undefined;
-	if (filter && !hasQuery) {
-		return providerError("scope_conflict", `${filter} requires query and web scope.`);
+function validateKnownSearchParams(params: SearchInput, { examples = true, hasUnknown = false } = {}): ValidatedSearch | Error {
+	const invalid: string[] = [];
+	const conflicts: string[] = [];
+	const add = (field: keyof SearchInput, message: string) => {
+		const retry = examples ? retryExample(field, params) : undefined;
+		invalid.push(message + (retry ? ` Example: ${retry}` : examples ? ` Retry with: ${example(field)}` : ""));
+	};
+	const { query, urls, ref, recency } = params;
+	const selectors = SEARCH_SELECTORS.filter((field) => params[field] !== undefined);
+
+	if (selectors.length !== 1) {
+		const message = `Use exactly one of query, urls, or ref. Sent: ${selectors.join(", ") || "none"}.`;
+		// A near-miss hint already includes a call; avoid suggesting a different mode.
+		invalid.push(examples && (selectors.length || !hasUnknown) ? `${message} Example: ${example(selectors[0] ?? "query")}` : message);
 	}
 
 	if (params.scope !== undefined && !SEARCH_SCOPES.includes(params.scope)) {
-		return providerError("invalid_input", "scope must be web, code, or both.");
+		add("scope", "scope must be web, code, or both.");
 	}
 	if (params.effort !== undefined && !SEARCH_EFFORTS.includes(params.effort)) {
-		return providerError("invalid_input", "effort must be fast or thorough.");
+		add("effort", "effort must be fast or thorough.");
 	}
 
-	if (hasQuery) {
-		const query = params.query!;
-		if (Array.isArray(query) && (query.length < 1 || query.length > 3)) {
-			return providerError("invalid_input", "query accepts 1 to 3 strings.");
-		}
+	if (query !== undefined) {
 		const queries = Array.isArray(query) ? query : [query];
-		if (queries.some((part) => typeof part !== "string" || !part.trim())) {
-			return providerError("invalid_input", "query must not be blank.");
+		if (queries.length < 1 || queries.length > 3) {
+			add("query", "query accepts 1 to 3 strings.");
+		} else if (queries.some((part) => typeof part !== "string")) {
+			add("query", "query must be a string or an array of strings.");
+		} else if (queries.some((part) => !part.trim())) {
+			add("query", "query must not be blank.");
+		} else if (queries.some((part) => part.length > MAX_QUERY_CHARS)) {
+			add("query", `query accepts at most ${MAX_QUERY_CHARS} characters per string.`);
 		}
-		if (queries.some((part) => part.length > MAX_QUERY_CHARS)) {
-			return providerError("invalid_input", `query accepts at most ${MAX_QUERY_CHARS} characters per string.`);
-		}
-		if (params.find !== undefined || params.cursor !== undefined) {
-			return providerError("invalid_input", "find and cursor require ref.");
-		}
-		const scope = params.scope ?? "web";
-		if (filter && scope === "code") {
-			return providerError("scope_conflict", `${filter} requires query and web scope.`);
-		}
-		const { recency } = params;
-		if (recency !== undefined && !RECENCIES.includes(recency)) {
-			return providerError("invalid_input", "recency must be day, week, month, or year.");
-		}
-		let domains: string[] | undefined;
-		if (params.domains !== undefined) {
-			if (!Array.isArray(params.domains) || params.domains.length > MAX_DOMAINS) {
-				return providerError("invalid_input", `domains accepts at most ${MAX_DOMAINS} hostnames.`);
-			}
-			const normalized = params.domains.map((domain) => typeof domain === "string" ? normalizeDomain(domain) : undefined);
-			if (normalized.some((domain) => domain === undefined)) {
-				return providerError("invalid_input", "domains must contain hostnames, optionally prefixed with '-'.");
-			}
-			domains = [...new Set(normalized as string[])];
-		}
-		if (scope === "both" && params.effort === "fast") {
-			return providerError("scope_conflict", 'scope "both" always uses thorough effort. Remove effort, or make separate scope "web" and scope "code" calls.');
-		}
-		const effort = params.effort ?? (scope === "both" ? "thorough" : "fast");
-		return { kind: "query", query, scope, effort, ...(filter ? { filters: { recency, domains } } : {}) };
 	}
 
-	if (hasUrls) {
-		if (!Array.isArray(params.urls) || params.urls.length === 0) {
-			return providerError("invalid_input", "urls must contain at least one URL.");
-		}
-		if (params.urls.some((url) => typeof url !== "string")) {
-			return providerError("invalid_input", "urls must contain strings.");
-		}
-		if (params.urls.length > 20) {
-			return providerError("invalid_input", "urls accepts at most 20 URLs.");
-		}
-		if (params.scope !== undefined && params.scope !== "web") {
-			return providerError("scope_conflict", "urls accept only web scope.");
-		}
-		// effort only selects query retrieval. URL reads have one mode, so a
-		// host-forwarded or model-supplied effort is harmless and is ignored.
-		if (params.find !== undefined || params.cursor !== undefined) {
-			return providerError("invalid_input", "find and cursor require ref.");
-		}
-		return { kind: "urls", urls: params.urls };
+	if (urls !== undefined) {
+		if (!Array.isArray(urls)) add("urls", "urls must be an array of HTTP(S) URL strings.");
+		else if (urls.length === 0) add("urls", "urls must contain at least one URL.");
+		else if (urls.some((url) => typeof url !== "string")) add("urls", "urls must contain strings.");
+		else if (urls.length > 20) add("urls", "urls accepts at most 20 URLs.");
 	}
 
-	if (typeof params.ref !== "string" || params.ref.trim().length === 0) {
-		return providerError("invalid_input", "ref must not be blank.");
-	}
 	for (const field of ["ref", "find", "cursor"] as const) {
 		const value = params[field];
-		if (value !== undefined && (typeof value !== "string" || !value.length || value.length > 200)) {
-			return providerError("invalid_input", `${field} must contain 1 to 200 characters.`);
+		if (value === undefined) continue;
+		if (ref === undefined) add(field, `${field} requires ref. Remove ${field} or use a saved ref.`);
+		else if (field === "ref" && typeof value === "string" && !value.trim()) {
+			add(field, "ref must not be blank. Copy a saved ref.");
+		} else if (typeof value !== "string" || !value.length || value.length > 200) {
+			add(field, `${field} must be a string of 1 to 200 characters.`);
 		}
 	}
-	if (params.scope !== undefined) {
-		return providerError("scope_conflict", "ref does not accept scope.");
+
+	const scope = params.scope ?? "web";
+	let domains: string[] | undefined;
+	if (params.domains !== undefined) {
+		if (!Array.isArray(params.domains) || params.domains.length > MAX_DOMAINS) {
+			add("domains", `domains must be an array of at most ${MAX_DOMAINS} hostnames.`);
+		} else {
+			const normalized = params.domains.map((domain) => typeof domain === "string" ? normalizeDomain(domain) : undefined);
+			if (normalized.some((domain) => domain === undefined)) {
+				add("domains", "domains must contain hostnames, optionally prefixed with '-'.");
+			} else {
+				domains = [...new Set(normalized as string[])];
+			}
+		}
 	}
-	if (params.effort !== undefined) {
-		return providerError("invalid_input", "ref does not accept effort.");
+	if (recency !== undefined && !RECENCIES.includes(recency)) {
+		add("recency", "recency must be day, week, month, or year.");
 	}
-	return { kind: "ref", ref: params.ref };
+	for (const field of ["recency", "domains"] as const) {
+		if (params[field] !== undefined && (query === undefined || scope === "code")) {
+			conflicts.push(`${field} requires query and web scope.`);
+		}
+	}
+
+	if (query !== undefined && scope === "both" && params.effort === "fast") {
+		conflicts.push('scope "both" always uses thorough effort. Remove effort, or make separate scope "web" and scope "code" calls.');
+	}
+	if (urls !== undefined && scope !== "web") conflicts.push("urls accept only web scope.");
+	if (ref !== undefined) {
+		if (params.scope !== undefined) conflicts.push("ref does not accept scope.");
+		if (params.effort !== undefined) add("ref", "ref does not accept effort. Remove effort.");
+	}
+
+	if (invalid.length || conflicts.length) {
+		return providerError(invalid.length ? "invalid_input" : "scope_conflict", [...invalid, ...conflicts].join(" "));
+	}
+
+	if (query !== undefined) {
+		const effort = params.effort ?? (scope === "both" ? "thorough" : "fast");
+		return { kind: "query", query, scope, effort, ...(recency !== undefined || domains !== undefined ? { filters: { recency, domains } } : {}) };
+	}
+	// URL reads have one mode; a valid effort is ignored.
+	if (urls !== undefined) return { kind: "urls", urls };
+	return { kind: "ref", ref: ref! };
 }
 
 /** Unified model-facing search: query, URL extraction, or local evidence read. */
@@ -180,10 +253,17 @@ export async function search(
 	onUpdate: AgentToolUpdateCallback<WebSearchDetails> | undefined,
 	ctx: ExtensionContext,
 	options: RunSearchOptions = {},
-): Promise<AgentToolResult<WebSearchDetails>> {
+): Promise<AgentToolResult<SearchDetails>> {
 	const start = performance.now();
 	const result = await run(params, signal, onUpdate, ctx, options);
-	return { ...result, details: { ...result.details, durationMs: Math.round(performance.now() - start) } };
+	return {
+		...result,
+		details: {
+			...result.details,
+			...(isSearchArgumentError(result.details.error?.code) ? { rawArgs: params } : {}),
+			durationMs: Math.round(performance.now() - start),
+		},
+	};
 }
 
 async function run(

@@ -62,6 +62,18 @@ function parseRef(raw: string): { id: string; index?: number } | undefined {
 	return index >= 1 && index <= REF_MAX_INDEX ? { id: match[1], index } : undefined;
 }
 
+/** Pure argument checks; opening a cursor and resolving evidence still require the store. */
+export function validateRefArgs({ ref, find, cursor }: SearchReadRefInput) {
+	if (find !== undefined && cursor !== undefined) {
+		return { error: argError("find cannot combine with cursor: search a stored excerpt with find, or page it with cursor.") };
+	}
+	const parsed = parseRef(ref);
+	if (!parsed) return { error: argError("Invalid evidence ref: expected resultId or resultId:index with a one-based index.") };
+	const error = parsed.index === undefined && find !== undefined
+		? argError("find reads one stored excerpt: use a hit ref (resultId:index) from the listing.") : undefined;
+	return { parsed, error };
+}
+
 /**
  * Stable-ref continuation for unified search: a bare resultId lists bounded
  * results with `${resultId}:${oneBasedIndex}` refs and cursor pagination; a hit
@@ -76,15 +88,12 @@ export function searchReadRef(
 ) {
 	try {
 		if (signal?.aborted) throw providerError("aborted", "Reading evidence was aborted.");
-		if (params.find !== undefined && params.cursor !== undefined) throw argError("find cannot combine with cursor: search a stored excerpt with find, or page it with cursor.");
-		const parsed = parseRef(params.ref);
-		if (!parsed) throw argError("Invalid evidence ref: expected resultId or resultId:index with a one-based index.");
+		const { parsed, error } = validateRefArgs(params);
+		if (!parsed) throw error;
 		const owner = evidenceOwner(ctx);
 		if (!owner) throw unavailableError();
-		if (parsed.index === undefined) {
-			if (params.find !== undefined) throw argError("find reads one stored excerpt: use a hit ref (resultId:index) from the listing.");
-			return listRefEvidence(store, owner, parsed.id, params.cursor);
-		}
+		if (error) throw error;
+		if (parsed.index === undefined) return listRefEvidence(store, owner, parsed.id, params.cursor);
 		return readRefEvidence(store, owner, parsed.id, parsed.index, params);
 	} catch (error) { return formatSearchError("search", error); }
 }

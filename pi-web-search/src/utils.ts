@@ -9,6 +9,10 @@ export function searchDisabledError() {
 	return providerError("search_disabled", "Search is off. Open /web-search and set Search tool to On.");
 }
 
+export function isSearchArgumentError(code: string | undefined): boolean {
+	return code === "invalid_input" || code === "scope_conflict";
+}
+
 /** Keep machine-readable failures intact instead of discarding data on throw. */
 export function formatSearchError(tool: SearchToolName, error: unknown, failedQueries?: string[]): AgentToolResult<WebSearchDetails> {
 	const provider = isProviderError(error) ? error : undefined;
@@ -21,7 +25,8 @@ export function formatSearchError(tool: SearchToolName, error: unknown, failedQu
 		query: sliceText(query.replace(/[\s\p{Cc}]+/gu, " "), 160), failed: true, resultCount: 0, previewCount: 0,
 	}));
 	const groupsText = queryGroups?.map(({ query }, index) => `${renderQueryGroupHeading(query, index, 0, 0)}\n\nQuery failed.`);
-	for (let limit = 1000; ; limit = Math.floor(limit / 2)) {
+	// Argument errors can contain several field fixes; still enforce the shared output budget.
+	for (let limit = isSearchArgumentError(code) ? OUTPUT_BUDGET_CHARS : 1000; ; limit = Math.floor(limit / 2)) {
 		let end = Math.min(limit, fullMessage.length);
 		if (end > 0 && /[\uD800-\uDBFF]/u.test(fullMessage[end - 1])) end--;
 		const truncated = end < fullMessage.length;
