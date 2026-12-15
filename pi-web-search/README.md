@@ -50,7 +50,7 @@ The agent sends exactly one of `query`, `urls` or `ref`:
 
 | Scope | Default order | Optional |
 | --- | --- | --- |
-| Web | Exa, then Parallel | Brave (key required) |
+| Web | Exa, then Parallel | ChatGPT (plan quota), Brave (key required) |
 | Code | grep.app, Sourcegraph, then GitHub (token required) | Context7 library docs |
 | URLs | Local reader, with Jina Reader as fallback | |
 

@@ -1,3 +1,4 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { braveApiKey, githubToken } from "../env.ts";
 import type { OffTopicAssessment } from "../classifier/offtopic.ts";
 import { type ResolvedSettings } from "./config.ts";
@@ -36,6 +37,8 @@ export interface SearchRequest {
 	/** Optional analytics for Parallel; the session ID is hashed before sending. */
 	sessionId?: string;
 	modelId?: string;
+	/** Pi's request-time credentials for ChatGPT-plan web search. */
+	modelRegistry?: Pick<ExtensionContext["modelRegistry"], "getAll" | "getApiKeyAndHeaders" | "getProvider" | "isUsingOAuth">;
 	onRetrieval?: (event: RetrievalEvent) => void;
 }
 
@@ -69,6 +72,7 @@ export function providerAvailability(family?: ProviderFamily): Record<ProviderKi
 	return {
 		exa: true,
 		brave: family !== "code" && braveApiKey() !== undefined,
+		openai: family !== "code",
 		parallel: true,
 		grep: code,
 		sourcegraph: code,
@@ -95,6 +99,7 @@ function listRunnableProviders(
 	const chain: ProviderKind[] = [];
 	for (const kind of preferred) {
 		if (
+			kind !== "openai" &&
 			availability[kind] === true &&
 			!chain.includes(kind)
 		) {
@@ -127,8 +132,12 @@ function resolveProviderChain(
 		}
 	};
 
+	if (family === "web" && settings.openaiEnabled) {
+		for (const kind of ["openai", ...DEFAULT_CHAIN.web] as const) add(kind);
+		return chain;
+	}
 	for (const kind of [configured.provider, ...configured.fallback]) {
-		add(kind);
+		if (kind !== "openai") add(kind);
 	}
 	if (chain.length === 0) {
 		for (const kind of DEFAULT_CHAIN[family]) {
@@ -204,7 +213,7 @@ export async function runSearch(
 				req.onRetrieval?.(outcome(kind, result));
 				continue;
 			}
-			if (webSearch && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
+			if (webSearch && kind !== "openai" && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
 				const assessment = await options.reviewRelevance(result);
 				if (assessment.warning) notes.push(assessment.warning);
 				if (assessment.offTopic) {
@@ -286,7 +295,7 @@ function withNotes(result: StreamResult, notes: string[]): StreamResult {
 async function retrieve(kind: ProviderKind, req: SearchRequest, transport: SearchTransport): Promise<StreamResult> {
 	const web = providerFamily(kind) === "web";
 	const request = web ? { ...req, library: undefined } : { ...req, filters: undefined, objective: undefined };
-	const result = await runTransport((input) => reuseTransport(kind, input, transport), request);
+	const result = await runTransport(kind === "openai" ? transport : (input) => reuseTransport(kind, input, transport), request);
 	return web ? applyDomainFilter(result, req.filters?.domains) : result;
 }
 
@@ -465,6 +474,7 @@ const transportLoaders: Record<ProviderKind, [load: () => Promise<unknown>, expo
 	sourcegraph: [() => import("./sourcegraph.ts"), "sourcegraphSearch"],
 	github: [() => import("./github.ts"), "githubSearch"],
 	brave: [() => import("./brave.ts"), "braveSearch"],
+	openai: [() => import("./openai.ts"), "openaiSearch"],
 	context7: [() => import("./context7.ts"), "context7Search"],
 };
 const loadedTransports = new Map<ProviderKind, SearchTransport | ProviderError>();

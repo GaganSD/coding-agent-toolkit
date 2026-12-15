@@ -10,7 +10,7 @@ import { isProviderError, type ProviderKind } from "../providers/types.ts";
 import { providerName } from "./provider-names.ts";
 
 export const PROVIDER_AUTH: Record<ProviderKind, "keyless" | "required"> = {
-	exa: "keyless", parallel: "keyless", brave: "required", grep: "keyless", sourcegraph: "keyless", github: "required", context7: "keyless",
+	exa: "keyless", parallel: "keyless", brave: "required", grep: "keyless", sourcegraph: "keyless", github: "required", context7: "keyless", openai: "required",
 };
 
 export const providerHelp: Record<ProviderKind, { description: string; keyUrl?: string }> = {
@@ -21,6 +21,7 @@ export const providerHelp: Record<ProviderKind, { description: string; keyUrl?: 
 	grep: { description: "Works without a key." },
 	sourcegraph: { description: "Works without a key." },
 	context7: { description: "Versioned library docs. An optional API key raises limits.", keyUrl: "context7.com/dashboard" },
+	openai: { description: "Uses your Pi login and ChatGPT plan quota." },
 };
 
 export function accountState(id: CredentialProviderId) {

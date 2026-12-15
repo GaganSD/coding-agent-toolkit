@@ -179,6 +179,7 @@ export async function executeSearch(
 				settings: resolved,
 				sessionId: ctx.sessionManager?.getSessionId?.(),
 				modelId: ctx.model?.id,
+				modelRegistry: ctx.modelRegistry,
 				onRetrieval: retrieval.observe,
 			};
 			const availability = options.availability ?? providerAvailability(family);

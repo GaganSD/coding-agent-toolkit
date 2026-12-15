@@ -3,7 +3,7 @@ import type { PanelRow } from "./panel.ts";
 
 export const labels: Record<PanelRow, string> = {
 	enabled: "Search tool", web: "Main Search Provider", fallback: "Backup Search Provider(s)", code: "Code Provider(s)", thorough: "Multi-source", results: "Results",
-	...providerName, classifier: "Classifier", status: "Status",
+	...providerName, openai: "ChatGPT plan search", classifier: "Classifier", status: "Status",
 };
 
 export const descriptions: Partial<Record<PanelRow, string>> = {
@@ -12,6 +12,7 @@ export const descriptions: Partial<Record<PanelRow, string>> = {
 	code: "Searches public repositories. Reorder backups with Edit backups.",
 	thorough: "Lets the model ask up to two sources at once. Slower, more complete.",
 	results: "Maximum number of results returned per search.",
+	openai: "Uses ChatGPT plan quota for fast web search, with Exa and Parallel as backups.",
 	classifier: "Ranks multi-source results and hides unsafe ones. Billed to that provider’s account.",
 	status: "Read-only summary of your settings.",
 };
@@ -26,6 +27,7 @@ export const aliases: Partial<Record<PanelRow, string>> = {
 	code: "code search repository repositories backups",
 	thorough: "multi source research deep",
 	results: "max maximum count",
+	openai: "openai codex subscription quota login hosted",
 	classifier: "ranking rank judgment classifier model",
 	status: "summary overview current setup",
 	exa: "account key credential",

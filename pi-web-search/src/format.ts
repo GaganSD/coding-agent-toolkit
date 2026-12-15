@@ -38,7 +38,7 @@ const WARNINGS_HEADING = "## Warnings";
 const ProviderSchema = Type.Union([
 	Type.Literal("exa"), Type.Literal("parallel"), Type.Literal("grep"), Type.Literal("sourcegraph"),
 	Type.Literal("github"), Type.Literal("brave"), Type.Literal("context7"),
-	Type.Literal("jina"), Type.Literal("local"),
+	Type.Literal("jina"), Type.Literal("local"), Type.Literal("openai"),
 ]);
 
 interface TranscriptDetails {

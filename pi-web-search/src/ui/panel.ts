@@ -26,10 +26,10 @@ const RESULT_PRESETS = [10, 15, 20];
 
 export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
 // The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled", "status"] as const;
+export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "openai", "classifier", "enabled", "status"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
-const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
+const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => id !== "openai" && providerFamily(id) === family);
 const choices = { web: providersFor("web"), code: providersFor("code") };
 export const isAccount = (row: string): row is CredentialProviderId => CREDENTIAL_PROVIDER_IDS.some((id) => id === row);
 const SAVED: Message = { tone: "success", text: "✓ Saved — applies to the next search" };
@@ -168,6 +168,7 @@ export class WebSearchPanel implements Component, Focusable {
 		if (field === "enabled") this.selected = "enabled";
 		else if (field === "maxResults") this.selected = "results";
 		else if (field === "research") this.selected = "thorough";
+		else if (field === "openai") this.selected = "openai";
 		else if (field === "classifier") this.selected = "classifier";
 		else if (field === "web" && (issue?.fix?.to ?? path?.[1]) === "fallback") this.selected = "fallback";
 		else if (field === "web" || field === "code") this.selected = field;
@@ -284,9 +285,9 @@ export class WebSearchPanel implements Component, Focusable {
 			return options;
 		}
 		if (row === "status") return [];
-		if (row === "enabled" || row === "thorough") {
-			const current = row === "enabled" ? settings.enabled : settings.researchEnabled;
-			const field = row === "enabled" ? "enabled" : "research";
+		if (row === "enabled" || row === "thorough" || row === "openai") {
+			const current = row === "enabled" ? settings.enabled : row === "thorough" ? settings.researchEnabled : settings.openaiEnabled === true;
+			const field = row === "thorough" ? "research" : row;
 			return [true, false].map((value) => ({
 				id: String(value), label: value ? "On" : "Off", current: current === value,
 				run: () => current !== value ? this.save(() => saveSearchSetting({ kind: "set", field, value }), writeFailed) : undefined,

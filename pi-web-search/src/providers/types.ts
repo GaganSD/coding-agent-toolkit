@@ -1,4 +1,4 @@
-export type ProviderKind = "exa" | "parallel" | "grep" | "sourcegraph" | "github" | "brave" | "context7";
+export type ProviderKind = "exa" | "parallel" | "grep" | "sourcegraph" | "github" | "brave" | "context7" | "openai";
 /** Jina extracts known pages; it never participates in search routing. */
 export type EvidenceProvider = ProviderKind | "jina" | "local";
 
@@ -18,6 +18,7 @@ export const PROVIDER_FAMILY: Record<ProviderKind, ProviderFamily> = {
 	github: "code",
 	brave: "web",
 	context7: "code",
+	openai: "web",
 };
 
 export const PROVIDER_KINDS: readonly ProviderKind[] = [
@@ -28,6 +29,7 @@ export const PROVIDER_KINDS: readonly ProviderKind[] = [
 	"github",
 	"brave",
 	"context7",
+	"openai",
 ];
 
 const SOURCE_FAMILIES = new Map<string, ProviderFamily>([...Object.entries(PROVIDER_FAMILY), ["jina", "web"], ["local", "web"]]);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in ChatGPT plan web search using Pi’s OAuth login, with Exa and Parallel as backups.
+
 ## 0.5.3
 
 - Support Pi 1.9 (#239).
