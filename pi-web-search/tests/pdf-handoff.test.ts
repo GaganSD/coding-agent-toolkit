@@ -11,7 +11,7 @@ import { disableStoredCredentials } from "../src/env.ts";
 import webSearchExtension from "../src/index.ts";
 import { applyConfig } from "../src/providers/config.ts";
 import { clearPdfSession, withPdfSession } from "../src/read/document.ts";
-import { MAX_BODY_BYTES, type PageTransport } from "../src/read/http.ts";
+import { MAX_BODY_BYTES, MAX_SESSION_PDF_BYTES, MAX_SESSION_PDF_FILES, type PageTransport } from "../src/read/http.ts";
 import { readUrls, type UrlReaderOptions } from "../src/read/index.ts";
 
 const origin = "https://fixture.example";
@@ -85,6 +85,99 @@ test("oversize PDFs stop at the cap and get a download hint instead of a partial
 	assert.deepEqual(await readdir(dirname(path)), [basename(path)]);
 	assert.equal(result.searchResults?.[1].citedText,
 		`PDF too large (5 MiB limit). Try: curl -L -o file.pdf '${large}' && pdftotext -layout file.pdf -`);
+	assert.deepEqual(fixture.fallback, []);
+});
+
+test("the session PDF byte limit accounts for replacements and resets on cleanup", async (t) => {
+	const owner = "pdf-session-limit";
+	t.after(() => clearPdfSession(owner));
+	const chunk = Buffer.alloc(MAX_BODY_BYTES);
+	let body = chunk;
+	const fixture = replay(async () => response(Readable.from([body]), "application/pdf"));
+	const urls = Array.from({ length: MAX_SESSION_PDF_BYTES / MAX_BODY_BYTES }, (_, i) => `${origin}/paper-${i}`);
+	const full = await read(owner, urls, fixture, 5000);
+	const paths = full.searchResults?.map(({ citedText }) => savedPath(citedText)) ?? [];
+	assert.equal(paths.length, urls.length);
+
+	chunk[0] = 1;
+	const extra = `${origin}/paper-extra`;
+	const result = await read(owner, [urls[0], extra], fixture);
+	assert.equal(savedPath(result.searchResults?.[0].citedText), paths[0]);
+	assert.equal((await readFile(paths[0]))[0], 1);
+	assert.equal(result.searchResults?.[1].citedText,
+		`Session PDF limit reached (50 MiB). Try: curl -L -o file.pdf '${extra}' && pdftotext -layout file.pdf -`);
+	const dir = dirname(paths[0]);
+	assert.deepEqual((await readdir(dir)).sort(), paths.map((path) => basename(path)).sort());
+
+	body = pdf;
+	const smaller = await read(owner, [urls[0]], fixture);
+	assert.equal(savedPath(smaller.searchResults?.[0].citedText), paths[0]);
+	assert.deepEqual(await readFile(paths[0]), pdf);
+	const fits = await read(owner, [extra], fixture);
+	assert.equal(dirname(savedPath(fits.searchResults?.[0].citedText)), dir);
+
+	clearPdfSession(owner);
+	await assert.rejects(stat(dir), { code: "ENOENT" });
+	body = chunk;
+	const fresh = await read(owner, [extra], fixture);
+	assert.notEqual(dirname(savedPath(fresh.searchResults?.[0].citedText)), dir);
+	assert.deepEqual(fixture.fallback, []);
+});
+
+test("failed PDF writes remove partial files and do not consume quota", async (t) => {
+	const owner = "pdf-write-failure";
+	t.after(() => clearPdfSession(owner));
+	const chunk = Buffer.alloc(MAX_BODY_BYTES);
+	const fixture = replay(async () => response(Readable.from([chunk]), "application/pdf"));
+	const existing = `${origin}/existing`;
+	const first = await read(owner, [existing], fixture);
+	const dir = dirname(savedPath(first.searchResults?.[0].citedText));
+
+	const writeFile = fs.writeFileSync;
+	const write = t.mock.method(fs, "writeFileSync", (file: Parameters<typeof writeFile>[0]) => {
+		writeFile(file, pdf.subarray(0, 5));
+		throw new Error("write failed");
+	});
+	syncBuiltinESMExports();
+	try {
+		for (const url of [existing, `${origin}/new`]) {
+			await assert.rejects(read(owner, [url], fixture), { code: "parse_error", message: "Could not save the PDF to a temporary file." });
+		}
+	} finally {
+		write.mock.restore();
+		syncBuiltinESMExports();
+	}
+	assert.deepEqual(await readdir(dir), []);
+	const urls = Array.from({ length: MAX_SESSION_PDF_BYTES / MAX_BODY_BYTES }, (_, i) => `${origin}/retry-${i}`);
+	const result = await read(owner, urls, fixture, 5000);
+	assert.deepEqual(result.searchResults?.map(({ citedText }) => dirname(savedPath(citedText))), urls.map(() => dir));
+});
+
+test("the session PDF file limit rejects new URLs but allows replacements", async (t) => {
+	const owner = "pdf-file-limit";
+	t.after(() => clearPdfSession(owner));
+	const fixture = replay(async () => response(Readable.from([pdf]), "application/pdf"));
+	const urls = Array.from({ length: MAX_SESSION_PDF_FILES }, (_, i) => `${origin}/paper-${i}`);
+	for (let i = 0; i < urls.length; i += 20) {
+		await read(owner, urls.slice(i, i + 20), fixture);
+	}
+	const extra = `${origin}/paper-extra`;
+	const result = await read(owner, [urls[0], extra], fixture);
+	const dir = dirname(savedPath(result.searchResults?.[0].citedText));
+	assert.equal(result.searchResults?.[1].citedText,
+		`Session PDF limit reached (${MAX_SESSION_PDF_FILES} files). Try: curl -L -o file.pdf '${extra}' && pdftotext -layout file.pdf -`);
+	assert.equal((await readdir(dir)).length, MAX_SESSION_PDF_FILES);
+	assert.deepEqual(fixture.fallback, []);
+});
+
+test("empty PDF bodies are rejected without saving a file or starting Jina", async (t) => {
+	const owner = "pdf-empty";
+	t.after(() => clearPdfSession(owner));
+	const fixture = replay(async (url) => response(Readable.from(url.pathname === "/empty" ? [] : [pdf]), "application/pdf"));
+	const result = await read(owner, [`${origin}/paper`, `${origin}/empty`], fixture);
+	const path = savedPath(result.searchResults?.[0].citedText);
+	assert.deepEqual(result.warnings, ["URL 2: URL returned an empty PDF."]);
+	assert.deepEqual(await readdir(dirname(path)), [basename(path)]);
 	assert.deepEqual(fixture.fallback, []);
 });
 

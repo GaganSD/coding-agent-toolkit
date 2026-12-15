@@ -9,6 +9,8 @@ import { isProviderError, providerError } from "../providers/types.ts";
 
 const PAGE_ACCEPT = "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.1";
 export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+export const MAX_SESSION_PDF_BYTES = 50 * 1024 * 1024;
+export const MAX_SESSION_PDF_FILES = 100;
 const MAX_REDIRECTS = 5;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
