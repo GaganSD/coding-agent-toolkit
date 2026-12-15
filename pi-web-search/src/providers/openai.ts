@@ -32,12 +32,13 @@ async function searchChatGPT(req: SearchRequest): Promise<StreamResult | Provide
 	const registry = req.modelRegistry;
 	if (!registry) return missingLogin();
 	const models = registry.getAll();
-	for (const route of routes) {
-		const candidates = models.filter((model) => model.provider === route.provider && model.api === route.api && registry.isUsingOAuth(model));
-		const activeCodexModel = models.some((model) => model.provider === "openai-codex" && model.id === req.modelId);
-		const model = (activeCodexModel ? candidates.find((model) => model.id === req.modelId) : undefined)
-			?? candidates.find((model) => model.id === CHATGPT_MODEL) ?? (route.provider === "openai-codex" ? candidates[0] : undefined);
-		if (!model) continue;
+	const priority = (id: string) => id === req.modelId ? 0 : id === CHATGPT_MODEL ? 1 : 2;
+	const choices = routes.flatMap((route) => {
+		const [model] = models.filter((model) => model.provider === route.provider && model.api === route.api && registry.isUsingOAuth(model))
+			.sort((a, b) => priority(a.id) - priority(b.id));
+		return model ? [{ route, model }] : [];
+	});
+	for (const { route, model } of choices.sort((a, b) => priority(a.model.id) - priority(b.model.id))) {
 		const provider = registry.getProvider(route.provider);
 		if (!provider) continue;
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -82,7 +83,7 @@ async function searchChatGPT(req: SearchRequest): Promise<StreamResult | Provide
 					usageLimited ||= USAGE_LIMIT.test(`${error.code ?? ""} ${error.message ?? ""}`);
 				}
 				if (event?.type === "response.output_item.done") collectItem(event.item, cited, searched);
-				if (event?.type === "response.completed" && Array.isArray(response?.output)) {
+				if ((event?.type === "response.completed" || event?.type === "response.done") && Array.isArray(response?.output)) {
 					for (const item of response.output) collectItem(item, cited, searched);
 				}
 			},

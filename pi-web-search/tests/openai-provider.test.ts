@@ -36,7 +36,7 @@ const routes = {
 type OAuthProvider = keyof typeof routes;
 type SearchRegistry = NonNullable<SearchRequest["modelRegistry"]>;
 
-async function oauthRegistry(path: string, provider: OAuthProvider, onAuth: () => void): Promise<SearchRegistry> {
+async function oauthRegistry(path: string, provider: OAuthProvider, onAuth: () => void, expectedModel = modelId): Promise<SearchRegistry> {
 	const registry = new ModelRegistry(await ModelRuntime.create({ authPath: join(dirname(path), "auth.json"), modelsPath: join(dirname(path), "models.json") }));
 	return {
 		getAll: () => registry.getAll(),
@@ -44,7 +44,7 @@ async function oauthRegistry(path: string, provider: OAuthProvider, onAuth: () =
 		isUsingOAuth: (model) => model.provider === provider,
 		getApiKeyAndHeaders: async (model) => {
 			assert.equal(model.provider, provider);
-			assert.equal(model.id, modelId);
+			assert.equal(model.id, expectedModel);
 			onAuth();
 			return { ok: true, apiKey: routes[provider].token };
 		},
@@ -62,9 +62,12 @@ function fallbackHit(providerKind: "exa" | "parallel"): StreamResult {
 	return { providerKind, text: "", searchResults: [{ url: "https://example.test/fallback" }] };
 }
 
-async function recordedSearch() {
-	const events: unknown[] = JSON.parse(await readFile(new URL("fixtures/openai-search.json", import.meta.url), "utf8"));
-	const replay = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+async function recordedSearch(terminal?: "response.completed" | "response.done") {
+	const events: { item?: unknown }[] = JSON.parse(await readFile(new URL("fixtures/openai-search.json", import.meta.url), "utf8"));
+	const replayEvents = terminal ? [{
+		type: terminal, response: { status: "completed", output: events.flatMap(({ item }) => item ? [item] : []) },
+	}] : events;
+	const replay = replayEvents.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 	return () => new Response(replay, { headers: { "content-type": "text/event-stream" } });
 }
 
@@ -105,6 +108,55 @@ async function checkRecordedSearch(t: TestContext, provider: OAuthProvider) {
 		}
 		assert.equal(authCalls, 2);
 		assert.equal(requests, 2);
+	});
+}
+
+for (const terminal of ["response.completed", "response.done"] as const) {
+	test(`Codex collects citations and sources when only ${terminal} carries output`, async (t) => {
+		const replay = await recordedSearch(terminal);
+		t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+			assertRoute("openai-codex", input, init);
+			return replay();
+		});
+		await withConfigFile({}, async (path) => {
+			const modelRegistry = await oauthRegistry(path, "openai-codex", () => undefined);
+			const { openaiSearch } = await import("../src/providers/openai.ts");
+			const result = await runSearch({ ...request, modelRegistry }, {
+				transports: { openai: openaiSearch, exa: async () => assert.fail("terminal output was lost") },
+			});
+			assert.equal(result.providerKind, "openai");
+			assert.deepEqual(result.searchResults?.[0], { url: article, title: "Example Domains", source: "openai" });
+			assert.ok(result.sources?.some(({ url }) => url === "https://www.iana.org/domains/reserved"));
+		});
+	});
+}
+
+for (const { candidates, active, expected } of [
+	{ candidates: ["alternate", modelId, "active"], active: "active", expected: "active" },
+	{ candidates: ["alternate", modelId], active: "unavailable", expected: modelId },
+	{ candidates: ["alternate"], active: "unavailable", expected: "alternate" },
+]) {
+	test(`OAuth model selection uses ${expected} with active model ${active}`, async (t) => {
+		const replay = await recordedSearch();
+		let requests = 0;
+		t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+			assertRoute("openai", input, init);
+			assert.equal(JSON.parse(String(init?.body)).model, expected);
+			requests++;
+			return replay();
+		});
+		await withConfigFile({}, async (path) => {
+			const registry = await oauthRegistry(path, "openai", () => undefined, expected);
+			const template = registry.getAll().find((model) => model.provider === "openai" && model.api === "openai-responses");
+			assert.ok(template);
+			const modelRegistry = { ...registry, getAll: () => candidates.map((id) => ({ ...template, id })) };
+			const { openaiSearch } = await import("../src/providers/openai.ts");
+			const result = await runSearch({ ...request, modelId: active, modelRegistry }, {
+				transports: { openai: openaiSearch, exa: async () => assert.fail("OAuth model was available") },
+			});
+			assert.equal(result.providerKind, "openai");
+			assert.equal(requests, 1);
+		});
 	});
 }
 
