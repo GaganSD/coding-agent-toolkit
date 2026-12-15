@@ -9,6 +9,8 @@ import { isProviderError, providerError } from "../providers/types.ts";
 
 const PAGE_ACCEPT = "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.1";
 export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+export const MAX_SESSION_PDF_BYTES = 50 * 1024 * 1024;
+export const MAX_SESSION_PDF_FILES = 100;
 const MAX_REDIRECTS = 5;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -114,6 +116,7 @@ export async function fetchPinnedPage(
 		signal.throwIfAborted();
 		onValidation?.(false);
 		const url = publicHttpUrl(next);
+		let pdf = false;
 		try {
 			const address = await publicAddress(url, signal, transport.resolve ?? ((host) => lookup(host, { all: true })));
 			signal.throwIfAborted();
@@ -138,12 +141,11 @@ export async function fetchPinnedPage(
 				}
 				const contentType = response.headers["content-type"] ?? "";
 				const encoding = String(response.headers["content-encoding"] ?? "").trim().toLowerCase();
-				if (contentType.split(";")[0].trim().toLowerCase() === "application/pdf") {
-					return { bytes: Buffer.alloc(0), contentType, truncated: false, pdf: true, url };
-				}
+				pdf = contentType.split(";")[0].trim().toLowerCase() === "application/pdf";
 				const release = beforeBody ? await beforeBody(signal) : undefined;
 				try {
-					return { ...await readBody(response.body, encoding, signal), contentType, url, ...(release ? { release } : {}) };
+					const body = await readBody(response.body, encoding, signal, () => { pdf = true; });
+					return { ...body, contentType, url, ...(pdf ? { pdf } : {}), ...(release ? { release } : {}) };
 				} catch (error) {
 					release?.();
 					throw error;
@@ -152,17 +154,22 @@ export async function fetchPinnedPage(
 				response.body.destroy();
 			}
 		} catch (error) {
-			if (signal.aborted) throw signal.reason;
-			if (isProviderError(error)) throw error;
+			const failure: unknown = signal.aborted ? signal.reason : error;
+			if (isProviderError(failure)) {
+				// Once identified as a PDF, even a read timeout must not send the URL to Jina.
+				if (pdf && failure.retryable) throw providerError(failure.code, failure.message, { status: failure.status, retryable: false });
+				throw failure;
+			}
+			if (signal.aborted) throw failure;
 			if (error instanceof Error && "code" in error && error.code === "ETIMEDOUT") {
-				throw providerError("timeout", "Direct URL request timed out.");
+				throw providerError("timeout", "Direct URL request timed out.", { retryable: !pdf });
 			}
 			throw providerError("network_error", "Direct URL request failed.", { retryable: false });
 		}
 	}
 }
 
-async function readBody(body: Readable, encoding: string, signal: AbortSignal) {
+async function readBody(body: Readable, encoding: string, signal: AbortSignal, onPdf: () => void) {
 	// Request identity encoding. Decode common encodings for servers that ignore it.
 	// A clipped input may end inside a compressed frame. Keep the decoded prefix.
 	const zlibOptions = { finishFlush: constants.Z_SYNC_FLUSH };
@@ -175,7 +182,6 @@ async function readBody(body: Readable, encoding: string, signal: AbortSignal) {
 	const chunks: Buffer[] = [];
 	let total = 0;
 	let truncated = false;
-	let pdf = false;
 	let header = Buffer.alloc(0);
 	// Bound both the compressed wire body and its decoded expansion.
 	async function* wireChunks() {
@@ -206,10 +212,7 @@ async function readBody(body: Readable, encoding: string, signal: AbortSignal) {
 			// omits or misstates its MIME type.
 			if (header.length < 5) {
 				header = Buffer.concat([header, chunk.subarray(0, 5 - header.length)]);
-				if (header.length === 5 && header.toString("latin1") === "%PDF-") {
-					pdf = true;
-					break;
-				}
+				if (header.length === 5 && header.toString("latin1") === "%PDF-") onPdf();
 			}
 			const available = MAX_BODY_BYTES - total;
 			const kept = chunk.subarray(0, available);
@@ -228,5 +231,5 @@ async function readBody(body: Readable, encoding: string, signal: AbortSignal) {
 		signal.removeEventListener("abort", stop);
 		stream.destroy();
 	}
-	return { bytes: pdf ? Buffer.alloc(0) : Buffer.concat(chunks, total), truncated, ...(pdf ? { pdf: true } : {}) };
+	return { bytes: Buffer.concat(chunks, total), truncated };
 }
