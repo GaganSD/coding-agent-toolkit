@@ -4,6 +4,7 @@ import { enableStoredCredentials } from "./env.ts";
 import { evidenceOwner, evidenceStore } from "./evidence.ts";
 import { clearRetrievalCache } from "./providers/reuse.ts";
 import { SearchOutputSchema, type WebSearchDetails } from "./format.ts";
+import { clearPdfSession, withPdfSession } from "./read/document.ts";
 import { SearchSchema, search } from "./search.ts";
 import { renderCall, renderResult, type TranscriptState } from "./ui/transcript.ts";
 
@@ -33,7 +34,11 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", (_event, ctx) => {
 		const owner = evidenceOwner(ctx);
-		if (owner) { evidenceStore.clear(owner); clearRetrievalCache(owner); }
+		if (owner) {
+			evidenceStore.clear(owner);
+			clearRetrievalCache(owner);
+			clearPdfSession(owner);
+		}
 	});
 
 	pi.registerTool<typeof SearchSchema, WebSearchDetails, TranscriptState>({
@@ -50,7 +55,8 @@ export default function webSearchExtension(pi: ExtensionAPI) {
 		outputSchema: SearchOutputSchema,
 		namespace: { name: "search", description: "Cited public web and code retrieval." },
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-		execute: (id, params, signal, onUpdate, ctx) => search(id, params, signal, onUpdate, ctx),
+		execute: (id, params, signal, onUpdate, ctx) => withPdfSession(params.urls === undefined ? undefined : evidenceOwner(ctx),
+			() => search(id, params, signal, onUpdate, ctx)),
 		renderCall,
 		renderResult,
 	});

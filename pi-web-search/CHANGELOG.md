@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save PDFs from URL reads to private session temp files and return a `pdftotext` hint.
+
 ## 0.5.3
 
 - Support Pi 1.9 (#239).
