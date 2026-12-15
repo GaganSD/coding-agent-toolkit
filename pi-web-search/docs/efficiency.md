@@ -2,7 +2,7 @@
 
 ## URL-only retrieval
 
-`search({ urls: ["https://example.com/docs"] })` reads HTTP(S) URLs directly. HTML is extracted to text and public GitHub pages use purpose-built readers. Connections use a validated address, each redirect is checked, and response bodies have a 5 MiB limit. PDF URLs return a download notice and are not extracted or sent to Jina. Eligible HTTP failures or pages without usable text can fall back to Jina Reader. Use `fetch.jinaFallback: false` to disable this fallback.
+`search({ urls: ["https://example.com/docs"] })` reads HTTP(S) URLs directly. HTML is extracted to text and public GitHub pages use purpose-built readers. Connections use a validated address, each redirect is checked, and response bodies have a 5 MiB limit. Once identified as PDFs, responses are never sent to Jina. Nonempty PDFs within the limits (50 MiB and 100 files per session) are saved to private session temp files with a `pdftotext` hint. Eligible HTTP failures or pages without usable text can fall back to Jina Reader. Use `fetch.jinaFallback: false` to disable this fallback.
 
 Query filters apply to web searches. Some providers apply recency on the server. With a domain filter, the tool checks the returned citation URLs against the requested hostnames and their subdomains.
 
