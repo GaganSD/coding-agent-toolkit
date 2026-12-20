@@ -50,7 +50,7 @@ import {
   toggleSwitch,
   tokens,
 } from "./ui.js";
-import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
+import { applyMachineSettings, hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
 
 const MIN_CELL = 12;
 const MAX_CELL = 20;
@@ -256,6 +256,7 @@ const PRESENTER_FILE = "mods/insights/presenter.mjs";
 const ACTIVITY_TIMEOUT_MS = 35_000;
 const WATCH_DEBOUNCE_MS = 2000;
 const INSIGHTS_DATA_DIR = "data/insights";
+const MAX_CAS_ATTEMPTS = 8;
 
 const HEAT_COLORS = {
   blue: {
@@ -278,6 +279,16 @@ function deepClone(value) {
 
 function prettyJson(value) {
   return JSON.stringify(value, null, 2);
+}
+
+function stateAttemptedAt(text) {
+  try {
+    const attemptedAt = JSON.parse(text)?.attemptedAt;
+    const time = typeof attemptedAt === "string" ? Date.parse(attemptedAt) : NaN;
+    return Number.isFinite(time) ? time : null;
+  } catch {
+    return null;
+  }
 }
 
 function sanitizeError(error) {
@@ -1104,7 +1115,74 @@ export default class Insights extends View {
     return `${appHome()}/data/insights/remote.json`;
   }
 
+  async writeRemoteSettings(file, pending, isCurrent = () => true) {
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      if (!isCurrent()) return;
+      const expected = await readTextFile(file);
+      if (!isCurrent()) return;
+      let saved = null;
+      if (expected !== null) {
+        try { saved = JSON.parse(expected); } catch { saved = null; }
+      }
+      const settings = applyMachineSettings(saved, pending);
+      const next = `${JSON.stringify(settings, null, 2)}\n`;
+      if (next === expected) return settings.disabled;
+      try {
+        await writeTextFile(file, next, expected);
+        return settings.disabled;
+      } catch (error) {
+        if (!isCurrent()) return;
+        let current;
+        try { current = await readTextFile(file); } catch { throw error; }
+        if (current === expected) throw error;
+        // Another copy saved first. Re-read and merge its settings instead of
+        // replacing them with this stale snapshot.
+        if (attempt + 1 === MAX_CAS_ATTEMPTS) throw error;
+      }
+    }
+    throw new Error("Remote settings changed repeatedly while saving.");
+  }
+
+  async writeRemoteState(file, text, isCurrent = () => true) {
+    const oursAt = stateAttemptedAt(text);
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      if (!isCurrent()) return;
+      const expected = await readTextFile(file);
+      if (!isCurrent()) return;
+      const expectedAt = stateAttemptedAt(expected);
+      // Never replace another copy's newer attempt with this stale state,
+      // even before the first or a retry compare-and-swap.
+      if (expectedAt !== null && oursAt !== null && expectedAt > oursAt) return;
+      try {
+        await writeTextFile(file, text, expected);
+        return;
+      } catch (error) {
+        if (!isCurrent()) return;
+        let current;
+        try { current = await readTextFile(file); } catch { throw error; }
+        if (current === expected) throw error;
+        if (current === text) return;
+        const currentAt = stateAttemptedAt(current);
+        if (currentAt !== null && oursAt !== null && currentAt > oursAt) return;
+        if (attempt + 1 === MAX_CAS_ATTEMPTS) throw error;
+      }
+    }
+    throw new Error("Remote machine state changed repeatedly while saving.");
+  }
+
   async writeRemoteFile(file, text, kind = "data", isCurrent = () => true) {
+    if (kind === "settings") {
+      const staged = JSON.parse(text);
+      const disabled = await this.writeRemoteSettings(file, {
+        writer: staged?.writer ?? remoteSettingsWriter,
+        changes: Array.isArray(staged?.changes) ? staged.changes : [],
+      }, isCurrent);
+      return disabled === undefined ? undefined : JSON.stringify(disabled);
+    }
+    if (file.endsWith(".state.json")) return this.writeRemoteState(file, text, isCurrent);
+    // Machine rows may exceed readTextFile's 1 MiB snapshot limit, so their
+    // current contents cannot be known for compare-and-swap. Keep the local
+    // Node validation and atomic rename.
     const temp = `${file}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       await writeFile(temp, text);
