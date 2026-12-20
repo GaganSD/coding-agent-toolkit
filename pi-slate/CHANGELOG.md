@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Remove legacy `footer` settings compatibility. `composerMetadata` remains the Composer details setting; old `footer` values are ignored, and saving removes the key.
+
 ## 0.4.5
 
 - Regression Bug fix & added **Sidebar token details** in `/slate` to show them for wider sidebars.

@@ -38,8 +38,7 @@ the boundary. Any future nested/child coverage requires the shared-broker
 milestone from the specification, with end-to-end bypass tests, before the
 beta label can drop.
 
-**Evidence:** the pi-automode gate and policy invariants; README "What On
-permits".
+**Evidence:** the pi-automode gate and policy invariants; README "What it does".
 
 ## 3. Jev model pin and risk budget
 
@@ -105,7 +104,7 @@ semantic-enforcement claim.
 ## 6. Provider-specific disclosure/retention wording
 
 **Final wording** (now carried by the Decision Models picker in `src/ui.ts` and
-consistent with README "Decision Models"):
+consistent with README "Decision models"):
 
 > Shadow review sends only bounded metadata — the tool name, argument key
 > names, path metadata and your message-rule text, never argument values or
