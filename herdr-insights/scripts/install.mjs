@@ -20,6 +20,7 @@ import {
   readKeysRecord,
   readManifest,
   relayHerdrOutput,
+  removeKeysRecord,
   resolveAppHome,
   runHerdr,
   sha256,
@@ -255,6 +256,7 @@ async function prepareKeys(appHome, suggestedKeys) {
         configurable: true,
         writable: true,
       });
+      usedKeys.add(key);
       added.push({
         section,
         key,
@@ -263,51 +265,66 @@ async function prepareKeys(appHome, suggestedKeys) {
       });
     }
   }
-  if (added.length === 0) {
-    return { appHome, file: target.file, write: false, added, skipped, existed: target.exists };
-  }
-  const owned = existingRecord ? existingRecord.bindings.map((binding) => structuredClone(binding)) : [];
+  const owned = existingRecord
+    ? existingRecord.bindings
+        .filter((binding) => {
+          const entries = Object.prototype.hasOwnProperty.call(target.data, binding.section)
+            ? target.data[binding.section]
+            : null;
+          return Boolean(entries && Object.prototype.hasOwnProperty.call(entries, binding.key));
+        })
+        .map((binding) => structuredClone(binding))
+    : [];
   for (const binding of added) {
     const index = owned.findIndex((item) => item.section === binding.section && item.key === binding.key);
     if (index >= 0) owned[index] = structuredClone(binding);
     else owned.push(structuredClone(binding));
   }
-  const text = `${JSON.stringify(next, null, 2)}\n`;
+  const write = added.length > 0;
+  const removeRecord = !write && Boolean(existingRecord) && owned.length === 0;
+  const writeRecord = write ||
+    (!removeRecord && Boolean(existingRecord) && owned.length !== existingRecord.bindings.length);
+  const text = write ? `${JSON.stringify(next, null, 2)}\n` : null;
   return {
     appHome,
     file: target.file,
-    write: true,
+    write,
     text,
     hash: target.hash,
     existed: target.exists,
     added,
     skipped,
     recordBindings: owned,
+    writeRecord,
+    removeRecord,
   };
 }
 
 async function applyKeys(plan) {
   if (!plan) return;
+  if (plan.write) {
+    await assertNoSymlinkComponents(plan.appHome, plan.file);
+    const current = await lstatOrNull(plan.file);
+    if (plan.existed) {
+      if (!current || current.isSymbolicLink() || !current.isFile()) {
+        throw new Error(`Refusing to edit a non-regular keys file: ${plan.file}`);
+      }
+      if (sha256(await fs.readFile(plan.file)) !== plan.hash) {
+        throw new Error(`keys.json changed during install: ${plan.file}; no keys were replaced.`);
+      }
+    } else if (current) {
+      throw new Error(`keys.json appeared during install: ${plan.file}; no keys were replaced.`);
+    }
+  }
+  if (plan.writeRecord) await writeKeysRecord(plan.appHome, plan.recordBindings);
+  else if (plan.removeRecord) await removeKeysRecord(plan.appHome);
   if (!plan.write) {
     if (plan.skipped.length > 0) {
       console.log(`Kept existing key binding(s) in ${plan.file}: ${plan.skipped.join(", ")}.`);
     }
     return;
   }
-  await assertNoSymlinkComponents(plan.appHome, plan.file);
-  const current = await lstatOrNull(plan.file);
-  if (plan.existed) {
-    if (!current || current.isSymbolicLink() || !current.isFile()) {
-      throw new Error(`Refusing to edit a non-regular keys file: ${plan.file}`);
-    }
-    if (sha256(await fs.readFile(plan.file)) !== plan.hash) {
-      throw new Error(`keys.json changed during install: ${plan.file}; no keys were replaced.`);
-    }
-  } else if (current) {
-    throw new Error(`keys.json appeared during install: ${plan.file}; no keys were replaced.`);
-  }
   await writeFileAtomic(plan.file, plan.text, 0o644);
-  await writeKeysRecord(plan.appHome, plan.recordBindings);
   const names = plan.added.map((binding) => `${binding.section}:${binding.key}`);
   console.log(`Added suggested key binding(s) to ${plan.file}: ${names.join(", ")}.`);
   if (plan.skipped.length > 0) {

@@ -890,6 +890,75 @@ test("uninstall preserves a key binding edited after install", async (t) => {
   assert.equal(await exists(path.join(appHome, "data/insights/keys-install.json")), false);
 });
 
+test("installer accepts a suggested key in only its first section", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const first = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: { "ctrl-shift-i": first },
+    "mod:insights": { "ctrl-shift-i": "insights.show" },
+  }, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  const keys = await readJson(path.join(appHome, "keys.json"));
+  assert.deepEqual(keys.global["ctrl-shift-i"], first);
+  assert.equal(keys["mod:insights"], undefined, "the same key is not added to a second section");
+  const record = await readJson(path.join(appHome, "data/insights/keys-install.json"));
+  assert.deepEqual(record.bindings.map(({ section, key, action }) => ({ section, key, action })), [
+    { section: "global", key: "ctrl-shift-i", action: first },
+  ]);
+});
+
+test("interrupted key install reconciles pending ownership on reinstall and uninstall", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: { "ctrl-shift-i": action },
+  }, null, 2)}\n`);
+  const fake = await createFakeRunner(root);
+  const pendingRecord = `${JSON.stringify({
+    version: 1,
+    owner: "herdr-insights-keys",
+    bindings: [{ section: "global", key: "ctrl-shift-i", action, sectionExisted: true }],
+  }, null, 2)}\n`;
+
+  const recoveryHome = path.join(root, "recovery home");
+  await writeTree(recoveryHome, APP_FILES);
+  await writeTree(recoveryHome, { "data/insights/keys-install.json": pendingRecord });
+  assertSuccess(runInstall({ appHome: recoveryHome, fake, sourceRoot }));
+  let keys = await readJson(path.join(recoveryHome, "keys.json"));
+  assert.deepEqual(keys.global["ctrl-shift-i"], action, "reinstall applies a pending owned binding");
+  const recordFile = path.join(recoveryHome, "data/insights/keys-install.json");
+  assert.equal((await readJson(recordFile)).bindings.length, 1);
+  assertSuccess(runInstall({ appHome: recoveryHome, fake, sourceRoot }));
+  assertSuccess(runUninstall({ appHome: recoveryHome, fake }));
+  keys = await readJson(path.join(recoveryHome, "keys.json"));
+  assert.equal(keys.global["ctrl-shift-i"], undefined);
+  assert.equal(keys.global["ctrl-shift-t"], "tab.new");
+  assert.equal(await exists(recordFile), false);
+
+  const emptySource = await createSource(root, DEFAULT_MOD_FILES, "empty keys source");
+  const dropHome = path.join(root, "drop home");
+  await writeTree(dropHome, APP_FILES);
+  await writeTree(dropHome, { "data/insights/keys-install.json": pendingRecord });
+  assertSuccess(runInstall({ appHome: dropHome, fake, sourceRoot: emptySource }));
+  assert.equal(await exists(path.join(dropHome, "data/insights/keys-install.json")), false,
+    "reinstall drops pending ownership whose binding is absent");
+  assert.equal((await readJson(path.join(dropHome, "keys.json"))).global["ctrl-shift-i"], undefined);
+
+  const uninstallHome = path.join(root, "uninstall home");
+  await writeTree(uninstallHome, APP_FILES);
+  await writeTree(uninstallHome, { "data/insights/keys-install.json": pendingRecord });
+  const keysBefore = await fs.readFile(path.join(uninstallHome, "keys.json"), "utf8");
+  assertSuccess(runUninstall({ appHome: uninstallHome, fake }));
+  assert.equal(await fs.readFile(path.join(uninstallHome, "keys.json"), "utf8"), keysBefore);
+  assert.equal(await exists(path.join(uninstallHome, "data/insights/keys-install.json")), false);
+});
+
 test("async smoke test refuses to open a window without explicit opt-in", async (t) => {
   const root = await temporaryRoot(t);
   const script = fileURLToPath(new URL("./native-async-check.mjs", import.meta.url));
