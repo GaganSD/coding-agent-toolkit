@@ -6,7 +6,7 @@ import { readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { REMOTE_RECORD_VERSION } from "../merge.mjs";
-import { machineFileStem, MAX_ROWS_BYTES, MAX_ROWS_CHARS } from "../remote.mjs";
+import { applyMachineSettings, machineFileStem, MAX_ROWS_BYTES, MAX_ROWS_CHARS } from "../remote.mjs";
 import { isPlainObject, toNonNegInt, withStoreLock } from "./util.mjs";
 
 const BUNDLE_ROOT_FILES = ["collector.mjs", "indexer.mjs", "remote-entry.mjs", "remote.mjs"];
@@ -34,17 +34,7 @@ export async function buildRemoteBundle(modDir) {
   return { hash: bundleHash(files), payload: gzipSync(JSON.stringify({ files })).toString("base64") };
 }
 
-export function applyMachineSettings(saved, { writer, changes }) {
-  const disabled = new Set(Array.isArray(saved?.disabled) ? saved.disabled.filter((name) => typeof name === "string") : []);
-  const orders = new Map(saved?.writer === writer && Array.isArray(saved.orders) ? saved.orders : []);
-  for (const { name, enabled, order } of changes) {
-    if ((orders.get(name) ?? 0) >= order) continue;
-    if (enabled) disabled.delete(name);
-    else disabled.add(name);
-    orders.set(name, order);
-  }
-  return { disabled: [...disabled].sort(), writer, orders: [...orders] };
-}
+export { applyMachineSettings };
 
 export async function publishRemoteFile(staged, destination, kind) {
   if (kind !== "settings") {
