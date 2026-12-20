@@ -10,17 +10,18 @@ test("missing file selects the fresh three, with sidebar selected but focused", 
 });
 
 test("legacy settings migrate to the explicit six and preserve appearance facts", () => {
-  const old = { density: "compact", footer: "minimal", sidebarPercent: 40, showPid: true, messageLength: "all", focused: false, modelDisplay: { stripPrefixes: ["us."] } };
+  const old = { density: "compact", sidebarPercent: 40, showPid: true, messageLength: "all", focused: false, modelDisplay: { stripPrefixes: ["us."] } };
   const parsed = parseSurfaceConfig(JSON.stringify(old));
   assert.equal(parsed.ok, true);
   assert.deepEqual([...parsed.value.surfaces].sort(), ["editor", "footer", "header", "sidebar", "tool-cards", "transcript"]);
-  assert.equal(parsed.value.composerMetadata, "minimal");
+  assert.equal(parsed.value.composerMetadata, "standard");
   for (const [key, value] of Object.entries(old)) assert.deepEqual(Reflect.get(parsed.value, key), value);
   assert.equal(parsed.migrated, true);
 });
 
-test("explicit composerMetadata takes precedence over its legacy footer alias", () => {
-  const parsed = parseSurfaceConfig(JSON.stringify({ surfaces: ["editor"], footer: "minimal", composerMetadata: "standard" }));
+test("legacy footer key is ignored", () => {
+  const parsed = parseSurfaceConfig(JSON.stringify({ surfaces: ["editor"], footer: "minimal" }));
+  assert.equal(parsed.ok, true);
   assert.equal(parsed.value.composerMetadata, "standard");
 });
 

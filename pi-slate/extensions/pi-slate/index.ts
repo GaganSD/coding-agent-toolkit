@@ -205,9 +205,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     const changes = typeof patch === "function" ? patch(latest.raw) : patch;
     if (typeof changes === "string") return changes;
     const raw: Record<string, unknown> = { ...latest.raw, ...changes };
-    // Preserve the legacy footer mirror without copying stale metadata from memory.
-    const metadata = raw.composerMetadata ?? raw.footer;
-    if (metadata !== undefined) raw.composerMetadata = raw.footer = metadata === "minimal" ? "minimal" : "standard";
+    delete raw.footer;
     const text = `${JSON.stringify(raw, null, 2)}\n`;
     const temporaryPath = `${configPath}.${process.pid}.tmp`;
     // Synchronous read/rename narrows but does not eliminate races between Pi processes.
