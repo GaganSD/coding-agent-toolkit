@@ -898,10 +898,15 @@ export default class Insights extends View {
   }
 
   async writeRemoteState(file, text, isCurrent = () => true) {
+    const oursAt = stateAttemptedAt(text);
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
       if (!isCurrent()) return;
       const expected = await readTextFile(file);
       if (!isCurrent()) return;
+      const expectedAt = stateAttemptedAt(expected);
+      // Never replace another copy's newer attempt with this stale state,
+      // even before the first or a retry compare-and-swap.
+      if (expectedAt !== null && oursAt !== null && expectedAt > oursAt) return;
       try {
         await writeTextFile(file, text, expected);
         return;
@@ -912,8 +917,6 @@ export default class Insights extends View {
         if (current === expected) throw error;
         if (current === text) return;
         const currentAt = stateAttemptedAt(current);
-        const oursAt = stateAttemptedAt(text);
-        // Never replace another copy's newer attempt with this stale state.
         if (currentAt !== null && oursAt !== null && currentAt > oursAt) return;
         if (attempt + 1 === MAX_CAS_ATTEMPTS) throw error;
       }

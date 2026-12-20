@@ -2005,6 +2005,55 @@ test("machine state compare-and-swap retries an older stale snapshot and keeps a
   }
 });
 
+test("state CAS does not write over a newer state present before the first read", async () => {
+  const state = useHerdr();
+  const statePath = `${remoteFilesDir}/box.state.json`;
+  const newer = stateFileText({ machine: "box", attemptedAt: "2999-01-01T00:00:00.000Z", error: "newer copy" });
+  state.files = { [statePath]: newer };
+  const instance = blankInstance();
+  await instance.writeRemoteFile(statePath,
+    stateFileText({ machine: "box", attemptedAt: "2000-01-01T00:00:00.000Z", error: "older copy" }), "data");
+  assert.equal(state.files[statePath], newer);
+  assert.deepEqual(state.exportWrites, [], "the newer saved attempt is not compared-and-swapped");
+});
+
+test("state CAS does not retry over a newer state published before the retry read", async () => {
+  const statePath = `${remoteFilesDir}/box.state.json`;
+  const olderConcurrent = stateFileText({ machine: "box", attemptedAt: "1999-01-01T00:00:00.000Z", error: "older copy" });
+  const newer = stateFileText({ machine: "box", attemptedAt: "2999-01-01T00:00:00.000Z", error: "newer copy" });
+  let stateReads = 0;
+  const state = useHerdr({
+    readTextFile: async (path) => {
+      if (path !== statePath) return undefined;
+      stateReads += 1;
+      if (stateReads === 2) {
+        // The stale-conflict read sees an older attempt, then a newer one
+        // lands before the retry read at the top of the loop.
+        const current = state.files?.[path] ?? null;
+        state.files[path] = newer;
+        return current;
+      }
+      return undefined;
+    },
+  });
+  const write = state.herdr.writeTextFile;
+  let raced = false;
+  state.herdr.writeTextFile = async (path, text, expected) => {
+    if (!raced && path === statePath) {
+      raced = true;
+      (state.files ??= {})[path] = olderConcurrent;
+    }
+    return write(path, text, expected);
+  };
+  const instance = blankInstance();
+  await instance.writeRemoteFile(statePath,
+    stateFileText({ machine: "box", attemptedAt: "2000-01-01T00:00:00.000Z", error: "ours" }), "data");
+  assert.equal(raced, true);
+  assert.equal(stateReads, 3);
+  assert.equal(state.files[statePath], newer);
+  assert.equal(state.exportWrites.length, 1, "only the first stale compare-and-swap is attempted");
+});
+
 test("settings changes from two dashboard copies preserve both machine toggles", async () => {
   const state = remoteHerdr();
   const { cx } = liveCx();
