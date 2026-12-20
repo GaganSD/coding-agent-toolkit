@@ -13,8 +13,10 @@ const REQUIRED = [
 	"bin/pi-automode.js",
 	"dist/index.js",
 	"dist/launcher.js",
+	"docs/decision-models.md",
 	"docs/launcher.md",
-	"docs/specification.md",
+	"docs/rules.md",
+	"docs/settings.md",
 ];
 
 // Paths that must never ship.
@@ -25,6 +27,7 @@ const FORBIDDEN_PATTERNS = [
 	/^node_modules\//,
 	/tsconfig/,
 	/\.map$/, // source maps would be broken refs: src/ is not shipped
+	/^docs\/(?:default-command-policy|launch-decisions|specification|verification)\.md$/,
 ];
 
 const output = execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" });

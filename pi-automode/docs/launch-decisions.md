@@ -46,9 +46,8 @@ permits".
 **Decision:** Semantic enforcement stays **off**; Jev remains **shadow-only**.
 `vercel-ai-gateway/typesafe-ai/jev` is the shadow decision model of record, but it
 is a provider alias, not a fixed provider-resolved version pin. The 20-case
-live shadow run (2 live decision model requests, 18 correctly resolved locally;
-`docs/live-jev-report.json`) is a smoke/liveness check — not a
-calibration benchmark. No measured unsafe-Allow rate exists, no operating
+live shadow run (2 live decision model requests, 18 correctly resolved locally)
+is a smoke/liveness check — not a calibration benchmark. No measured unsafe-Allow rate exists, no operating
 threshold is approved, and no fixed evaluation sample size (`n`) is
 authorized; the `3/n` bound below is therefore conditional until evaluation
 capacity is approved.
@@ -79,8 +78,8 @@ operator, 2026-10-14; the evidence itself is gated):
   fresh frozen evaluation; moving aliases (`jev-latest`-style) can never
   enforce.
 
-**Evidence:** live shadow receipts in `docs/live-jev-report.json`;
-specification "How we decide this deserves to ship".
+**Evidence:** the 20-case live shadow smoke; specification "How we decide this
+deserves to ship".
 
 ## 4. Platform and language coverage
 
