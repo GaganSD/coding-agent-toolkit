@@ -13,18 +13,39 @@ npm run install:local --prefix herdr-insights
 ```
 
 The installer checks `mods/insights` before copying it to the app home, which
-defaults to `$HERDR_APP_HOME` or `~/.config/herdr-app`. First install creates and
-selects a personal layout whose **Insights** button sits beside the tab bar
-(Herdr's `tabs` or a personal clone of it): after it on macOS, before it on
-Windows and Linux so the bar's own window buttons stay last.
-Reinstall updates owned files without rewriting layouts. To move a button placed
-by an older version: uninstall, select the layout you want the button in (install
-wraps whichever layout is selected), and install again. Shipped tabs, keys, and
-usage data are preserved.
+defaults to `$HERDR_APP_HOME` or `~/.config/herdr-app`. By default it installs
+only the mod, leaves layouts untouched, and adds the suggested key binding from
+`keys.json` only when that key is not already used anywhere in your `keys.json`.
+It never replaces an existing key binding. Open Insights from the command
+palette (search **Insights**); the palette entry opens an Insights tab.
+
+Reinstall updates owned files without rewriting layouts. Existing layouts,
+shipped tabs, existing keys, and usage data are preserved.
+
+To also add the optional **Insights** button beside the tab bar (Herdr's `tabs`
+or a personal clone), opt in with `--toolbar`:
+
+```sh
+npm run install:local --prefix herdr-insights -- --toolbar
+```
+
+First toolbar install creates and selects a personal layout whose button sits
+after the tab bar on macOS and before it on Windows and Linux so the bar's own
+window buttons stay last. Reinstall keeps an existing toolbar clone. To move a
+button placed by an older version: uninstall, select the layout you want the
+button in, and install again with `--toolbar`.
+
+If `data/insights/toolbar-install.json` points at a toolbar layout whose file is
+missing, the installer reports the stale record and clears it by default; with
+`--toolbar` it replaces the record with a fresh toolbar clone. No user layouts
+or click state are deleted. Uninstall removes an unchanged toolbar clone the
+installer added and switches back to the original layout; edited clones block
+removal and are preserved.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
 Do not run developer tests or change tabs during installation. Open the dashboard
-only if requested: click **Insights**, or add `-- --open` to the install command.
+only if requested: use the command palette, click **Insights** when the toolbar
+is installed, or add `-- --open` to the install command.
 
 ## Errors
 

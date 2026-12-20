@@ -27,7 +27,12 @@ import {
   withInstallerLock,
 } from "./lib.mjs";
 
-import { applyToolbar, prepareToolbar } from "./toolbar.mjs";
+import {
+  applyToolbar,
+  clearStaleToolbarRecord,
+  prepareStaleToolbarCleanup,
+  prepareToolbar,
+} from "./toolbar.mjs";
 
 function usage() {
   return `Insights local installer
@@ -38,16 +43,20 @@ Usage:
 
 Options:
   --open                Open an Insights tab after installation (optional)
+  --toolbar             Add an Insights button beside the tab bar by cloning the selected layout (opt-in)
   --force               Replace owned files edited locally (never unowned files or links)
   --source <folder>     Source package folder containing mods/insights (development)
   --app-home <folder>   Herdr app home (default: $HERDR_APP_HOME or ~/.config/herdr-app)
   -h, --help            Show this help
 
-The installer copies mods/insights and creates a personal layout with an Insights
-button beside the original tabs mod. It never edits shipped layouts/mods, keys,
-terminals, or insights.json. It generates mods/insights/runtime.json with the
-absolute Node executable used for installation. It does not publish or use the
-network.
+By default the installer copies mods/insights and adds missing suggested key
+bindings from keys.json without replacing any key already in use. It leaves
+layouts untouched; open Insights from the command palette (search "Insights").
+With --toolbar it also creates or keeps a personal layout with an Insights
+button beside the original tabs mod. It never edits shipped layouts/mods,
+terminals, existing key bindings, or insights.json. It generates
+mods/insights/runtime.json with the absolute Node executable used for
+installation. It does not publish or use the network.
 `;
 }
 
@@ -58,6 +67,7 @@ function parseArgs(argv) {
     help: false,
     open: false,
     source: null,
+    toolbar: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -73,6 +83,10 @@ function parseArgs(argv) {
     }
     if (argument === "--force") {
       options.force = true;
+      continue;
+    }
+    if (argument === "--toolbar") {
+      options.toolbar = true;
       continue;
     }
     if (argument === "--source") {
@@ -133,6 +147,154 @@ async function collectInstallSource(sourceRoot) {
   source.files.push(createRuntimeFile());
   source.files.sort((left, right) => left.relative.localeCompare(right.relative));
   return source;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const KEY_SECTION_RE = /^(?:global|terminal|layout:[a-zA-Z0-9][a-zA-Z0-9_-]*|mod:[a-zA-Z0-9][a-zA-Z0-9_-]*)$/;
+
+function validateKeyAction(action, location) {
+  if (typeof action === "string") {
+    if (action.length === 0) throw new Error(`Invalid key action for ${location}: expected a non-empty string or binding object.`);
+    return;
+  }
+  if (!isPlainObject(action)) {
+    throw new Error(`Invalid key action for ${location}: expected a non-empty string or binding object.`);
+  }
+  if (typeof action.command !== "string" || action.command.length === 0) {
+    throw new Error(`Invalid key binding for ${location}: command must be a non-empty string.`);
+  }
+  if (action.args !== undefined && !isPlainObject(action.args)) {
+    throw new Error(`Invalid key binding for ${location}: args must be an object.`);
+  }
+}
+
+async function collectSuggestedKeys(sourceRoot) {
+  const file = path.join(sourceRoot, "keys.json");
+  const stat = await lstatOrNull(file);
+  if (!stat) return null;
+  if (stat.isSymbolicLink()) throw new Error(`Refusing a symbolic-link keys file: ${file}`);
+  if (!stat.isFile()) throw new Error(`Suggested keys path is not a regular file: ${file}`);
+  let parsed;
+  try {
+    parsed = JSON.parse((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""));
+  } catch (error) {
+    throw new Error(`Suggested keys.json is not valid JSON: ${file}: ${error.message}`, { cause: error });
+  }
+  if (!isPlainObject(parsed)) throw new Error(`Suggested keys.json must contain a JSON object: ${file}`);
+  const sections = Object.create(null);
+  for (const [section, entries] of Object.entries(parsed)) {
+    if (!KEY_SECTION_RE.test(section)) {
+      throw new Error(`Suggested keys.json has an unsupported section: ${JSON.stringify(section)}`);
+    }
+    if (!isPlainObject(entries)) {
+      throw new Error(`Suggested keys.json section ${JSON.stringify(section)} must be an object.`);
+    }
+    const bindings = Object.create(null);
+    for (const [key, action] of Object.entries(entries)) {
+      if (key.length === 0) throw new Error(`Suggested keys.json has an empty key in ${JSON.stringify(section)}.`);
+      validateKeyAction(action, `${section}.${key}`);
+      bindings[key] = structuredClone(action);
+    }
+    sections[section] = bindings;
+  }
+  return sections;
+}
+
+async function readTargetKeys(appHome) {
+  const file = path.join(appHome, "keys.json");
+  await assertNoSymlinkComponents(appHome, file);
+  const stat = await lstatOrNull(file);
+  if (!stat) return { file, exists: false, text: null, data: {}, hash: null };
+  if (stat.isSymbolicLink()) throw new Error(`Refusing to edit a symbolic-link keys file: ${file}`);
+  if (!stat.isFile()) throw new Error(`Refusing to edit a non-regular keys file: ${file}`);
+  const text = await fs.readFile(file, "utf8");
+  let data;
+  try {
+    data = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch (error) {
+    throw new Error(`Herdr keys.json is not valid JSON: ${file}: ${error.message}\nNo target files were changed.`, { cause: error });
+  }
+  if (!isPlainObject(data)) {
+    throw new Error(`Herdr keys.json must contain a JSON object: ${file}\nNo target files were changed.`);
+  }
+  for (const [section, entries] of Object.entries(data)) {
+    if (!isPlainObject(entries)) {
+      throw new Error(`Herdr keys.json section ${JSON.stringify(section)} must be an object: ${file}\nNo target files were changed.`);
+    }
+  }
+  return { file, exists: true, text, data, hash: sha256(text) };
+}
+
+async function prepareKeys(appHome, suggestedKeys) {
+  if (!suggestedKeys) return null;
+  const target = await readTargetKeys(appHome);
+  const usedKeys = new Set();
+  for (const entries of Object.values(target.data)) {
+    for (const key of Object.keys(entries)) usedKeys.add(key);
+  }
+  const next = structuredClone(target.data);
+  const added = [];
+  const skipped = [];
+  for (const [section, entries] of Object.entries(suggestedKeys)) {
+    for (const [key, action] of Object.entries(entries)) {
+      if (usedKeys.has(key)) {
+        skipped.push(`${section}:${key}`);
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(next, section)) next[section] = {};
+      Object.defineProperty(next[section], key, {
+        value: structuredClone(action),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      added.push(`${section}:${key}`);
+    }
+  }
+  if (added.length === 0) {
+    return { appHome, file: target.file, write: false, added, skipped, existed: target.exists };
+  }
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  return {
+    appHome,
+    file: target.file,
+    write: true,
+    text,
+    hash: target.hash,
+    existed: target.exists,
+    added,
+    skipped,
+  };
+}
+
+async function applyKeys(plan) {
+  if (!plan) return;
+  if (!plan.write) {
+    if (plan.skipped.length > 0) {
+      console.log(`Kept existing key binding(s) in ${plan.file}: ${plan.skipped.join(", ")}.`);
+    }
+    return;
+  }
+  await assertNoSymlinkComponents(plan.appHome, plan.file);
+  const current = await lstatOrNull(plan.file);
+  if (plan.existed) {
+    if (!current || current.isSymbolicLink() || !current.isFile()) {
+      throw new Error(`Refusing to edit a non-regular keys file: ${plan.file}`);
+    }
+    if (sha256(await fs.readFile(plan.file)) !== plan.hash) {
+      throw new Error(`keys.json changed during install: ${plan.file}; no keys were replaced.`);
+    }
+  } else if (current) {
+    throw new Error(`keys.json appeared during install: ${plan.file}; no keys were replaced.`);
+  }
+  await writeFileAtomic(plan.file, plan.text, 0o644);
+  console.log(`Added suggested key binding(s) to ${plan.file}: ${plan.added.join(", ")}.`);
+  if (plan.skipped.length > 0) {
+    console.log(`Kept existing key binding(s): ${plan.skipped.join(", ")}.`);
+  }
 }
 
 async function prepareInstall(appHome, source, force) {
@@ -329,17 +491,24 @@ async function main() {
     // Validate the source before creating the app home. A bad --source must
     // not leave a new target directory behind.
     const source = await collectInstallSource(sourceRoot);
+    const suggestedKeys = await collectSuggestedKeys(sourceRoot);
     const appHome = await resolveAppHome(options.appHome);
     await withInstallerLock(appHome, async () => {
       // Preflight every target before changing the live mod.
       let plan = await prepareInstall(appHome, source, options.force);
-      const toolbar = await prepareToolbar(appHome);
+      let keys = await prepareKeys(appHome, suggestedKeys);
+      const toolbar = options.toolbar
+        ? await prepareToolbar(appHome)
+        : await prepareStaleToolbarCleanup(appHome);
       await checkInstallSource(source);
       // Native checks yield to the running app. Refuse edits/collisions made
       // during validation before replacing any live files.
       plan = await prepareInstall(appHome, plan.source, options.force);
+      keys = await prepareKeys(appHome, suggestedKeys);
       await applyInstall(plan);
-      await applyToolbar(toolbar);
+      await applyKeys(keys);
+      if (options.toolbar) await applyToolbar(toolbar);
+      else await clearStaleToolbarRecord(toolbar);
       // Default installation never opens a tab.
       if (options.open) {
         const opened = await runHerdr(["do", "tab.new", '{"name":"Insights","mod":"insights"}'], {
@@ -347,7 +516,7 @@ async function main() {
         });
         relayHerdrOutput(opened);
         if (opened.error || opened.code !== 0 || opened.signal) {
-          throw new Error(`${herdrFailure(opened, "Opening Insights")}\nFiles are installed; open the tab from the toolbar.`);
+          throw new Error(`${herdrFailure(opened, "Opening Insights")}\nFiles are installed; open the tab from the command palette.`);
         }
         console.log("Opened the Insights tab.");
       }

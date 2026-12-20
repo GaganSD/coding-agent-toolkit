@@ -56,26 +56,31 @@ and stops only the process it started. Synthetic rows must never be installed
 into a user's app home. Inspect screenshots and logs for rendering errors. Verify
 filters, heatmap modes, settings, refresh, and empty/error states before release.
 
-Reinstall validation must preserve source transcripts, layouts, keys, local edits,
-and `insights.json`; the automated installer tests cover those boundaries.
+Reinstall validation must preserve source transcripts, layouts, existing keys,
+local edits, and `insights.json`; the automated installer tests cover those boundaries.
 
 ## Sharing a build
 
 Keep `herdr-insights/` self-contained, with `RECIPE.md`, `INSTALL.md`, `README.md`,
-`preview.png`, and `mods/insights/`. Do not ship layouts, key snippets, developer
-tests/fixtures, or smoke-test tooling in that folder. One native mod serves both
-views: `props.mode: "toolbar"` renders the button, and ordinary panes render the
-dashboard. The installer preflights the mod tree, checks a temporary buffered copy
-before replacing live files, generates the dashboard's local Node path, and records
-ownership in `install-manifest.json`. Install/uninstall share an exclusive lock;
-interrupted operations require confirming the process stopped before removing it.
-The toolbar is a personal layout clone wrapping Herdr's original `tabs` block;
-no built-in mod source is cloned, patched, or vendored. See
-[INSTALL.md](../herdr-insights/INSTALL.md) for the clone, click-state, and
+`preview.png`, `mods/insights/`, and its optional suggested `keys.json` beside the
+mod. Do not ship layouts, developer tests/fixtures, or smoke-test tooling in that
+folder. One native mod serves both views: `props.mode: "toolbar"` renders the
+button, and ordinary panes render the dashboard. The mod's palette entry opens
+Insights through `tab.new` because Herdr mod commands need a shown listening copy.
+The installer preflights the mod tree, adds missing suggested key bindings without
+replacing existing keys, checks a temporary buffered copy before replacing live
+files, generates the dashboard's local Node path, and records ownership in
+`install-manifest.json`. Install/uninstall share an exclusive lock; interrupted
+operations require confirming the process stopped before removing it.
+By default the installer leaves layouts untouched. The optional `--toolbar` path
+creates a personal layout clone wrapping Herdr's original `tabs` block; no
+built-in mod source is cloned, patched, or vendored. Stale toolbar records whose
+layout file is missing are reported and cleared without deleting layouts or state.
+See [INSTALL.md](../herdr-insights/INSTALL.md) for the clone, click-state, and
 ownership rules. A clone does not inherit future structural changes to its
 source layout. A normal install has one `install-manifest.json` and the dashboard
-`runtime.json`. Validate the mod with `herdr-app check` and inspect the actual
-toolbar in the existing window; do not launch a second instance.
+`runtime.json`. Validate the mod with `herdr-app check`; when testing `--toolbar`,
+inspect the actual toolbar in the existing window; do not launch a second instance.
 
 For Herdr Community discovery, publish the folder in a public GitHub repo and
 add topic `herdr-mod` after merging to the default branch. Allow up to an hour for

@@ -1,1 +1,12 @@
-{ "place": "none", "title": "Insights" }
+{
+  "place": "none",
+  "title": "Insights",
+  "palette": [
+    {
+      "title": "Insights",
+      "command": "tab.new",
+      "args": { "name": "Insights", "mod": "insights" },
+      "words": "usage tokens cost"
+    }
+  ]
+}

@@ -89,18 +89,69 @@ export function withInsightsToolbar(layout, platform = process.platform) {
   return copy;
 }
 
+function staleToolbarRecordMessage(record, file, action) {
+  return `Stale toolbar record: owned toolbar layout ${record.layout} is missing (${file}); ${action}. No layouts or click state were removed.`;
+}
+
+async function removeRecordFile(appHome) {
+  const file = path.join(dataDir(appHome), RECORD);
+  await assertNoSymlinkComponents(appHome, file);
+  const stat = await lstatOrNull(file);
+  if (!stat) return false;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`Refusing to remove a non-regular toolbar ownership record: ${file}`);
+  }
+  await fs.unlink(file);
+  return true;
+}
+
+export async function prepareStaleToolbarCleanup(appHome) {
+  if (!appHome) return null;
+  const record = await readRecord(appHome);
+  if (!record) return null;
+  const file = layoutFile(appHome, record.layout);
+  if (await readRegular(appHome, file) !== null) return null;
+  return { appHome, record, file, stale: true };
+}
+
+export async function clearStaleToolbarRecord(plan) {
+  if (!plan) return;
+  const { appHome, record, file } = plan;
+  const current = await readRecord(appHome);
+  if (!current || current.layout !== record.layout || current.source !== record.source || current.hash !== record.hash) {
+    return;
+  }
+  if (await readRegular(appHome, file) !== null) return;
+  await removeRecordFile(appHome);
+  console.warn(staleToolbarRecordMessage(record, file, `cleared ${RECORD}`));
+}
+
 export async function prepareToolbar(appHome) {
   const record = await readRecord(appHome);
+  let staleRecord = null;
   if (record) {
     const file = layoutFile(appHome, record.layout);
-    if (await readRegular(appHome, file) === null) throw new Error(`Owned toolbar layout is missing: ${file}`);
-    // Reinstall never rewrites a personal layout or changes the chosen layout.
-    return { appHome, record };
+    if (await readRegular(appHome, file) !== null) {
+      // Reinstall never rewrites a personal layout or changes the chosen layout.
+      return { appHome, record };
+    }
+    staleRecord = { record, file };
   }
   const status = JSON.parse(await command(appHome, ["status"]));
-  const source = status.layout;
-  const sourceFile = layoutFile(appHome, source);
-  const original = await readRegular(appHome, sourceFile);
+  let source = status.layout;
+  let sourceFile = layoutFile(appHome, source);
+  let original = await readRegular(appHome, sourceFile);
+  if (original === null && staleRecord && source === staleRecord.record.layout) {
+    // A stale record can name the layout Herdr still reports as selected.
+    const fallback = "main";
+    const fallbackFile = layoutFile(appHome, fallback);
+    const fallbackText = await readRegular(appHome, fallbackFile);
+    if (fallbackText !== null) {
+      source = fallback;
+      sourceFile = fallbackFile;
+      original = fallbackText;
+    }
+  }
   if (original === null) throw new Error(`Layout not found: ${sourceFile}`);
   withInsightsToolbar(JSON.parse(original)); // Validate before cloning or writing mods.
   // Native cloning also copies click state. Never let it follow a state link,
@@ -112,14 +163,14 @@ export async function prepareToolbar(appHome) {
     const state = stateFile(appHome, layout);
     await assertNoSymlinkComponents(appHome, path.dirname(state));
     if (await lstatOrNull(file) || await lstatOrNull(state)) continue;
-    return { appHome, source, layout, file };
+    return { appHome, source, layout, file, staleRecord };
   }
   throw new Error("No free Insights layout name; existing layouts and click state were preserved.");
 }
 
 export async function applyToolbar(plan) {
   if (plan.record) return;
-  const { appHome, source, layout, file } = plan;
+  const { appHome, source, layout, file, staleRecord } = plan;
   // Checks may have taken seconds. Revalidate clone inputs immediately before
   // Herdr can copy state (its native clone may overwrite destination state).
   await readRegular(appHome, stateFile(appHome, source));
@@ -145,6 +196,13 @@ export async function applyToolbar(plan) {
     try { await command(appHome, ["do", "layout.switch", JSON.stringify({ name: source })]); } catch { /* retain original failure */ }
     throw error;
   }
+  if (staleRecord) {
+    console.warn(staleToolbarRecordMessage(
+      staleRecord.record,
+      staleRecord.file,
+      `replaced it with toolbar layout ${layout}`,
+    ));
+  }
   console.log(`Added Insights to the tab bar row in personal layout ${layout}; the tab bar's mod is unchanged.`);
 }
 
@@ -154,7 +212,10 @@ export async function prepareToolbarRemoval(appHome) {
   if (!record) return null;
   const file = layoutFile(appHome, record.layout);
   const text = await readRegular(appHome, file);
-  if (text !== null && sha256(text) !== record.hash) {
+  if (text === null) {
+    return { appHome, record, file, stale: true };
+  }
+  if (sha256(text) !== record.hash) {
     throw new Error(`Toolbar layout was edited locally: ${file}. No files removed; preserve/move this layout and its ${RECORD} before uninstalling.`);
   }
   const status = JSON.parse(await command(appHome, ["status"]));
@@ -170,6 +231,18 @@ export async function prepareToolbarRemoval(appHome) {
 export async function removeToolbar(plan) {
   if (!plan) return;
   const { appHome, record, file } = plan;
+  if (plan.stale) {
+    const currentRecord = await readRecord(appHome);
+    if (!currentRecord || currentRecord.layout !== record.layout || currentRecord.source !== record.source || currentRecord.hash !== record.hash) {
+      return;
+    }
+    if (await readRegular(appHome, file) !== null) {
+      throw new Error(`Toolbar layout appeared during uninstall: ${file}; no files removed.`);
+    }
+    await removeRecordFile(appHome);
+    console.warn(staleToolbarRecordMessage(record, file, `removed ${RECORD}`));
+    return;
+  }
   let current = await readRegular(appHome, file);
   if (current !== null && sha256(current) !== record.hash) throw new Error(`Toolbar layout changed during uninstall: ${file}`);
   // The person can switch layouts while preflight is running. Never trust its
@@ -187,6 +260,6 @@ export async function removeToolbar(plan) {
   current = await readRegular(appHome, file);
   if (current !== null && sha256(current) !== record.hash) throw new Error(`Toolbar layout changed during uninstall: ${file}`);
   if (current !== null) await fs.unlink(file);
-  await fs.unlink(path.join(dataDir(appHome), RECORD));
+  await removeRecordFile(appHome);
   console.log(`Removed owned toolbar layout ${record.layout}; original layout ${record.source} is unchanged.`);
 }

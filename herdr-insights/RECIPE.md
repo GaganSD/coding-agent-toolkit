@@ -2,16 +2,18 @@
 
 A native Herdr dashboard for token usage across Pi, Codex, Claude Code, OpenCode,
 and Antigravity. It reads existing local session data, shows model rankings and activity,
-and opens in its own tab from an Insights button beside the native tabs. One mod
+and opens in its own tab from the command palette, with an optional Insights
+button beside the native tabs enabled by the installer's `--toolbar` flag. One mod
 provides both the button and the dashboard; no built-in Herdr code, terminals, or
-keys are changed.
+existing key bindings are changed.
 
 ![Insights](preview.png)
 
 Installing this existing build? Follow [INSTALL.md](INSTALL.md) and the user's
 Herdr `AGENTS.md`. This recipe is a rebuild brief; its **Done when** checks apply
 to building/releasing, not routine installation. Installation does not launch
-smoke-test windows or open a dashboard tab unless requested. First installation
+smoke-test windows or open a dashboard tab unless requested. Default installation
+leaves layouts untouched and adds only missing suggested key bindings; `--toolbar`
 selects a personal layout with the button in the existing toolbar row.
 
 **What you see:** A vertically scrollable dashboard centered at a maximum width
@@ -19,8 +21,8 @@ of 1180px. Use Herdr theme colors, 1px borders, 8px card corners, 6px control
 corners, no decorative shadows, and 4/8/12/16/24px spacing. Page padding is 12px
 below 620px, 16px below 900px, and 24px otherwise. Support light and dark themes.
 
-The `insights` mod's toolbar mode draws the **Insights** button beside the native
-tabs. Match Herdr's panel controls: 26px height, 8px horizontal padding, 5px
+When the optional toolbar integration is enabled, the `insights` mod's toolbar
+mode draws the **Insights** button beside the native tabs. Match Herdr's panel controls: 26px height, 8px horizontal padding, 5px
 icon/text gap, 6px corners, 12px type, 14px theme-tinted chart icon, chrome
 background, muted text, and native hover colors. Its root matches the tab bar's
 chrome background and 1px bottom border. Stop mouse-down propagation on the
@@ -77,19 +79,33 @@ controls preserve custom mappings. Changing source configuration invalidates the
 scan cache; palette/cache/week-start/refresh changes preserve collected history.
 
 **Built from:** Put this distribution in `herdr-insights/`, with `RECIPE.md`,
-`README.md`, `INSTALL.md`, `preview.png`, and `mods/insights/`. Keep developer
-tests, fixtures, and release-check tooling outside this distribution folder.
-Do not include a `layouts/` folder or keys snippet: no bindings are needed.
+`README.md`, `INSTALL.md`, `preview.png`, `mods/insights/`, and an optional
+`keys.json` beside the mod. Keep developer tests, fixtures, and release-check
+tooling outside this distribution folder. Do not include a `layouts/` folder.
 The recipe heading and `mod.json` title are **Insights**; the native mod ID is
 `insights`.
 
-`mods/insights/mod.json` contains `{"place":"none","title":"Insights"}`.
+`mods/insights/mod.json` contains `place: "none"`, `title: "Insights"`, and one
+palette entry:
+`{"title":"Insights","command":"tab.new","args":{"name":"Insights","mod":"insights"},"words":"usage tokens cost"}`.
+Use the app command `tab.new` rather than a mod command `insights.show`:
+Herdr delivers `<mod>.<command>` only to shown copies listening with
+`nextCommand()`, so a mod command cannot open Insights when no dashboard copy is
+visible. The palette therefore opens an Insights tab; the toolbar button keeps
+the focus-existing-tab behavior. `keys.json` uses Herdr's mod sharing convention
+to suggest one global key binding (`ctrl-shift-i` to the same `tab.new` command);
+installation merges its sections and keys into the person's `keys.json` only for
+keys not already bound anywhere, and never replaces an existing binding.
 `main.js` default-exports one native View using gpui-base flex builders, `theme()`,
 and `run()`. Read Herdr's `props()?.mode`: `"toolbar"` renders only the button and
 its click handler; every other value renders the dashboard and runs its collectors. The
 button's chart icon ships in the same tree.
 
-`scripts/toolbar.mjs` integrates through layout composition, not source patching.
+`scripts/toolbar.mjs` integrates through layout composition, not source patching,
+and only runs when installation is given `--toolbar`. Without it the installer
+does not touch layouts or clone or switch them. A stale `toolbar-install.json`
+whose owned layout file is missing is reported and cleared without deleting any
+layout or click state; with `--toolbar` a fresh clone replaces the record.
 Use `layout.clone {name: current, as: current + "-insights"}` to preserve Herdr's
 appearance/click state. Before cloning, reject symlinked source state or `.state`
 parents; choose a numeric suffix if either the destination layout or its state
@@ -107,6 +123,8 @@ Reinstall must not rewrite this layout or switch the user's selected layout.
 Uninstall validates the original layout and confirms it actually became selected
 before deleting an active, unchanged owned clone. Locally edited clones, missing
 originals, or unsuccessful switching block removal before deleting any files.
+A stale record whose owned toolbar layout file is missing is cleared on uninstall
+without deleting layouts or click state.
 `main.js` default-exports a gpui-kit `View`; use gpui-base flex/controls, `theme()`
 semantic colors, `on_size_change`, and fresh callback contexts. Do not retain `cx`.
 Cancel tasks/timers and release native editor/input state on close. Use native
@@ -165,16 +183,18 @@ Node >=22.15 and validates it before writing anything; the uninstaller intention
 has no Node gate so it remains usable on older runtimes. Install only the `insights`
 mod tree (plus ownership files under `data/insights/`) and generate the dashboard's
 `runtime.json` with the absolute installer Node path; the UI uses that path, falling
-back to `node` on PATH only for manual copies. Track ownership/hashes in
+back to `node` on PATH only for manual copies. Add missing bindings from `keys.json`
+without ever replacing a key the person already has. Track ownership/hashes in
 `install-manifest.json`. Preflight every target before writing. Refuse symlinks and
 unowned collisions; refuse edited owned files unless explicitly forced. Preserve
-usage data and unrelated files. Check a buffered copy of the mod with `herdr-app check`
-in a temporary app home before replacing live files; clean up on success or failure.
-Revalidate targets after checking to preserve edits made during validation. Serialize install/uninstall with an
-exclusive `.insights-install.lock` directory for the full operation, and never
-steal a lock automatically. Recheck clone destinations and source state just before
-cloning, and recheck the active layout and clone hash before deleting on uninstall.
-Keep Herdr running for toolbar installation/removal; never start a second instance.
+usage data, existing keys, and unrelated files. Check a buffered copy of the mod with
+`herdr-app check` in a temporary app home before replacing live files; clean up on
+success or failure. Revalidate targets after checking to preserve edits made during
+validation. Serialize install/uninstall with an exclusive `.insights-install.lock`
+directory for the full operation, and never steal a lock automatically. With
+`--toolbar`, recheck clone destinations and source state just before cloning, and
+recheck the active layout and clone hash before deleting on uninstall. Keep Herdr
+running for toolbar installation/removal; never start a second instance.
 
 **Watch out:** Canonical total is input + output + cacheRead + cacheWrite;
 input is uncached, output already includes reasoning. Never add reasoning twice.
@@ -194,19 +214,22 @@ progress is a metadata-only overlay gated by the matching live claim and writer
 lock; rows, config, and accounting stay committed. `savedAt`/`lastScanAt` is not
 `lastCompletedScanAt`. Require Node >=22.15; do not change Herdr's exec timeout.
 
-Never modify shipped layouts/mods, keys, source transcripts, or existing usage
-data. Write only the owned personal layout clone. Preserve collisions and local
-edits. Do not copy an absolute runtime path from another machine.
+Never modify shipped layouts/mods, existing key bindings, source transcripts, or
+existing usage data. Write only the owned mod tree, manifest, newly added missing
+key bindings, and the optional owned personal layout clone. Preserve collisions
+and local edits. Do not copy an absolute runtime path from another machine.
 
 **Done when:** For a new build or release (not an installation), package tests
 and checks pass, including single-mod distribution, PNG preview, recipe structure,
 no layouts, token accounting, deduplication, configuration validation, incremental
 recovery, and safe installation/uninstallation.
-Run `herdr-app check` on the installed mod. Inspect a real screenshot: Insights
-must be in the same row as the native tabs with matching button styling, no extra
-strip or floating window. Clicks reuse the current space's dashboard, including
-when it is in a split behind another pane's zoom, without creating duplicates.
-Confirm built-in
+Run `herdr-app check` on the installed mod. Confirm default installation leaves
+layouts and existing keys untouched and the palette entry opens Insights; confirm
+missing suggested keys are added without replacing existing bindings. With
+`--toolbar`, inspect a real screenshot: Insights must be in the same row as the
+native tabs with matching button styling, no extra strip or floating window. Clicks
+reuse the current space's dashboard, including when it is in a split behind another
+pane's zoom, without creating duplicates. Confirm built-in
 code/layouts are unchanged and reinstall does not duplicate the toolbar. Also run populated-render and asynchronous
 native smoke checks in temporary app homes. Inspect a native screenshot and status
 for render errors. Verify actual filters, heatmap modes, source settings, refresh,

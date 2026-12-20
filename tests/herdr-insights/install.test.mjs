@@ -287,12 +287,13 @@ test("locally edited owned files are refused unless --force is explicit", async 
     path.join(sourceRoot, "mods", "insights", "main.js"),
     "reviewed edit\n",
   );
+  const logBefore = (await readLog(fake)).length;
 
   const refused = runInstall({ appHome, fake, sourceRoot });
   assertFailure(refused);
   assert.match(refused.stderr, /edited locally/i);
   assert.equal(await fs.readFile(targetMain, "utf8"), "local edit\n");
-  assert.equal((await readLog(fake)).length, 3);
+  assert.equal((await readLog(fake)).length, logBefore);
 
   const forced = runInstall({ appHome, fake, sourceRoot, extra: ["--force"] });
   assertSuccess(forced);
@@ -701,6 +702,97 @@ test("uninstaller remains usable on an older Node runtime", async (t) => {
     await exists(path.join(appHome, "data", "insights", "install-manifest.json")),
     false,
   );
+});
+
+test("default install leaves layouts untouched and does not query or clone them", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.deepEqual(await listFiles(path.join(appHome, "layouts")), ["main.json"]);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  const log = await readLog(fake);
+  assert.ok(!log.some((entry) => entry.args[0] === "do" || entry.args[0] === "status"),
+    "default installation must not touch layouts or open tabs");
+});
+
+test("installer adds missing suggested keys and never replaces a key the user has", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const suggested = {
+    global: {
+      "ctrl-shift-i": { command: "tab.new", args: { name: "Insights", mod: "insights" } },
+      "ctrl-shift-t": "should.not.replace",
+    },
+    "mod:insights": {
+      "ctrl-shift-r": "insights.refresh",
+      "ctrl-shift-t": "also.not.replace",
+    },
+  };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify(suggested, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  const first = runInstall({ appHome, fake, sourceRoot });
+  assertSuccess(first);
+  assert.match(first.stdout, /Added suggested key binding/);
+  const keysFile = path.join(appHome, "keys.json");
+  const keys = await readJson(keysFile);
+  assert.equal(keys.global["ctrl-shift-t"], "tab.new", "existing binding is preserved");
+  assert.deepEqual(keys.global["ctrl-shift-i"], suggested.global["ctrl-shift-i"]);
+  assert.equal(keys["mod:insights"]["ctrl-shift-r"], "insights.refresh");
+  assert.equal(keys["mod:insights"]["ctrl-shift-t"], undefined,
+    "a key already used in another section is not bound again");
+
+  const before = await fs.readFile(keysFile, "utf8");
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await fs.readFile(keysFile, "utf8"), before, "reinstall keeps keys byte-for-byte");
+
+  const customized = JSON.parse(before);
+  customized.global["ctrl-shift-i"] = "other.command";
+  const customText = `${JSON.stringify(customized, null, 2)}\n`;
+  await fs.writeFile(keysFile, customText);
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--force"] }));
+  assert.equal(await fs.readFile(keysFile, "utf8"), customText, "an existing key is never replaced");
+});
+
+test("invalid or symlinked keys files fail closed before changing the mod", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const fake = await createFakeRunner(root);
+
+  const badTarget = path.join(root, "bad target");
+  await writeTree(badTarget, { ...APP_FILES, "keys.json": "{broken" });
+  const beforeTarget = await snapshotTree(badTarget);
+  const badTargetResult = runInstall({ appHome: badTarget, fake, sourceRoot });
+  assertFailure(badTargetResult);
+  assert.match(badTargetResult.stderr, /keys\.json is not valid JSON/);
+  assert.deepEqual(await snapshotTree(badTarget), beforeTarget);
+  assert.equal(await exists(path.join(badTarget, "mods/insights")), false);
+
+  const linkedTarget = path.join(root, "linked target");
+  const outside = path.join(root, "outside keys.json");
+  await writeTree(linkedTarget, { "layouts/main.json": TOOLBAR_LAYOUT });
+  await fs.writeFile(outside, '{"global":{"ctrl-shift-x":"other"}}\n');
+  await fs.symlink(outside, path.join(linkedTarget, "keys.json"));
+  const linkedResult = runInstall({ appHome: linkedTarget, fake, sourceRoot });
+  assertFailure(linkedResult);
+  assert.match(linkedResult.stderr, /symbolic link/i);
+  assert.equal(await fs.readFile(outside, "utf8"), '{"global":{"ctrl-shift-x":"other"}}\n');
+  assert.equal(await exists(path.join(linkedTarget, "mods/insights")), false);
+
+  const badSource = await createSource(root, DEFAULT_MOD_FILES, "bad keys source");
+  await fs.writeFile(path.join(badSource, "keys.json"), "{broken");
+  const badSourceApp = path.join(root, "bad source app");
+  const badSourceResult = runInstall({ appHome: badSourceApp, fake, sourceRoot: badSource });
+  assertFailure(badSourceResult);
+  assert.match(badSourceResult.stderr, /Suggested keys\.json is not valid JSON/);
+  assert.equal(await exists(badSourceApp), false);
 });
 
 test("async smoke test refuses to open a window without explicit opt-in", async (t) => {

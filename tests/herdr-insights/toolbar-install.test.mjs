@@ -36,26 +36,63 @@ function toolbarButton(layout) {
   return nodes.find((node) => node.id === "insights-toolbar-button");
 }
 
-
-test("the standalone distribution installs the dashboard and its toolbar button", async (t) => {
-  const root = await temporaryRoot(t);
-  const distribution = path.join(root, "herdr-insights");
-  await fs.cp(PACKAGE_ROOT, distribution, { recursive: true });
-  const appHome = path.join(root, "app");
-  await writeTree(appHome, { "layouts/main.json": TOOLBAR_LAYOUT });
-  const fake = await createFakeRunner(root);
-  const result = spawnSync(process.execPath, [path.join(distribution, "scripts/install.mjs")], {
+function runDistributionInstall(distribution, root, appHome, fake, args = []) {
+  return spawnSync(process.execPath, [path.join(distribution, "scripts/install.mjs"), ...args], {
     cwd: distribution,
     env: makeEnvironment(root, appHome, fake),
     encoding: "utf8",
     shell: false,
     timeout: 30_000,
   });
+}
+
+function staleRecord(layout = "main-insights", source = "main") {
+  return JSON.stringify({
+    version: 1,
+    owner: "herdr-insights-toolbar",
+    source,
+    layout,
+    hash: "a".repeat(64),
+  }) + "\n";
+}
+
+test("the standalone distribution installs the dashboard without touching layouts or toolbar by default", async (t) => {
+  const root = await temporaryRoot(t);
+  const distribution = path.join(root, "herdr-insights");
+  await fs.cp(PACKAGE_ROOT, distribution, { recursive: true });
+  const appHome = path.join(root, "app");
+  await writeTree(appHome, { "layouts/main.json": TOOLBAR_LAYOUT });
+  const fake = await createFakeRunner(root);
+  const result = runDistributionInstall(distribution, root, appHome, fake);
   assertSuccess(result);
   assert.match(result.stdout, /herdr-app check passed/);
   const log = await readLog(fake);
   await assertStagedChecks(log, ["insights"], appHome);
   assert.deepEqual((await fs.readdir(path.join(appHome, "mods"))).sort(), ["insights"]);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+  assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
+  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  const keys = await readJson(path.join(appHome, "keys.json"));
+  assert.deepEqual(keys.global["ctrl-shift-i"], {
+    command: "tab.new",
+    args: { name: "Insights", mod: "insights" },
+  });
+  assert.ok(!log.some((entry) => entry.args[0] === "do" || entry.args[0] === "status"),
+    "default installation never changes layouts or tabs");
+});
+
+test("the standalone distribution installs the toolbar button only with --toolbar", async (t) => {
+  const root = await temporaryRoot(t);
+  const distribution = path.join(root, "herdr-insights");
+  await fs.cp(PACKAGE_ROOT, distribution, { recursive: true });
+  const appHome = path.join(root, "app");
+  await writeTree(appHome, { "layouts/main.json": TOOLBAR_LAYOUT });
+  const fake = await createFakeRunner(root);
+  const result = runDistributionInstall(distribution, root, appHome, fake, ["--toolbar"]);
+  assertSuccess(result);
+  assert.match(result.stdout, /herdr-app check passed/);
+  const log = await readLog(fake);
+  await assertStagedChecks(log, ["insights"], appHome);
   const layout = await readJson(path.join(appHome, "layouts/main-insights.json"));
   assert.deepEqual(toolbarButton(layout).content, SINGLE_TOOLBAR_CONTENT);
   const record = await readJson(path.join(appHome, "data/insights/toolbar-install.json"));
@@ -70,8 +107,8 @@ test("reinstall reuses the toolbar clone and uninstall removes that clone", asyn
   const appHome = path.join(root, "app");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   const log = await readLog(fake);
   assert.equal(log.filter((entry) => entry.args[1] === "layout.clone").length, 1,
     "reinstall must not clone another layout");
@@ -80,6 +117,31 @@ test("reinstall reuses the toolbar clone and uninstall removes that clone", asyn
   assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
   assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
   assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), APP_FILES["layouts/main.json"]);
+});
+
+test("default reinstall keeps an existing toolbar layout and record unchanged", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
+  const layoutFile = path.join(appHome, "layouts/main-insights.json");
+  const recordFile = path.join(appHome, "data/insights/toolbar-install.json");
+  const layoutBefore = await fs.readFile(layoutFile, "utf8");
+  const recordBefore = await fs.readFile(recordFile, "utf8");
+  const logBefore = (await readLog(fake)).length;
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await fs.readFile(layoutFile, "utf8"), layoutBefore);
+  assert.equal(await fs.readFile(recordFile, "utf8"), recordBefore);
+  const commands = (await readLog(fake)).slice(logBefore);
+  assert.ok(!commands.some((entry) => entry.args[0] === "do" || entry.args[0] === "status"),
+    "default reinstall does not clone, switch, or query layouts");
+
+  assertSuccess(runUninstall({ appHome, fake }));
+  assert.equal(await exists(layoutFile), false);
+  assert.equal(await exists(recordFile), false);
 });
 
 test("toolbar refuses unsupported layouts and state symlinks before writing the mod", async (t) => {
@@ -101,7 +163,7 @@ test("toolbar refuses unsupported layouts and state symlinks before writing the 
       await fs.unlink(path.join(appHome, "layouts/main.json"));
       await fs.symlink(path.join(sourceRoot, "layouts/other.json"), path.join(appHome, "layouts/main.json"));
     }
-    const refused = runInstall({ appHome, fake, sourceRoot, extra: ["--force"] });
+    const refused = runInstall({ appHome, fake, sourceRoot, extra: ["--force", "--toolbar"] });
     assertFailure(refused);
     assert.match(refused.stderr, /cannot be integrated safely|symbolic link/);
     assert.equal(await exists(path.join(appHome, "mods/insights")), false);
@@ -115,14 +177,14 @@ test("reinstall preserves edited personal layouts and uninstall fails closed bef
   const appHome = path.join(root, "app");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   const layoutFile = path.join(appHome, "layouts/main-insights.json");
   const original = await fs.readFile(layoutFile, "utf8");
   const edited = JSON.parse(original);
   edited.ui_font = "My custom font";
   const custom = JSON.stringify(edited, null, 2) + "\n";
   await fs.writeFile(layoutFile, custom);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   assert.equal(await fs.readFile(layoutFile, "utf8"), custom);
   const before = await snapshotTree(appHome);
   const refused = runUninstall({ appHome, fake });
@@ -153,17 +215,17 @@ test("toolbar skips layout/state collisions, preserves click state, and can rein
   await fs.writeFile(outside, "outside state\n");
   await fs.symlink(outside, path.join(appHome, "layouts/.state/main-insights-3.json"));
   const fake = await createFakeRunner(root);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   const recordFile = path.join(appHome, "data/insights/toolbar-install.json");
   assert.equal((await readJson(recordFile)).layout, "main-insights-4");
   const stateFile = path.join(appHome, "layouts/.state/main-insights-4.json");
   assert.equal(await fs.readFile(stateFile, "utf8"), state);
   await fs.writeFile(stateFile, "user's updated click state\n");
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   assert.equal(await fs.readFile(stateFile, "utf8"), "user's updated click state\n");
   assertSuccess(runUninstall({ appHome, fake }));
   assert.equal(await fs.readFile(stateFile, "utf8"), "user's updated click state\n");
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   assert.equal((await readJson(recordFile)).layout, "main-insights-5");
   assert.equal(await fs.readFile(path.join(appHome, "layouts/main-insights.json"), "utf8"), "unowned layout\n");
   assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights-2.json"), "utf8"), "unowned click state\n");
@@ -177,7 +239,7 @@ test("uninstall verifies the original layout exists and actually became selected
     const appHome = path.join(root, fail);
     await writeTree(appHome, APP_FILES);
     const fake = await createFakeRunner(path.join(root, `${fail}-runner`));
-    assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+    assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
     if (fail === "missing-source") await fs.unlink(path.join(appHome, "layouts/main.json"));
     const refused = runUninstall({ appHome, fake, fail });
     assertFailure(refused);
@@ -204,4 +266,74 @@ test("toolbar ownership records reject traversal and do not overwrite personal f
   assert.equal(await exists(path.join(appHome, "mods/insights")), false);
   assert.deepEqual(await readLog(fake), []);
   assertFailure(runUninstall({ appHome, fake }));
+});
+
+test("default install reports and clears a stale toolbar record without deleting layouts or state", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app");
+  const userState = '{"main-insights":"keep"}\n';
+  await writeTree(appHome, {
+    ...APP_FILES,
+    "layouts/user.json": '{"id":"user"}\n',
+    "layouts/.state/main-insights.json": userState,
+    "data/insights/toolbar-install.json": staleRecord(),
+  });
+  const fake = await createFakeRunner(root);
+  const result = runInstall({ appHome, fake, sourceRoot });
+  assertSuccess(result);
+  assert.match(result.stderr, /Stale toolbar record.*main-insights.*missing/i);
+  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights.json"), "utf8"), userState);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+  assert.ok(!(await readLog(fake)).some((entry) => entry.args[0] === "do"));
+});
+
+test("--toolbar repairs a stale record and preserves existing layouts and click state", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app");
+  const userState = '{"main-insights":"keep"}\n';
+  await writeTree(appHome, {
+    ...APP_FILES,
+    "layouts/user.json": '{"id":"user"}\n',
+    "layouts/.state/main-insights.json": userState,
+    "data/insights/toolbar-install.json": staleRecord(),
+  });
+  const fake = await createFakeRunner(root);
+  const result = runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] });
+  assertSuccess(result);
+  assert.match(result.stderr, /Stale toolbar record.*main-insights.*missing/i);
+  const record = await readJson(path.join(appHome, "data/insights/toolbar-install.json"));
+  assert.equal(record.layout, "main-insights-2");
+  assert.equal(await exists(path.join(appHome, "layouts/main-insights-2.json")), true);
+  assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights.json"), "utf8"), userState);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+});
+
+test("uninstall clears a stale toolbar record without touching layouts or state", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app");
+  const userState = '{"main-insights":"keep"}\n';
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  await writeTree(appHome, {
+    "layouts/user.json": '{"id":"user"}\n',
+    "layouts/.state/main-insights.json": userState,
+    "data/insights/toolbar-install.json": staleRecord(),
+  });
+  const result = runUninstall({ appHome, fake });
+  assertSuccess(result);
+  assert.match(result.stderr, /Stale toolbar record.*main-insights.*missing/i);
+  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights.json"), "utf8"), userState);
+  assert.ok(!(await readLog(fake)).some((entry) => entry.args[0] === "do"));
 });

@@ -50,7 +50,7 @@ test("--open opens exactly one tab only after successful installation", async (t
   assertFailure(failedOpen);
   assert.match(failedOpen.stderr, /Opening Insights failed/);
   assert.equal(await exists(path.join(freshHome, "mods/insights/main.js")), true);
-  assert.equal(await exists(path.join(freshHome, "layouts/main-insights.json")), true);
+  assert.equal(await exists(path.join(freshHome, "layouts/main-insights.json")), false);
 });
 
 test("a failed check preserves an existing installation byte-for-byte", async (t) => {
@@ -133,7 +133,7 @@ test("uninstall rechecks the active layout instead of deleting a newly selected 
   const appHome = path.join(root, "app");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   useFakeHerdr(t, fake);
   switchLayout(root, appHome, fake, "main");
   const plan = await prepareToolbarRemoval(appHome);
@@ -151,7 +151,7 @@ test("uninstall preserves a toolbar edited while the layout-switch command is ru
   const appHome = path.join(root, "app");
   await writeTree(appHome, APP_FILES);
   const fake = await createFakeRunner(root);
-  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] }));
   const result = runUninstall({ appHome, fake, fail: "edit-on-switch" });
   assertFailure(result);
   assert.match(result.stderr, /Toolbar layout changed during uninstall/);
