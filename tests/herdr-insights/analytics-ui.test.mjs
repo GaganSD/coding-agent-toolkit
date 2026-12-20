@@ -106,7 +106,7 @@ const hostModules = {
     export const appHome = () => "/app", home = () => "/home", theme = () => ({});
     export const settings = () => globalThis.__insightsTestSettings ?? ({});
     export const machines = () => globalThis.__insightsTestHerdr.machines();
-    ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
+    ${["checking", "nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
       "panes", "props", "run", "spaces"].map((name) =>
       `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
   `,
@@ -164,13 +164,14 @@ function presentationFor(snapshot, options, command = "snapshot") {
 function useHerdr({ readTextFile, execResult } = {}) {
   const state = {
     commands: [], execCalls: [], panes: [], props: {}, runtimeReads: [], spaces: [],
-    exportFolder: "/exports", exportWrites: [], notifications: [],
+    exportFolder: "/exports", exportWrites: [], notifications: [], checking: false,
   };
   state.herdr = {
     appHome: () => "/app",
     home: () => "/home",
     theme: () => ({}),
     settings: () => ({}),
+    checking: () => state.checking,
     nextCommand: () => new Promise(() => {}),
     panes: () => state.panes,
     props: () => state.props,
@@ -431,6 +432,48 @@ test("export writes the current dashboard as Markdown without running the collec
   await flush();
   assert.equal(state.exportWrites.length, 1, "a stale dashboard is never exported");
   assert.equal(instance.exporting, false);
+});
+
+test("check init keeps the initial loading view without side effects", async () => {
+  const state = useHerdr();
+  state.checking = true;
+  globalThis.__insightsTestHostCalls.inputStates = 0;
+  globalThis.__insightsTestHostCalls.editorStates = 0;
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init(undefined, cx);
+
+  await flush();
+  assert.equal(instance.loading, true);
+  assert.equal(instance.snapshot, null);
+  assert.equal(instance.runtimeReady, false);
+  assert.deepEqual(state.runtimeReads, []);
+  assert.deepEqual(state.execCalls, []);
+  assert.deepEqual(state.commands, []);
+  assert.deepEqual(state.exportWrites, []);
+  assert.deepEqual(state.notifications, []);
+  assert.deepEqual(state.files ?? {}, {});
+  assert.deepEqual(state.mkdirs ?? [], []);
+  assert.deepEqual(calls.timers, []);
+  assert.deepEqual(calls.after, []);
+  assert.equal(calls.spawn, 0);
+  assert.equal(calls.notify, 0);
+  assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
+
+  const root = instance.render();
+  const text = visibleText(root);
+  assert.ok(text.includes("Insights"), "initial render still shows the header");
+  assert.ok(text.includes("Loading local insights"), "initial render shows the loading card");
+  assert.ok(text.includes("Refreshing…"), "initial render shows the loading status");
+  assert.deepEqual(state.execCalls, [], "first render never starts the collector");
+  assert.deepEqual(state.runtimeReads, [], "first render never reads runtime.json");
+  assert.deepEqual(state.files ?? {}, {}, "first render never writes files");
+  assert.deepEqual(state.mkdirs ?? [], [], "first render never creates directories");
+  assert.deepEqual(state.commands, []);
+  assert.deepEqual(calls.timers, []);
+  assert.deepEqual(calls.after, []);
+  assert.equal(calls.spawn, 0);
+  assert.doesNotThrow(() => instance.close());
 });
 
 test("toolbar init does not start dashboard work", async () => {

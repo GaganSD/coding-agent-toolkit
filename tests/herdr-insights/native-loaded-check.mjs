@@ -98,10 +98,17 @@ try {
   const mainPath = join(mod, "main.js");
   let main = readFileSync(mainPath, "utf8");
   const constant = "const MIN_CELL = 12;";
+  const checkGuard = [
+    "    if (checking()) {",
+    "      this.loading = true;",
+    "      return;",
+    "    }",
+  ].join("\n");
   const rosterCall = "    this.reconcileMachineRoster(cx);";
   const runtimeCall = "    this.resolveRuntime(cx);";
   const init = "    this.commandTask = cx.spawn(async (commandCx) => {";
-  if (!main.includes(constant) || !main.includes(rosterCall) || !main.includes(runtimeCall) || !main.includes(init)) {
+  if (!main.includes(constant) || !main.includes(checkGuard) || !main.includes(rosterCall)
+    || !main.includes(runtimeCall) || !main.includes(init)) {
     throw new Error("cannot find main.js injection points");
   }
   const today = todayKey();
@@ -126,6 +133,7 @@ try {
     error: null,
   };
   main = main.replace(constant, `const INJECTED_PRESENTATION = ${JSON.stringify(presentation)};\n${constant}`);
+  main = main.replace(checkGuard, "    // Static render check: bypass the check guard and inject a loaded state.");
   main = main.replace(rosterCall, [
     "    this.reconcileMachineRoster = () => {};",
     "    this.remoteRoster = INJECTED_PRESENTATION.options.remoteRoster;",
