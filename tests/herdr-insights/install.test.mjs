@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   APP_FILES,
@@ -957,6 +957,114 @@ test("interrupted key install reconciles pending ownership on reinstall and unin
   assertSuccess(runUninstall({ appHome: uninstallHome, fake }));
   assert.equal(await fs.readFile(path.join(uninstallHome, "keys.json"), "utf8"), keysBefore);
   assert.equal(await exists(path.join(uninstallHome, "data/insights/keys-install.json")), false);
+});
+
+async function createRenameRaceHook(root) {
+  const hook = path.join(root, "rename-race-hook.mjs");
+  await fs.writeFile(hook, `import fs from "node:fs";
+const originalRename = fs.promises.rename;
+const originalWriteFile = fs.promises.writeFile;
+let fired = false;
+fs.promises.rename = async function(source, target, ...rest) {
+  const result = await originalRename.call(this, source, target, ...rest);
+  if (!fired && typeof target === "string" &&
+      target.endsWith(process.env.RACE_TRIGGER_SUFFIX ?? "") &&
+      target !== process.env.RACE_KEYS_PATH) {
+    fired = true;
+    const text = fs.readFileSync(process.env.RACE_EDIT_PATH, "utf8");
+    await originalWriteFile.call(fs.promises, process.env.RACE_KEYS_PATH, text, "utf8");
+  }
+  return result;
+};
+`);
+  return hook;
+}
+
+function raceEnvironment(hook, triggerSuffix, keysPath, editPath) {
+  const existing = process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : "";
+  return {
+    NODE_OPTIONS: `${existing}--import=${pathToFileURL(hook).href}`,
+    RACE_TRIGGER_SUFFIX: triggerSuffix,
+    RACE_KEYS_PATH: keysPath,
+    RACE_EDIT_PATH: editPath,
+  };
+}
+
+test("install aborts if keys.json changes before the pending record is committed", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: { "ctrl-shift-i": action },
+  }, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+  const editPath = path.join(root, "edited-keys.json");
+  const edited = { global: { "ctrl-shift-t": "tab.new", "ctrl-shift-x": "other.command" } };
+  const editedText = `${JSON.stringify(edited, null, 2)}\n`;
+  await fs.writeFile(editPath, editedText);
+  const hook = await createRenameRaceHook(root);
+
+  const result = runInstall({
+    appHome,
+    fake,
+    sourceRoot,
+    env: raceEnvironment(hook, "keys-install.json", path.join(appHome, "keys.json"), editPath),
+  });
+  assertFailure(result);
+  assert.match(result.stderr, /keys\.json changed during install/);
+  assert.match(result.stderr, /pending ownership record/);
+  assert.equal(await fs.readFile(path.join(appHome, "keys.json"), "utf8"), editedText,
+    "the concurrent keys edit is preserved");
+  const recordFile = path.join(appHome, "data/insights/keys-install.json");
+  assert.equal((await readJson(recordFile)).bindings[0].key, "ctrl-shift-i",
+    "the pending ownership record remains recoverable");
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.deepEqual((await readJson(path.join(appHome, "keys.json"))).global["ctrl-shift-i"], action);
+  assertSuccess(runUninstall({ appHome, fake }));
+  const keys = await readJson(path.join(appHome, "keys.json"));
+  assert.equal(keys.global["ctrl-shift-i"], undefined);
+  assert.equal(keys.global["ctrl-shift-x"], "other.command");
+  assert.equal(await exists(recordFile), false);
+});
+
+test("reinstall aborts record-only pruning if keys.json changes first", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const recordFile = path.join(appHome, "data/insights/keys-install.json");
+  const pendingRecord = `${JSON.stringify({
+    version: 1,
+    owner: "herdr-insights-keys",
+    bindings: [{ section: "global", key: "ctrl-shift-i", action, sectionExisted: true }],
+  }, null, 2)}\n`;
+  await writeTree(appHome, { "data/insights/keys-install.json": pendingRecord });
+  const fake = await createFakeRunner(root);
+  const editPath = path.join(root, "edited-keys.json");
+  const edited = { global: { "ctrl-shift-t": "tab.new", "ctrl-shift-x": "other.command" } };
+  const editedText = `${JSON.stringify(edited, null, 2)}\n`;
+  await fs.writeFile(editPath, editedText);
+  const hook = await createRenameRaceHook(root);
+
+  const result = runInstall({
+    appHome,
+    fake,
+    sourceRoot,
+    env: raceEnvironment(hook, "install-manifest.json", path.join(appHome, "keys.json"), editPath),
+  });
+  assertFailure(result);
+  assert.match(result.stderr, /keys\.json changed during install/);
+  assert.equal(await fs.readFile(path.join(appHome, "keys.json"), "utf8"), editedText);
+  assert.equal(await fs.readFile(recordFile, "utf8"), pendingRecord,
+    "record-only reconciliation does not run against a stale keys snapshot");
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await exists(recordFile), false);
+  assert.equal((await readJson(path.join(appHome, "keys.json"))).global["ctrl-shift-x"], "other.command");
 });
 
 test("async smoke test refuses to open a window without explicit opt-in", async (t) => {

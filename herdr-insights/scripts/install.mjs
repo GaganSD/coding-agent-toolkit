@@ -300,21 +300,29 @@ async function prepareKeys(appHome, suggestedKeys) {
   };
 }
 
+async function assertKeysSnapshotUnchanged(plan, reason) {
+  await assertNoSymlinkComponents(plan.appHome, plan.file);
+  const current = await lstatOrNull(plan.file);
+  if (plan.existed) {
+    if (!current) {
+      throw new Error(`keys.json changed during install: ${plan.file}; ${reason}`);
+    }
+    if (current.isSymbolicLink() || !current.isFile()) {
+      throw new Error(`Refusing to edit a non-regular keys file: ${plan.file}`);
+    }
+    if (sha256(await fs.readFile(plan.file)) !== plan.hash) {
+      throw new Error(`keys.json changed during install: ${plan.file}; ${reason}`);
+    }
+  } else if (current) {
+    throw new Error(`keys.json appeared during install: ${plan.file}; ${reason}`);
+  }
+}
+
 async function applyKeys(plan) {
   if (!plan) return;
-  if (plan.write) {
-    await assertNoSymlinkComponents(plan.appHome, plan.file);
-    const current = await lstatOrNull(plan.file);
-    if (plan.existed) {
-      if (!current || current.isSymbolicLink() || !current.isFile()) {
-        throw new Error(`Refusing to edit a non-regular keys file: ${plan.file}`);
-      }
-      if (sha256(await fs.readFile(plan.file)) !== plan.hash) {
-        throw new Error(`keys.json changed during install: ${plan.file}; no keys were replaced.`);
-      }
-    } else if (current) {
-      throw new Error(`keys.json appeared during install: ${plan.file}; no keys were replaced.`);
-    }
+  const mutatesRecord = plan.writeRecord || plan.removeRecord;
+  if (plan.write || mutatesRecord) {
+    await assertKeysSnapshotUnchanged(plan, "no keys were replaced.");
   }
   if (plan.writeRecord) await writeKeysRecord(plan.appHome, plan.recordBindings);
   else if (plan.removeRecord) await removeKeysRecord(plan.appHome);
@@ -324,6 +332,10 @@ async function applyKeys(plan) {
     }
     return;
   }
+  await assertKeysSnapshotUnchanged(
+    plan,
+    "the pending ownership record was left for the next install/uninstall.",
+  );
   await writeFileAtomic(plan.file, plan.text, 0o644);
   const names = plan.added.map((binding) => `${binding.section}:${binding.key}`);
   console.log(`Added suggested key binding(s) to ${plan.file}: ${names.join(", ")}.`);
