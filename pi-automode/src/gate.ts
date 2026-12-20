@@ -25,7 +25,7 @@ import { escapeOneLine } from "./runtime/escape.js";
  * the final boundary. The verified launcher additionally isolates the loaded
  * resource set to this gate and the four native tools.
  *
- * Fail-closed rules (see IMPLEMENTATION.md):
+ * Fail-closed rules:
  * - Off: the hook has no opinion; Pi executes its stock tools with the
  *   original args, host-configured shell options, no policy, no logs.
  * - Halted (invalid/drifted config, unsupported platform while enabled):

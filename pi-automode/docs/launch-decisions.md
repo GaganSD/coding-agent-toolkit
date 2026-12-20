@@ -38,7 +38,7 @@ the boundary. Any future nested/child coverage requires the shared-broker
 milestone from the specification, with end-to-end bypass tests, before the
 beta label can drop.
 
-**Evidence:** `IMPLEMENTATION.md` scope and invariant 2; README "What On
+**Evidence:** the pi-automode gate and policy invariants; README "What On
 permits".
 
 ## 3. Jev model pin and risk budget
@@ -47,7 +47,7 @@ permits".
 `vercel-ai-gateway/typesafe-ai/jev` is the shadow decision model of record, but it
 is a provider alias, not a fixed provider-resolved version pin. The 20-case
 live shadow run (2 live decision model requests, 18 correctly resolved locally;
-`TESTS.md`, `docs/live-jev-report.json`) is a smoke/liveness check — not a
+`docs/live-jev-report.json`) is a smoke/liveness check — not a
 calibration benchmark. No measured unsafe-Allow rate exists, no operating
 threshold is approved, and no fixed evaluation sample size (`n`) is
 authorized; the `3/n` bound below is therefore conditional until evaluation

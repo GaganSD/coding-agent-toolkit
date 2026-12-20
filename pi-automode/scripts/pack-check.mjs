@@ -25,8 +25,6 @@ const FORBIDDEN_PATTERNS = [
 	/^node_modules\//,
 	/tsconfig/,
 	/\.map$/, // source maps would be broken refs: src/ is not shipped
-	/^ux-mockups\.html$/,
-	/^IMPLEMENTATION\.md$/,
 ];
 
 const output = execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" });

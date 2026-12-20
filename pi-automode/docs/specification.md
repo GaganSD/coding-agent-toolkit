@@ -5,13 +5,13 @@
 Let the agent do the work you authorized. Get interrupted when it needs more authority—not whenever it uses a tool.
 
 > **Archived product/UX specification · 2026-10-11.**
-> This preserves the accepted proposal, including future capabilities and unachieved targets. The implementation now lives entirely in `coding-agent-toolkit/pi-automode/`. See the [package README](../README.md) and [implementation plan](../IMPLEMENTATION.md) for the actual beta scope, install instructions and settings. Calibrated semantic approval, nested/child/codemode coverage and measured interruption benefits are not shipped claims.
+> This preserves the accepted proposal, including future capabilities and unachieved targets. The implementation now lives entirely in `coding-agent-toolkit/pi-automode/`. See the [package README](../README.md) for the actual beta scope, install instructions and settings. Calibrated semantic approval, nested/child/codemode coverage and measured interruption benefits are not shipped claims.
 >
 > **Jev first, through Pi’s native classifier support. Useful without a key. Local models are a separate, later alternative.** A permission reviewer, not a sandbox or a guarantee against damage.
 
 The bet is **a visible on/off boundary + plain-text rules + verified execution coverage + measurably fewer interruptions**. Native Jev is the implementation choice, not a novelty claim.
 
-[User experience](#getting-started-the-intended-experience) · [Policy](#exact-v1-policy) · [Native integration](#native-jev-architecture) · [Coverage](#coverage-the-hardest-feature-not-a-footnote) · [Delivery](#scope-and-delivery-plan) · [UX mockups](../ux-mockups.html)
+[User experience](#getting-started-the-intended-experience) · [Policy](#exact-v1-policy) · [Native integration](#native-jev-architecture) · [Coverage](#coverage-the-hardest-feature-not-a-footnote) · [Delivery](#scope-and-delivery-plan)
 
 ## The customer we are building for
 
