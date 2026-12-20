@@ -23,8 +23,9 @@ wraps whichever layout is selected), and install again. Shipped tabs, keys, and
 usage data are preserved.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
-Do not run developer tests or change tabs during installation. Open the dashboard
-only if requested: click **Insights**, or add `-- --open` to the install command.
+Do not run native smoke tests or open the dashboard during installation. Open
+the dashboard only if requested: click **Insights**, or add `-- --open` to the
+install command.
 
 ## Errors
 

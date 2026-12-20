@@ -766,6 +766,13 @@ export default class Insights extends View {
     this.saveWatchdog = null;
     this.years = [Number(todayKey().slice(0, 4))];
 
+    // `herdr-app check` runs init() for real. Keep the initial loading view
+    // renderable without starting runtime reads, execs, writes, timers or loops.
+    if (typeof herdr.checking === "function" && herdr.checking()) {
+      this.loading = true;
+      return;
+    }
+
     this.reconcileMachineRoster(cx);
     this.resolveRuntime(cx);
     this.commandTask = cx.spawn(async (commandCx) => {
