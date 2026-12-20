@@ -1,5 +1,5 @@
 /**
- * Structural mirrors of the shared pi-automode contracts (IMPLEMENTATION.md).
+ * Structural mirrors of the shared pi-automode contracts.
  *
  * These interfaces deliberately mirror the shared `Rule` / `AutomodeSettings` /
  * `ActionEvidence` shapes owned by other workers. They are structurally

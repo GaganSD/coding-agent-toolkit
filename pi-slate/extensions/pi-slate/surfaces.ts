@@ -37,7 +37,7 @@ export function parseSurfaceConfig(text: string | undefined): ParsedSurfaceConfi
     if (value.version !== undefined && value.version !== SURFACE_CONFIG_VERSION) throw new Error("unsupported version");
     const surfaces = value.surfaces === undefined ? [...SURFACES] : parseSurfaces(value.surfaces);
     if (!surfaces) throw new Error("unknown surface or invalid surfaces array");
-    const metadata = value.composerMetadata ?? value.footer;
+    const metadata = value.composerMetadata;
     return {
       ok: true,
       migrated: value.surfaces === undefined,

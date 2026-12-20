@@ -345,7 +345,7 @@ test("unselected cards ignore Claude tool style entirely", async (t) => {
 });
 
 test("surface toggles prompt on close, preserve layout settings, and reload only on confirmation", async t => {
-  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"], focused: true, footer: "minimal" }));
+  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"], focused: true, composerMetadata: "minimal", footer: "minimal" }));
   const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
   await settingsInput(t, f, "width", shortcutRight, "\x1b[A", shortcutEsc);
   assert.equal(confirm.mock.callCount(), 0);
@@ -356,7 +356,7 @@ test("surface toggles prompt on close, preserve layout settings, and reload only
   const saved = JSON.parse(await readFile(f.path, "utf8"));
   assert.deepEqual(saved.surfaces, ["header", "tool-cards"]);
   assert.equal(saved.composerMetadata, "minimal");
-  assert.equal(saved.footer, "minimal");
+  assert.equal("footer" in saved, false, "saving removes the legacy footer key");
   t.mock.method(f.ctx.ui, "confirm", async () => true);
   await settingsInput(t, f, "surfaces footer", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.ok(f.calls.includes("reload"));
@@ -605,7 +605,7 @@ test("all bound actions register; density and footer keys toggle immediately", a
   }
   const saved = await read();
   assert.deepEqual(saved.shortcuts, shortcuts);
-  assert.equal(saved.footer, saved.composerMetadata, "composer metadata keeps the legacy footer mirror");
+  assert.equal("footer" in saved, false, "composer metadata no longer writes the legacy footer mirror");
 });
 
 test("registration skips reserved aliases, Pi remaps, viewport and Slate editor keys", async t => {

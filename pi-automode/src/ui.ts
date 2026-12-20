@@ -11,7 +11,7 @@ import type { AutomodeHealth } from "./runtime/health.js";
 /**
  * Pi-native dialogs: a compact panel, rules, logs and optional active safety review.
  *
- * Authority rules (IMPLEMENTATION.md invariant 6 + B1):
+ * Authority rules:
  * - Pi dispatches slash commands BEFORE input hooks and provides no command
  *   origin authentication. Authority is the live local TUI dispatch itself
  *   (ctx.mode === "tui" && ctx.hasUI): the on/off toggle and decision model

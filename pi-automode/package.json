@@ -43,7 +43,10 @@
   "files": [
     "bin",
     "dist",
-    "docs",
+    "docs/decision-models.md",
+    "docs/launcher.md",
+    "docs/rules.md",
+    "docs/settings.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

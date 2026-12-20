@@ -186,11 +186,8 @@ The previously recorded hold for a fresh Kimi-on-reviewer native review is
 superseded by these operator-requested DeepSeek reviews plus the executed
 repairs and parent matrix. These remain **static source reviews plus the
 parent-executed offline matrix**: no live Jev enforcement or calibration run
-(one 20-case live shadow smoke with 2 decision model requests is recorded in
-`../TESTS.md` and `live-jev-report.json`), no Linux/Windows matrix, and Jev
-remains shadow-only. See the remaining-gate closure in
-`../IMPLEMENTATION.md` in the source repository; that plan is not included in
-the tarball.
+(one 20-case live shadow smoke with 2 decision model requests was run), no
+Linux/Windows matrix, and Jev remains shadow-only.
 
 ## Limits of this evidence
 
