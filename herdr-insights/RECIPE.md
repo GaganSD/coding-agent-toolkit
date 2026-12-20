@@ -60,9 +60,12 @@ Settings replaces the dashboard content. It contains palette (blue/green/purple)
 week start, include-cache, refresh interval, per-source toggles and root editors,
 a full JSON editor, and scan status/warnings. No profile/avatar controls.
 
-**How it behaves:** Refresh incrementally on opening and every configured
-30–3600 seconds (default 60); prevent overlapping scans. No-op scans do not rewrite
-the store. Filters scope only the model chart and leaderboard, not lifetime
+**How it behaves:** Refresh incrementally on opening and when local transcript
+roots change (debounced into one refresh); keep the configured 30–3600 second
+(default 60) interval as the fallback and for remote machines, pausing while the
+window is hidden and refreshing once when it becomes visible again; prevent
+overlapping scans. Never watch Insights' own data directory. No-op scans do not
+rewrite the store. Filters scope only the model chart and leaderboard, not lifetime
 metrics or heatmap. Menus cap choices at 250 while retaining selected values.
 Week, month, and current-year periods are calendar-to-date; past years are full.
 Compare with the same calendar portion of the previous period, clamping month
@@ -109,7 +112,7 @@ before deleting an active, unchanged owned clone. Locally edited clones, missing
 originals, or unsuccessful switching block removal before deleting any files.
 `main.js` default-exports a gpui-kit `View`; use gpui-base flex/controls, `theme()`
 semantic colors, `on_size_change`, and fresh callback contexts. Do not retain `cx`.
-Cancel tasks/timers and release native editor/input state on close. Use native
+Cancel tasks/timers/watches and release native editor/input state on close. Use native
 animations, never redraw timers. No DOM, web view, shell interpolation, or network.
 `ui.js` centralizes surfaces, typography, spacing, and controls; bundle provider/model
 SVGs in `logos/`. Some logos carry brand colors, so do not assume they are

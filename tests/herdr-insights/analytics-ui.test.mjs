@@ -107,12 +107,12 @@ const hostModules = {
     export const settings = () => globalThis.__insightsTestSettings ?? ({});
     export const machines = () => globalThis.__insightsTestHerdr.machines();
     ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
-      "panes", "props", "run", "spaces"].map((name) =>
+      "panes", "props", "run", "spaces", "window", "watchFolder", "checking"].map((name) =>
       `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
   `,
 };
 const sourceDirectory = new URL("../../herdr-insights/mods/insights/", import.meta.url).href;
-const fsStub = ["mkdir", "unlink", "writeFile"].map((name) =>
+const fsStub = ["exists", "mkdir", "unlink", "writeFile"].map((name) =>
   `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n");
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -165,18 +165,55 @@ function useHerdr({ readTextFile, execResult } = {}) {
   const state = {
     commands: [], execCalls: [], panes: [], props: {}, runtimeReads: [], spaces: [],
     exportFolder: "/exports", exportWrites: [], notifications: [],
+    visible: true, watches: [],
   };
   state.herdr = {
     appHome: () => "/app",
     home: () => "/home",
     theme: () => ({}),
     settings: () => ({}),
+    checking: () => Boolean(state.checking),
+    window: () => ({ platform: "macos", visible: state.visible !== false, active: state.visible !== false }),
     nextCommand: () => new Promise(() => {}),
     panes: () => state.panes,
     props: () => state.props,
     run: (...args) => state.commands.push(args),
     spaces: () => state.spaces,
     machines: () => state.machines,
+    exists: async (path) => {
+      (state.existsCalls ??= []).push(path);
+      if (state.exists) return Boolean(await state.exists(path));
+      if (state.missingRoots) return !state.missingRoots.includes(path);
+      return true;
+    },
+    watchFolder: (dir) => {
+      if (state.watchFolder) return state.watchFolder(dir);
+      const entry = { dir, cancelled: false, settled: false };
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      entry.promise = promise;
+      entry.change = (paths = [dir]) => {
+        if (entry.settled) return;
+        entry.settled = true;
+        resolve(paths);
+      };
+      entry.fail = (error = new Error("watch failed")) => {
+        if (entry.settled) return;
+        entry.settled = true;
+        reject(error);
+      };
+      promise.cancel = () => {
+        if (entry.cancelled) return;
+        entry.cancelled = true;
+        if (!entry.settled) {
+          entry.settled = true;
+          resolve([]);
+        }
+      };
+      state.watches.push(entry);
+      return promise;
+    },
     mkdir: async (dir) => { (state.mkdirs ??= []).push(dir); },
     unlink: async (file) => { delete state.files?.[file]; },
     writeFile: async (file, text) => { (state.files ??= {})[file] = String(text); },
@@ -1963,4 +2000,156 @@ test("dashboard preparation picks up machine settings saved by another copy", as
   assert.deepEqual(second.remoteDisabled, ["box"]);
   first.close();
   second.close();
+});
+
+test("transcript root watch changes debounce into one refreshAll", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const active = state.watches.filter((watch) => !watch.cancelled);
+    assert.equal(active.length, 1);
+    assert.equal(active[0].dir, "/home/saved");
+    const before = snapshots();
+
+    active[0].change(["/home/saved/a.jsonl"]);
+    await settle();
+    assert.equal(snapshots(), before, "changes wait for the debounce");
+    assert.equal(calls.after.filter((timer) => !timer.cancelled && timer.ms === 2000).length, 1);
+
+    const next = state.watches.at(-1);
+    assert.notEqual(next, active[0], "the watch restarts after an event");
+    next.change(["/home/saved/b.jsonl"]);
+    await settle();
+    assert.equal(calls.after.filter((timer) => !timer.cancelled && timer.ms === 2000).length, 1,
+      "bursts coalesce into one pending refresh");
+
+    await calls.runAfter();
+    await settle();
+    assert.equal(snapshots(), before + 1, "one refreshAll runs for the burst");
+  } finally {
+    instance.close();
+  }
+});
+
+test("scheduled refresh pauses while hidden and catches up once visible", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const refreshTimer = calls.timers.find((timer) => timer.ms === 60_000);
+    assert.ok(refreshTimer, "the fallback refresh timer is scheduled");
+    const before = snapshots();
+
+    state.visible = false;
+    refreshTimer.fn(cx);
+    await settle();
+    assert.equal(snapshots(), before, "a hidden timer tick skips work");
+
+    state.watches.at(-1).change(["/home/saved/hidden.jsonl"]);
+    await settle();
+    assert.equal(snapshots(), before, "a hidden watch event skips work");
+    assert.equal(calls.after.filter((timer) => !timer.cancelled && timer.ms === 2000).length, 0,
+      "no debounce timer runs while hidden");
+
+    state.visible = true;
+    instance.render(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "becoming visible refreshes once for skipped work");
+    instance.render(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the catch-up only happens once");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a rejected watch falls back to the refresh timer", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  state.watchFolder = () => {
+    const promise = Promise.reject(new Error("watch tree is too large"));
+    promise.cancel = () => {};
+    return promise;
+  };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.equal(instance.watchesCoverAll(), false, "a failed watch is not healthy coverage");
+    const before = snapshots();
+    calls.timers.find((timer) => timer.ms === 60_000).fn(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the timer still refreshes locally as fallback");
+  } finally {
+    instance.close();
+  }
+});
+
+test("closing cancels active folder watches", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const { cx } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  await settle();
+  const active = state.watches.filter((watch) => !watch.cancelled);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].dir, "/home/saved");
+
+  instance.close();
+  await settle();
+  assert.equal(active.every((watch) => watch.cancelled), true, "close cancels every watch");
+});
+
+test("changing configured roots cancels old watches and watches existing new roots", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  state.exists = async (path) => path !== "/home/missing";
+  const { cx } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await settle();
+    const first = state.watches.filter((watch) => !watch.cancelled);
+    assert.equal(first.length, 1);
+    assert.equal(first[0].dir, "/home/saved");
+
+    const next = savedSnapshot();
+    next.config.sources = [{
+      id: "codex",
+      label: "Codex",
+      adapter: "codex",
+      enabled: true,
+      roots: ["/app/data/insights", "~/missing", "~/.codex/sessions"],
+    }];
+    instance.applySnapshot(presentationFor(next, instance.dashboardOptions()), cx);
+    await settle();
+
+    assert.equal(first[0].cancelled, true, "old root watches are cancelled on config change");
+    const active = state.watches.filter((watch) => !watch.cancelled);
+    assert.deepEqual(active.map((watch) => watch.dir), ["/home/.codex/sessions"],
+      "only existing transcript roots are watched, never Insights' data dir");
+  } finally {
+    instance.close();
+  }
+});
+
+test("watch setup respects checking()", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  state.checking = true;
+  const { cx } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.deepEqual(state.watches, [], "herdr-app check never starts folder watches");
+  } finally {
+    instance.close();
+  }
 });
