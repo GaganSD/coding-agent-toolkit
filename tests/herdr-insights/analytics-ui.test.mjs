@@ -2276,3 +2276,332 @@ test("watch setup respects checking()", async () => {
     instance.close();
   }
 });
+
+test("dashboard links and runs when optional herdr exports are missing", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const optionalMissing = `
+    export const appHome = () => "/app", home = () => "/home", theme = () => ({});
+    export const settings = () => globalThis.__insightsTestSettings ?? ({});
+    export const machines = () => globalThis.__insightsTestHerdr.machines();
+    ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
+      "panes", "props", "run", "spaces"].map((name) =>
+      `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
+  `;
+  const mainUrl = new URL("../../herdr-insights/mods/insights/main.js", import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL?.startsWith(mainUrl)) {
+        if (specifier === "herdr") {
+          return { url: `data:text/javascript,${encodeURIComponent(optionalMissing)}`, shortCircuit: true };
+        }
+        if (specifier === "fs/promises") {
+          return { url: `data:text/javascript,${encodeURIComponent(fsStub)}`, shortCircuit: true };
+        }
+        if (hostModules[specifier]) {
+          return { url: `data:text/javascript,${encodeURIComponent(hostModules[specifier])}`, shortCircuit: true };
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const mod = await import(`${mainUrl}?missing-optional=${Date.now()}`);
+    const { cx, calls } = liveCx();
+    const instance = new mod.default();
+    try {
+      instance.init({}, cx);
+      await settle();
+      assert.equal(state.watches.length, 0, "a missing watchFolder never starts watches");
+      const refreshTimer = calls.timers.find((timer) => timer.ms === 60_000);
+      assert.ok(refreshTimer, "timers still run without optional visibility/checking exports");
+      const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+      const before = snapshots();
+      refreshTimer.fn(cx);
+      await settle();
+      assert.equal(snapshots(), before + 1, "unknown visibility behaves as visible for timer refreshes");
+    } finally {
+      instance.close();
+    }
+  } finally {
+    hook.deregister();
+  }
+});
+
+test("empty watch results fall back to polling instead of spinning", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  let acquisitions = 0;
+  state.watchFolder = () => {
+    acquisitions += 1;
+    const promise = Promise.resolve([]);
+    promise.cancel = () => {};
+    return promise;
+  };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.equal(acquisitions, 1, "an unexpected empty batch ends the watch loop");
+    assert.equal(instance.watchesCoverAll(), false, "lost watch coverage uses polling");
+    const before = snapshots();
+    calls.timers.find((timer) => timer.ms === 60_000).fn(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the fallback timer remains responsive");
+  } finally {
+    instance.close();
+  }
+});
+
+test("repeated immediate nonempty watch results are bounded and keep timers responsive", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  let acquisitions = 0;
+  state.watchFolder = (dir) => {
+    acquisitions += 1;
+    const promise = Promise.resolve([`${dir}/file-${acquisitions}.jsonl`]);
+    promise.cancel = () => {};
+    return promise;
+  };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.ok(acquisitions > 0);
+    assert.ok(acquisitions <= 8, `rearms stay bounded, saw ${acquisitions}`);
+    assert.equal(instance.watchesCoverAll(), false, "runaway watch coverage falls back to polling");
+    const before = snapshots();
+    const debounce = calls.after.find((timer) => timer.ms === 2000 && !timer.cancelled);
+    assert.ok(debounce, "the debounce timer still fires");
+    debounce.fn();
+    await settle();
+    assert.equal(snapshots(), before + 1, "timers stay responsive after the bounded probe");
+    const atClose = acquisitions;
+    instance.close();
+    await settle();
+    assert.equal(acquisitions, atClose, "close stops further watch acquisition");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a watch change during a scan runs one follow-up refresh", async () => {
+  const gate = Promise.withResolvers();
+  let holdSnapshot = false;
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => {
+      const reply = () => ({
+        code: 0,
+        stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])),
+        stderr: "",
+      });
+      if (args[1] === "snapshot" && holdSnapshot) return gate.promise.then(reply);
+      return reply();
+    },
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const before = snapshots();
+    holdSnapshot = true;
+    instance.refresh(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the scan is in flight");
+    state.watches.at(-1).change(["/home/saved/during-scan.jsonl"]);
+    await settle();
+    const debounce = calls.after.find((timer) => timer.ms === 2000 && !timer.cancelled);
+    assert.ok(debounce);
+    debounce.fn();
+    await settle();
+    assert.equal(snapshots(), before + 1, "no overlapping scan starts while busy");
+    holdSnapshot = false;
+    gate.resolve();
+    await settle();
+    assert.equal(snapshots(), before + 2, "one follow-up scan runs after the scan completes");
+    await settle();
+    assert.equal(snapshots(), before + 2, "only one follow-up is queued");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a watch change during a save runs one follow-up refresh", async () => {
+  const gate = Promise.withResolvers();
+  let holdConfigure = false;
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => {
+      const reply = () => ({
+        code: 0,
+        stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])),
+        stderr: "",
+      });
+      if (args[1] === "configure" && holdConfigure) return gate.promise.then(reply);
+      return reply();
+    },
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const before = snapshots();
+    holdConfigure = true;
+    instance.saveConfig(cx);
+    await settle();
+    assert.equal(instance.saving, true, "the save is in flight");
+    state.watches.at(-1).change(["/home/saved/during-save.jsonl"]);
+    await settle();
+    const debounce = calls.after.find((timer) => timer.ms === 2000 && !timer.cancelled);
+    assert.ok(debounce);
+    debounce.fn();
+    await settle();
+    assert.equal(snapshots(), before, "no scan overlaps the save");
+    holdConfigure = false;
+    gate.resolve();
+    await settle();
+    assert.equal(snapshots(), before + 1, "one follow-up scan runs after the save completes");
+    await settle();
+    assert.equal(snapshots(), before + 1, "only one follow-up is queued");
+  } finally {
+    instance.close();
+  }
+});
+
+test("excluded roots keep local polling fallback and dot-segment aliases are excluded", async () => {
+  const snapshot = savedSnapshot();
+  snapshot.config.sources = [
+    {
+      id: "saved", label: "Saved", adapter: "pi", enabled: true,
+      roots: ["~/saved", "/home/saved/./nested/.."],
+    },
+    {
+      id: "alias", label: "Alias", adapter: "pi", enabled: true,
+      roots: ["/app/data/./insights", "/app/data//x/../insights"],
+    },
+  ];
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => ({
+      code: 0,
+      stdout: JSON.stringify(presentationFor(snapshot, optionArgument(args), args[1])),
+      stderr: "",
+    }),
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const active = state.watches.filter((watch) => !watch.cancelled);
+    assert.deepEqual(active.map((watch) => watch.dir), ["/home/saved"],
+      "roots normalize lexically and data-dir aliases are never watched");
+    assert.equal(instance.watchesCoverAll(), false,
+      "an excluded enabled root keeps local polling fallback");
+    const before = snapshots();
+    calls.timers.find((timer) => timer.ms === 60_000).fn(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the timer still polls locally");
+    await settle();
+    assert.equal(snapshots(), before + 1, "collector writes cannot sustain extra refreshes");
+  } finally {
+    instance.close();
+  }
+});
+
+test("two dashboard copies pick up persisted root changes on timer ticks without rescanning", async () => {
+  const initial = savedSnapshot();
+  initial.scan = { status: "complete", generation: 0 };
+  const nextConfig = {
+    ...initial.config,
+    sources: [{ id: "codex", label: "Codex", adapter: "codex", enabled: true, roots: ["~/.codex/sessions"] }],
+  };
+  let sharedSnapshot = initial;
+  let sharedStore = {
+    version: 1,
+    config: initial.config,
+    generation: 0,
+    lastScanAt: "2024-01-10T12:00:00Z",
+    lastCompletedScanAt: "2024-01-10T12:00:00Z",
+    scan: { status: "complete", generation: 0 },
+  };
+  const state = useHerdr({
+    readTextFile: (path) => {
+      if (path === "/app/mods/insights/runtime.json") return JSON.stringify({ node: "/test/node" });
+      if (path === "/app/data/insights/insights.json.meta.json") return null;
+      if (path === "/app/data/insights/insights.json") return JSON.stringify(sharedStore);
+      return null;
+    },
+    execResult: (_node, args) => {
+      const command = args[1];
+      const options = optionArgument(args);
+      if (command === "configure") {
+        const config = configArgument(args);
+        sharedSnapshot = {
+          ...sharedSnapshot,
+          config,
+          lastScanAt: "2024-01-10T12:05:00Z",
+          lastCompletedScanAt: "2024-01-10T12:05:00Z",
+          scan: { status: "complete", generation: 1 },
+        };
+        sharedStore = {
+          ...sharedStore,
+          config,
+          generation: 1,
+          lastScanAt: "2024-01-10T12:05:00Z",
+          lastCompletedScanAt: "2024-01-10T12:05:00Z",
+          scan: { status: "complete", generation: 1 },
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify(presentationFor(sharedSnapshot, options, command)),
+        stderr: "",
+      };
+    },
+  });
+  const { cx, calls } = liveCx();
+  const first = new Insights();
+  const second = new Insights();
+  try {
+    first.init({}, cx);
+    second.init({}, cx);
+    await settle();
+    assert.equal(second.watchesCoverAll(), true);
+    const oldWatches = state.watches.filter((watch) => watch.dir === "/home/saved");
+    assert.ok(oldWatches.length >= 2, "both copies watch the initial root");
+    const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+    const prepares = () => state.execCalls.filter((call) => call.args?.[1] === "prepare").length;
+    const snapshotsBefore = snapshots();
+    const preparesBefore = prepares();
+
+    first.buildConfigForSave = () => nextConfig;
+    first.saveConfig(cx);
+    await settle();
+    assert.equal(sharedStore.config.sources[0].roots[0], "~/.codex/sessions");
+    assert.deepEqual(second.snapshot.config.sources[0].roots, ["~/saved"],
+      "the other copy still has the old roots until its timer tick");
+
+    for (const timer of calls.timers.filter((item) => item.ms === 60_000)) timer.fn(cx);
+    await settle();
+    assert.deepEqual(second.snapshot.config.sources[0].roots, ["~/.codex/sessions"],
+      "persisted store metadata updates the other copy's configuration");
+    assert.equal(second.watchesCoverAll(), true);
+    assert.ok(state.watches.some((watch) => !watch.cancelled && watch.dir === "/home/.codex/sessions"),
+      "the other copy watches the new root");
+    assert.ok(oldWatches.every((watch) => watch.cancelled), "the old root watches are cancelled");
+    assert.equal(snapshots(), snapshotsBefore,
+      "persisted configuration changes do not trigger collector rescans");
+    assert.ok(prepares() > preparesBefore, "read-only metadata refresh runs instead");
+  } finally {
+    first.close();
+    second.close();
+  }
+});
