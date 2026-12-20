@@ -241,6 +241,18 @@ export function machineFileStem(name) {
   return `x-${hex}`;
 }
 
+export function applyMachineSettings(saved, { writer, changes }) {
+  const disabled = new Set(Array.isArray(saved?.disabled) ? saved.disabled.filter((name) => typeof name === "string") : []);
+  const orders = new Map(saved?.writer === writer && Array.isArray(saved.orders) ? saved.orders : []);
+  for (const { name, enabled, order } of changes) {
+    if ((orders.get(name) ?? 0) >= order) continue;
+    if (enabled) disabled.delete(name);
+    else disabled.add(name);
+    orders.set(name, order);
+  }
+  return { disabled: [...disabled].sort(), writer, orders: [...orders] };
+}
+
 export function rowsFileText({ machine, envelope, fetchedAt }) {
   return JSON.stringify({ version: 1, kind: "insights-remote-machine-rows", machine, fetchedAt, envelope });
 }
