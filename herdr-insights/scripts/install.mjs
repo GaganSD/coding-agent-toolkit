@@ -17,12 +17,14 @@ import {
   localPath,
   manifestPath,
   modDir,
+  readKeysRecord,
   readManifest,
   relayHerdrOutput,
   resolveAppHome,
   runHerdr,
   sha256,
   writeFileAtomic,
+  writeKeysRecord,
   writeManifest,
   withInstallerLock,
 } from "./lib.mjs";
@@ -230,7 +232,9 @@ async function readTargetKeys(appHome) {
 
 async function prepareKeys(appHome, suggestedKeys) {
   if (!suggestedKeys) return null;
+  const existingRecord = await readKeysRecord(appHome);
   const target = await readTargetKeys(appHome);
+  const originalSections = new Set(Object.keys(target.data));
   const usedKeys = new Set();
   for (const entries of Object.values(target.data)) {
     for (const key of Object.keys(entries)) usedKeys.add(key);
@@ -251,11 +255,22 @@ async function prepareKeys(appHome, suggestedKeys) {
         configurable: true,
         writable: true,
       });
-      added.push(`${section}:${key}`);
+      added.push({
+        section,
+        key,
+        action: structuredClone(action),
+        sectionExisted: originalSections.has(section),
+      });
     }
   }
   if (added.length === 0) {
     return { appHome, file: target.file, write: false, added, skipped, existed: target.exists };
+  }
+  const owned = existingRecord ? existingRecord.bindings.map((binding) => structuredClone(binding)) : [];
+  for (const binding of added) {
+    const index = owned.findIndex((item) => item.section === binding.section && item.key === binding.key);
+    if (index >= 0) owned[index] = structuredClone(binding);
+    else owned.push(structuredClone(binding));
   }
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return {
@@ -267,6 +282,7 @@ async function prepareKeys(appHome, suggestedKeys) {
     existed: target.exists,
     added,
     skipped,
+    recordBindings: owned,
   };
 }
 
@@ -291,7 +307,9 @@ async function applyKeys(plan) {
     throw new Error(`keys.json appeared during install: ${plan.file}; no keys were replaced.`);
   }
   await writeFileAtomic(plan.file, plan.text, 0o644);
-  console.log(`Added suggested key binding(s) to ${plan.file}: ${plan.added.join(", ")}.`);
+  await writeKeysRecord(plan.appHome, plan.recordBindings);
+  const names = plan.added.map((binding) => `${binding.section}:${binding.key}`);
+  console.log(`Added suggested key binding(s) to ${plan.file}: ${names.join(", ")}.`);
   if (plan.skipped.length > 0) {
     console.log(`Kept existing key binding(s): ${plan.skipped.join(", ")}.`);
   }

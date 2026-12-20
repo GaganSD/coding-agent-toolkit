@@ -58,6 +58,86 @@ export function manifestPath(appHome) {
   return path.join(dataDir(appHome), "install-manifest.json");
 }
 
+export function keysRecordPath(appHome) {
+  return path.join(dataDir(appHome), "keys-install.json");
+}
+
+const KEYS_RECORD_VERSION = 1;
+const KEYS_RECORD_OWNER = "herdr-insights-keys";
+const KEYS_SECTION_RE = /^(?:global|terminal|layout:[a-zA-Z0-9][a-zA-Z0-9_-]*|mod:[a-zA-Z0-9][a-zA-Z0-9_-]*)$/;
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validKeyAction(action) {
+  return (typeof action === "string" && action.length > 0) ||
+    (isPlainObject(action) && typeof action.command === "string" && action.command.length > 0 &&
+      (action.args === undefined || isPlainObject(action.args)));
+}
+
+export async function readKeysRecord(appHome) {
+  const file = keysRecordPath(appHome);
+  await assertNoSymlinkComponents(appHome, file);
+  const stat = await lstatOrNull(file);
+  if (!stat) return null;
+  if (stat.isSymbolicLink()) throw new Error(`Refusing to read a symbolic-link keys ownership record: ${file}`);
+  if (!stat.isFile()) throw new Error(`Keys ownership record is not a regular file: ${file}`);
+  let parsed;
+  try {
+    parsed = JSON.parse(await fs.readFile(file, "utf8"));
+  } catch (error) {
+    throw new Error(`Keys ownership record is not valid JSON: ${file}: ${error.message}`, { cause: error });
+  }
+  if (!isPlainObject(parsed) || parsed.version !== KEYS_RECORD_VERSION ||
+      parsed.owner !== KEYS_RECORD_OWNER || !Array.isArray(parsed.bindings)) {
+    throw new Error(`Invalid keys ownership record: ${file}`);
+  }
+  const bindings = parsed.bindings.map((binding) => {
+    if (!isPlainObject(binding) || typeof binding.section !== "string" || !KEYS_SECTION_RE.test(binding.section) ||
+        typeof binding.key !== "string" || binding.key.length === 0 || !validKeyAction(binding.action) ||
+        (binding.sectionExisted !== undefined && typeof binding.sectionExisted !== "boolean")) {
+      throw new Error(`Invalid keys ownership record: ${file}`);
+    }
+    return {
+      section: binding.section,
+      key: binding.key,
+      action: structuredClone(binding.action),
+      ...(binding.sectionExisted === undefined ? {} : { sectionExisted: binding.sectionExisted }),
+    };
+  });
+  return { version: KEYS_RECORD_VERSION, owner: KEYS_RECORD_OWNER, bindings, path: file };
+}
+
+export async function writeKeysRecord(appHome, bindings) {
+  const file = keysRecordPath(appHome);
+  await ensureDirectory(appHome, dataDir(appHome), "Insights data directory");
+  await assertNoSymlinkComponents(appHome, file);
+  const normalized = bindings
+    .map((binding) => ({
+      section: binding.section,
+      key: binding.key,
+      action: structuredClone(binding.action),
+      ...(binding.sectionExisted === undefined ? {} : { sectionExisted: binding.sectionExisted }),
+    }))
+    .sort((left, right) => left.section.localeCompare(right.section) || left.key.localeCompare(right.key));
+  const record = { version: KEYS_RECORD_VERSION, owner: KEYS_RECORD_OWNER, bindings: normalized };
+  await writeFileAtomic(file, `${JSON.stringify(record, null, 2)}\n`, 0o644);
+  return record;
+}
+
+export async function removeKeysRecord(appHome) {
+  const file = keysRecordPath(appHome);
+  await assertNoSymlinkComponents(appHome, file);
+  const stat = await lstatOrNull(file);
+  if (!stat) return false;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`Refusing to remove a non-regular keys ownership record: ${file}`);
+  }
+  await fs.unlink(file);
+  return true;
+}
+
 export async function lstatOrNull(target) {
   try {
     return await fs.lstat(target);

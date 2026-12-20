@@ -795,6 +795,101 @@ test("invalid or symlinked keys files fail closed before changing the mod", asyn
   assert.equal(await exists(badSourceApp), false);
 });
 
+test("uninstall removes installer-added key bindings after reinstall", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: { "ctrl-shift-i": action, "ctrl-shift-t": "should.not.replace" },
+    "mod:insights": { "ctrl-shift-r": "insights.refresh" },
+  }, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  const keysFile = path.join(appHome, "keys.json");
+  const recordFile = path.join(appHome, "data/insights/keys-install.json");
+  const record = await readJson(recordFile);
+  assert.equal(record.owner, "herdr-insights-keys");
+  assert.deepEqual(record.bindings.map(({ section, key }) => `${section}:${key}`).sort(), [
+    "global:ctrl-shift-i",
+    "mod:insights:ctrl-shift-r",
+  ]);
+  assert.deepEqual(record.bindings.find((binding) => binding.key === "ctrl-shift-i").action, action);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.deepEqual(await readJson(recordFile), record, "reinstall keeps ownership of added bindings");
+
+  assertSuccess(runUninstall({ appHome, fake }));
+  const keys = await readJson(keysFile);
+  assert.equal(keys.global["ctrl-shift-i"], undefined);
+  assert.equal(keys["mod:insights"], undefined, "an installer-created section is removed when empty");
+  assert.equal(keys.global["ctrl-shift-t"], "tab.new", "pre-existing bindings are preserved");
+  assert.equal(await exists(recordFile), false);
+});
+
+test("uninstall preserves a pre-existing identical key binding", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: { "ctrl-shift-i": action },
+  }, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  const existing = {
+    global: { "ctrl-shift-i": action },
+    terminal: { "ctrl-shift-c": "terminal.copy" },
+  };
+  const existingText = `${JSON.stringify(existing, null, 2)}\n`;
+  await writeTree(appHome, { ...APP_FILES, "keys.json": existingText });
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await fs.readFile(path.join(appHome, "keys.json"), "utf8"), existingText);
+  const recordFile = path.join(appHome, "data/insights/keys-install.json");
+  assert.equal(await exists(recordFile), false, "pre-existing bindings are not claimed by the installer");
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await exists(recordFile), false);
+  assertSuccess(runUninstall({ appHome, fake }));
+  assert.equal(await fs.readFile(path.join(appHome, "keys.json"), "utf8"), existingText);
+});
+
+test("uninstall preserves a key binding edited after install", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const action = { command: "tab.new", args: { name: "Insights", mod: "insights" } };
+  await fs.writeFile(path.join(sourceRoot, "keys.json"), `${JSON.stringify({
+    global: {
+      "ctrl-shift-i": action,
+      "ctrl-shift-k": { command: "tab.new", args: { name: "Other", mod: "insights" } },
+    },
+    "layout:main": { "ctrl-shift-l": "layout.switch" },
+  }, null, 2)}\n`);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  const keysFile = path.join(appHome, "keys.json");
+  const custom = await readJson(keysFile);
+  custom.global["ctrl-shift-i"] = "other.command";
+  const customText = `${JSON.stringify(custom, null, 2)}\n`;
+  await fs.writeFile(keysFile, customText);
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.equal(await fs.readFile(keysFile, "utf8"), customText, "reinstall does not overwrite user edits");
+
+  assertSuccess(runUninstall({ appHome, fake }));
+  const keys = await readJson(keysFile);
+  assert.equal(keys.global["ctrl-shift-i"], "other.command", "user edits are preserved");
+  assert.equal(keys.global["ctrl-shift-k"], undefined, "unchanged installer-added bindings are removed");
+  assert.equal(keys["layout:main"], undefined);
+  assert.equal(keys.global["ctrl-shift-t"], "tab.new");
+  assert.equal(await exists(path.join(appHome, "data/insights/keys-install.json")), false);
+});
+
 test("async smoke test refuses to open a window without explicit opt-in", async (t) => {
   const root = await temporaryRoot(t);
   const script = fileURLToPath(new URL("./native-async-check.mjs", import.meta.url));

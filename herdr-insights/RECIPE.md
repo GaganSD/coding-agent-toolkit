@@ -190,7 +190,10 @@ unowned collisions; refuse edited owned files unless explicitly forced. Preserve
 usage data, existing keys, and unrelated files. Check a buffered copy of the mod with
 `herdr-app check` in a temporary app home before replacing live files; clean up on
 success or failure. Revalidate targets after checking to preserve edits made during
-validation. Serialize install/uninstall with an exclusive `.insights-install.lock`
+validation. Record ownership of each added key binding (section, key, action);
+retain it across reinstalls, and on uninstall remove only bindings whose current
+action still matches while preserving pre-existing bindings and user edits.
+Serialize install/uninstall with an exclusive `.insights-install.lock`
 directory for the full operation, and never steal a lock automatically. With
 `--toolbar`, recheck clone destinations and source state just before cloning, and
 recheck the active layout and clone hash before deleting on uninstall. Keep Herdr

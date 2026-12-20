@@ -40,7 +40,8 @@ missing, the installer reports the stale record and clears it by default; with
 `--toolbar` it replaces the record with a fresh toolbar clone. No user layouts
 or click state are deleted. Uninstall removes an unchanged toolbar clone the
 installer added and switches back to the original layout; edited clones block
-removal and are preserved.
+removal and are preserved. Uninstall also removes only the unchanged key
+bindings the installer added, keeping pre-existing bindings and user edits.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
 Do not run native smoke tests or open the dashboard during installation. Open
