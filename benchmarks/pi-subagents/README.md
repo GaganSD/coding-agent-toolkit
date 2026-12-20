@@ -20,6 +20,8 @@ node prepare.mjs --seal
 cd <model> && uv run --no-project ../run.py <model>
 ```
 
+Add `--trial 1`, `--trial 2`, or `--trial 3` to run one seed on its own.
+
 One operator per model folder. 30 episodes each: 2 packages × 5 patterns × 3 seeds.
 The outer session is not scored. The runner launches a real interactive Pi TUI
 per episode. Existing complete collections are skipped; incomplete evidence is
