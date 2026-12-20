@@ -43,9 +43,9 @@ installer added and switches back to the original layout; edited clones block
 removal and are preserved.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
-Do not run developer tests or change tabs during installation. Open the dashboard
-only if requested: use the command palette, click **Insights** when the toolbar
-is installed, or add `-- --open` to the install command.
+Do not run native smoke tests or open the dashboard during installation. Open
+the dashboard only if requested: use the command palette, click **Insights**
+when the toolbar is installed, or add `-- --open` to the install command.
 
 ## Errors
 

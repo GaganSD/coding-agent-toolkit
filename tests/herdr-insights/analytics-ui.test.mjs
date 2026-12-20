@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { applyMachineSettings } from "../../herdr-insights/mods/insights/core/machines.mjs";
 
 import * as analytics from "../../herdr-insights/mods/insights/analytics.js";
-import { timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
+import { stateFileText, timeZoneStoreKey } from "../../herdr-insights/mods/insights/remote.mjs";
 
 const { buildHeatmap, compactDashboard, deriveDashboard } = analytics;
 const remoteTimeZone = "America/Los_Angeles";
@@ -106,7 +106,7 @@ const hostModules = {
     export const appHome = () => "/app", home = () => "/home", theme = () => ({});
     export const settings = () => globalThis.__insightsTestSettings ?? ({});
     export const machines = () => globalThis.__insightsTestHerdr.machines();
-    ${["nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
+    ${["checking", "nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
       "panes", "props", "run", "spaces"].map((name) =>
       `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
   `,
@@ -164,13 +164,14 @@ function presentationFor(snapshot, options, command = "snapshot") {
 function useHerdr({ readTextFile, execResult } = {}) {
   const state = {
     commands: [], execCalls: [], panes: [], props: {}, runtimeReads: [], spaces: [],
-    exportFolder: "/exports", exportWrites: [], notifications: [],
+    exportFolder: "/exports", exportWrites: [], notifications: [], checking: false,
   };
   state.herdr = {
     appHome: () => "/app",
     home: () => "/home",
     theme: () => ({}),
     settings: () => ({}),
+    checking: () => state.checking,
     nextCommand: () => new Promise(() => {}),
     panes: () => state.panes,
     props: () => state.props,
@@ -182,10 +183,17 @@ function useHerdr({ readTextFile, execResult } = {}) {
     writeFile: async (file, text) => { (state.files ??= {})[file] = String(text); },
     readTextFile: async (path) => {
       state.runtimeReads.push(path);
-      return readTextFile ? readTextFile(path) : null;
+      if (readTextFile) {
+        const value = await readTextFile(path);
+        if (value !== undefined) return value;
+      }
+      return state.files?.[path] ?? null;
     },
     writeTextFile: async (path, text, expected) => {
       state.exportWrites.push({ path, text, expected });
+      const current = state.files?.[path] ?? null;
+      if (current !== expected) throw new Error("stale snapshot");
+      (state.files ??= {})[path] = String(text);
       return null;
     },
     pickFolder: async () => state.exportFolder,
@@ -431,6 +439,48 @@ test("export writes the current dashboard as Markdown without running the collec
   await flush();
   assert.equal(state.exportWrites.length, 1, "a stale dashboard is never exported");
   assert.equal(instance.exporting, false);
+});
+
+test("check init keeps the initial loading view without side effects", async () => {
+  const state = useHerdr();
+  state.checking = true;
+  globalThis.__insightsTestHostCalls.inputStates = 0;
+  globalThis.__insightsTestHostCalls.editorStates = 0;
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init(undefined, cx);
+
+  await flush();
+  assert.equal(instance.loading, true);
+  assert.equal(instance.snapshot, null);
+  assert.equal(instance.runtimeReady, false);
+  assert.deepEqual(state.runtimeReads, []);
+  assert.deepEqual(state.execCalls, []);
+  assert.deepEqual(state.commands, []);
+  assert.deepEqual(state.exportWrites, []);
+  assert.deepEqual(state.notifications, []);
+  assert.deepEqual(state.files ?? {}, {});
+  assert.deepEqual(state.mkdirs ?? [], []);
+  assert.deepEqual(calls.timers, []);
+  assert.deepEqual(calls.after, []);
+  assert.equal(calls.spawn, 0);
+  assert.equal(calls.notify, 0);
+  assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
+
+  const root = instance.render();
+  const text = visibleText(root);
+  assert.ok(text.includes("Insights"), "initial render still shows the header");
+  assert.ok(text.includes("Loading local insights"), "initial render shows the loading card");
+  assert.ok(text.includes("Refreshing…"), "initial render shows the loading status");
+  assert.deepEqual(state.execCalls, [], "first render never starts the collector");
+  assert.deepEqual(state.runtimeReads, [], "first render never reads runtime.json");
+  assert.deepEqual(state.files ?? {}, {}, "first render never writes files");
+  assert.deepEqual(state.mkdirs ?? [], [], "first render never creates directories");
+  assert.deepEqual(state.commands, []);
+  assert.deepEqual(calls.timers, []);
+  assert.deepEqual(calls.after, []);
+  assert.equal(calls.spawn, 0);
+  assert.doesNotThrow(() => instance.close());
 });
 
 test("toolbar init does not start dashboard work", async () => {
@@ -1438,7 +1488,6 @@ function remoteHerdr({ machines, rows = "fail", disabled = [], scan = null, firs
     rowCount: 0, rows: "H4sIAAAAAAAAA4uOBQApu0wNAgAAAA==", scan: { status: "complete", processed: 1, total: 1 }, warnings: [],
   };
   const state = useHerdr({
-    readTextFile: () => null,
     execResult(command, args) {
       if (args[1] === "bundle") return { code: 0, stdout: JSON.stringify({ hash: "0123456789abcdef", payload: "UA" }), stderr: "" };
       if (command === "sh" && args.at(-1) === "rows") {
@@ -1537,11 +1586,16 @@ test("remote rows and settings survive an interrupted write to any published fil
   const settingsPath = "/app/data/insights/remote.json";
   const previous = { ...state.files };
   const write = state.herdr.writeFile;
+  const writeText = state.herdr.writeTextFile;
   let fail = true;
   state.herdr.writeFile = async (file, contents) => {
     if (!fail) return write(file, contents);
     await write(file, contents.slice(0, 1));
     throw new Error("Interrupted write");
+  };
+  state.herdr.writeTextFile = async (file, contents, expected) => {
+    if (fail) throw new Error("Interrupted write");
+    return writeText(file, contents, expected);
   };
   await assert.rejects(instance.fetchMachine("box", false, remoteTimeZone), /Interrupted write/);
   instance.setMachineEnabled("another-box", false, cx);
@@ -1910,15 +1964,15 @@ test("a slow settings write cannot overwrite the newest toggle on disk", async (
   const instance = new Insights();
   instance.init({}, cx);
   await settle();
-  const write = state.herdr.writeFile;
+  const write = state.herdr.writeTextFile;
   const firstWrite = Promise.withResolvers();
   const resume = Promise.withResolvers();
-  state.herdr.writeFile = async (file, text) => {
-    if (JSON.parse(text).changes.some((change) => change.name === "box" && !change.enabled)) {
+  state.herdr.writeTextFile = async (file, text, expected) => {
+    if (JSON.parse(text).disabled.includes("box")) {
       firstWrite.resolve();
       await resume.promise;
     }
-    await write(file, text);
+    return write(file, text, expected);
   };
 
   instance.setMachineEnabled("box", false, cx);
@@ -1929,6 +1983,118 @@ test("a slow settings write cannot overwrite the newest toggle on disk", async (
   await settle();
   assert.deepEqual(JSON.parse(state.files["/app/data/insights/remote.json"]).disabled, []);
   instance.close();
+});
+
+test("a stale settings snapshot is re-read and merged instead of overwritten", async () => {
+  const state = remoteHerdr({ disabled: [] });
+  const { cx } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  await settle();
+  const settingsPath = "/app/data/insights/remote.json";
+  const write = state.herdr.writeTextFile;
+  let raced = false;
+  state.herdr.writeTextFile = async (file, text, expected) => {
+    if (!raced && file === settingsPath) {
+      raced = true;
+      // Another copy saves its toggle after our read but before our write.
+      const merged = applyMachineSettings({}, {
+        writer: "another-copy", changes: [{ name: "vps", enabled: false, order: 1 }],
+      });
+      (state.files ??= {})[file] = `${JSON.stringify(merged, null, 2)}\n`;
+    }
+    return write(file, text, expected);
+  };
+
+  instance.setMachineEnabled("box", false, cx);
+  await settle();
+  assert.equal(raced, true);
+  const writes = state.exportWrites.filter((entry) => entry.path === settingsPath);
+  assert.equal(writes.length, 2, "the stale compare-and-swap is retried once");
+  assert.equal(writes[0].expected, null);
+  assert.deepEqual(JSON.parse(writes[1].expected).disabled, ["vps"],
+    "the retry compares against the other copy's snapshot");
+  assert.deepEqual(JSON.parse(state.files[settingsPath]).disabled, ["box", "vps"],
+    "the retry keeps the other copy's toggle");
+  instance.close();
+});
+
+test("machine state compare-and-swap retries an older stale snapshot and keeps a newer one", async () => {
+  for (const [attemptedAt, error, expectedError] of [
+    ["1999-01-01T00:00:00.000Z", "older copy", null],
+    ["2999-01-01T00:00:00.000Z", "newer copy", "newer copy"],
+  ]) {
+    const state = remoteHerdr({ rows: "ok", machines: [{ name: "box", layout: "ready" }] });
+    const statePath = `${remoteFilesDir}/box.state.json`;
+    const write = state.herdr.writeTextFile;
+    let raced = false;
+    state.herdr.writeTextFile = async (file, text, expected) => {
+      if (!raced && file === statePath) {
+        raced = true;
+        (state.files ??= {})[file] = stateFileText({ machine: "box", attemptedAt, error });
+      }
+      return write(file, text, expected);
+    };
+    const { cx } = liveCx();
+    const instance = new Insights();
+    try {
+      instance.init({}, cx);
+      await settle();
+      assert.equal(raced, true);
+      assert.equal(JSON.parse(state.files[statePath]).error, expectedError);
+    } finally {
+      instance.close();
+    }
+  }
+});
+
+test("state CAS does not write over a newer state present before the first read", async () => {
+  const state = useHerdr();
+  const statePath = `${remoteFilesDir}/box.state.json`;
+  const newer = stateFileText({ machine: "box", attemptedAt: "2999-01-01T00:00:00.000Z", error: "newer copy" });
+  state.files = { [statePath]: newer };
+  const instance = blankInstance();
+  await instance.writeRemoteFile(statePath,
+    stateFileText({ machine: "box", attemptedAt: "2000-01-01T00:00:00.000Z", error: "older copy" }), "data");
+  assert.equal(state.files[statePath], newer);
+  assert.deepEqual(state.exportWrites, [], "the newer saved attempt is not compared-and-swapped");
+});
+
+test("state CAS does not retry over a newer state published before the retry read", async () => {
+  const statePath = `${remoteFilesDir}/box.state.json`;
+  const olderConcurrent = stateFileText({ machine: "box", attemptedAt: "1999-01-01T00:00:00.000Z", error: "older copy" });
+  const newer = stateFileText({ machine: "box", attemptedAt: "2999-01-01T00:00:00.000Z", error: "newer copy" });
+  let stateReads = 0;
+  const state = useHerdr({
+    readTextFile: async (path) => {
+      if (path !== statePath) return undefined;
+      stateReads += 1;
+      if (stateReads === 2) {
+        // The stale-conflict read sees an older attempt, then a newer one
+        // lands before the retry read at the top of the loop.
+        const current = state.files?.[path] ?? null;
+        state.files[path] = newer;
+        return current;
+      }
+      return undefined;
+    },
+  });
+  const write = state.herdr.writeTextFile;
+  let raced = false;
+  state.herdr.writeTextFile = async (path, text, expected) => {
+    if (!raced && path === statePath) {
+      raced = true;
+      (state.files ??= {})[path] = olderConcurrent;
+    }
+    return write(path, text, expected);
+  };
+  const instance = blankInstance();
+  await instance.writeRemoteFile(statePath,
+    stateFileText({ machine: "box", attemptedAt: "2000-01-01T00:00:00.000Z", error: "ours" }), "data");
+  assert.equal(raced, true);
+  assert.equal(stateReads, 3);
+  assert.equal(state.files[statePath], newer);
+  assert.equal(state.exportWrites.length, 1, "only the first stale compare-and-swap is attempted");
 });
 
 test("settings changes from two dashboard copies preserve both machine toggles", async () => {
