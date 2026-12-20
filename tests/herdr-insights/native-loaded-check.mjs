@@ -99,7 +99,7 @@ try {
   let main = readFileSync(mainPath, "utf8");
   const constant = "const MIN_CELL = 12;";
   const checkGuard = [
-    "    if (checking()) {",
+    "    if (typeof herdr.checking === \"function\" && herdr.checking()) {",
     "      this.loading = true;",
     "      return;",
     "    }",
