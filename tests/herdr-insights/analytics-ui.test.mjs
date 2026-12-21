@@ -2294,7 +2294,11 @@ test("scan continuations skip while hidden and resume after a visible catch-up",
     assert.equal(instance.refreshSkipped, true, "the skipped continuation is marked pending");
 
     const catchUps = [];
-    instance.refreshAll = () => catchUps.push(1);
+    instance.refreshAll = () => {
+      catchUps.push(1);
+      instance.refreshSkipped = false;
+      instance.watchRefreshPending = false;
+    };
     state.visible = true;
     instance.resumeIfVisible(cx);
     assert.equal(catchUps.length, 1, "becoming visible runs one catch-up refresh");
@@ -2657,6 +2661,240 @@ test("excluded roots keep local polling fallback and dot-segment aliases are exc
     await settle();
     assert.equal(snapshots(), before + 1, "collector writes cannot sustain extra refreshes");
   } finally {
+    instance.close();
+  }
+});
+
+test("pending visible catch-up survives a timer tick while a scan is busy", async () => {
+  const gate = Promise.withResolvers();
+  let holdSnapshot = false;
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => {
+      const reply = () => ({
+        code: 0,
+        stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])),
+        stderr: "",
+      });
+      if (args[1] === "snapshot" && holdSnapshot) return gate.promise.then(reply);
+      return reply();
+    },
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const refreshTimer = calls.timers.find((timer) => timer.ms === 60_000);
+    const before = snapshots();
+    holdSnapshot = true;
+    instance.refresh(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the scan is in flight");
+
+    state.visible = false;
+    refreshTimer.fn(cx);
+    await settle();
+    assert.equal(instance.refreshSkipped, true);
+    state.visible = true;
+    instance.render(cx);
+    assert.equal(instance.refreshSkipped, true, "render defers catch-up while busy");
+    refreshTimer.fn(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "no overlapping scan starts");
+    assert.equal(instance.refreshSkipped, true, "a visible timer tick preserves pending catch-up while busy");
+
+    holdSnapshot = false;
+    gate.resolve();
+    await settle();
+    assert.equal(snapshots(), before + 2, "one catch-up scan runs when the busy scan completes");
+    await settle();
+    assert.equal(snapshots(), before + 2, "only one catch-up runs");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a watch follow-up consumes pending catch-up without a duplicate refresh", async () => {
+  const gate = Promise.withResolvers();
+  let holdSnapshot = false;
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => {
+      const reply = () => ({
+        code: 0,
+        stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])),
+        stderr: "",
+      });
+      if (args[1] === "snapshot" && holdSnapshot) return gate.promise.then(reply);
+      return reply();
+    },
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const refreshTimer = calls.timers.find((timer) => timer.ms === 60_000);
+    const before = snapshots();
+    holdSnapshot = true;
+    instance.refresh(cx);
+    await settle();
+
+    state.visible = false;
+    refreshTimer.fn(cx);
+    await settle();
+    state.visible = true;
+    state.watches.at(-1).change(["/home/saved/duplicate.jsonl"]);
+    await settle();
+    const debounce = calls.after.find((timer) => timer.ms === 2000 && !timer.cancelled);
+    assert.ok(debounce);
+    calls.after.splice(calls.after.indexOf(debounce), 1);
+    debounce.fn();
+    await settle();
+    assert.equal(instance.refreshSkipped, true);
+    assert.equal(instance.watchRefreshPending, true);
+    instance.render(cx);
+    assert.equal(instance.refreshSkipped, true, "render defers catch-up while busy");
+
+    holdSnapshot = false;
+    gate.resolve();
+    await settle();
+    assert.equal(snapshots(), before + 2, "one follow-up refresh consumes both pending flags");
+    assert.equal(instance.refreshSkipped, false);
+    assert.equal(instance.watchRefreshPending, false);
+    instance.render(cx);
+    await settle();
+    assert.equal(snapshots(), before + 2, "no duplicate catch-up refresh follows");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a watchdog timeout clears pending watch follow-up so later changes re-arm", async () => {
+  const gate = Promise.withResolvers();
+  let holdSnapshot = false;
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => {
+      const reply = () => ({
+        code: 0,
+        stdout: JSON.stringify(presentationFor(savedSnapshot(), optionArgument(args), args[1])),
+        stderr: "",
+      });
+      if (args[1] === "snapshot" && holdSnapshot) return gate.promise.then(reply);
+      return reply();
+    },
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await settle();
+    holdSnapshot = true;
+    instance.refresh(cx);
+    await settle();
+    state.watches.at(-1).change(["/home/saved/during-timeout.jsonl"]);
+    await settle();
+    const debounce = calls.after.find((timer) => timer.ms === 2000 && !timer.cancelled);
+    assert.ok(debounce);
+    calls.after.splice(calls.after.indexOf(debounce), 1);
+    debounce.fn();
+    await settle();
+    assert.equal(instance.watchRefreshPending, true);
+
+    const watchdog = calls.after.find((timer) => timer.ms === 35_000 && !timer.cancelled);
+    assert.ok(watchdog);
+    calls.after.splice(calls.after.indexOf(watchdog), 1);
+    watchdog.fn();
+    assert.equal(instance.loading, false);
+    assert.equal(instance.watchRefreshPending, false, "the timeout clears pending watch follow-up");
+    assert.equal(instance.refreshSkipped, false, "the timeout clears pending catch-up");
+
+    state.watches.at(-1).change(["/home/saved/after-timeout.jsonl"]);
+    await settle();
+    assert.equal(calls.after.filter((timer) => timer.ms === 2000 && !timer.cancelled).length, 1,
+      "later watch changes re-arm the debounce");
+  } finally {
+    holdSnapshot = false;
+    gate.resolve();
+    await settle();
+    instance.close();
+  }
+});
+
+test("mixed-case data-directory aliases and parents or children stay excluded on macOS", async () => {
+  const snapshot = savedSnapshot();
+  snapshot.config.sources = [{
+    id: "saved",
+    label: "Saved",
+    adapter: "pi",
+    enabled: true,
+    roots: [
+      "/Users/Me/Sessions",
+      "/app/data",
+      "/APP/data",
+      "/app/data/insights/sub",
+      "/APP/data/insights",
+      "/app/data/insights/../../data/insights",
+    ],
+  }];
+  const state = useHerdr({
+    readTextFile: () => JSON.stringify({ node: "/test/node" }),
+    execResult: (_node, args) => ({
+      code: 0,
+      stdout: JSON.stringify(presentationFor(snapshot, optionArgument(args), args[1])),
+      stderr: "",
+    }),
+  });
+  const { cx } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await settle();
+    const active = state.watches.filter((watch) => !watch.cancelled);
+    assert.deepEqual(active.map((watch) => watch.dir), ["/Users/Me/Sessions"],
+      "only unrelated roots stay watchable, with the original path spelling");
+    assert.equal(instance.watchesCoverAll(), false,
+      "excluded data-dir aliases keep polling fallback");
+  } finally {
+    instance.close();
+  }
+});
+
+test("a remote sync finishing hidden does not arm a continuation timer", async () => {
+  const state = remoteHerdr({
+    rows: "ok",
+    scan: { status: "partial", processed: 4, total: 10 },
+    machines: [{ name: "box", layout: "ready" }],
+  });
+  const exec = state.herdr.exec;
+  const rowsGate = Promise.withResolvers();
+  const rowsStarted = Promise.withResolvers();
+  state.herdr.exec = async (...args) => {
+    if (args[0] === "sh" && args[1]?.at(-1) === "rows") {
+      rowsStarted.resolve();
+      await rowsGate.promise;
+    }
+    return exec(...args);
+  };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  try {
+    instance.init({}, cx);
+    await rowsStarted.promise;
+    state.visible = false;
+    rowsGate.resolve();
+    await settle();
+    assert.equal(instance.refreshSkipped, true, "completed hidden remote work marks catch-up pending");
+    assert.equal(instance.remote.get("box")?.timer ?? null, null,
+      "no remote continuation timer is armed while hidden");
+    assert.equal(calls.after.filter((timer) => timer.ms === 1000 && !timer.cancelled).length, 0,
+      "no hidden continuation timer exists");
+  } finally {
+    rowsGate.resolve();
     instance.close();
   }
 });

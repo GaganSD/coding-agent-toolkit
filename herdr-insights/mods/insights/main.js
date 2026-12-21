@@ -962,17 +962,16 @@ export default class Insights extends View {
       this.refreshSkipped = true;
       return;
     }
-    this.refreshSkipped = false;
     this.refreshAll(cx);
   }
 
   watchRoots(config) {
     if (!config || !Array.isArray(config.sources)) return { required: [], watchable: [] };
     const homeDir = home();
-    const caseInsensitive = windowState()?.platform === "windows";
+    const platform = windowState()?.platform;
+    const caseInsensitive = platform === "windows" || platform === "macos";
     const dataDir = normalizeWatchPath(
       `${String(appHome() ?? "").replace(/[\\/]+$/, "")}/${INSIGHTS_DATA_DIR}`,
-      caseInsensitive,
     );
     const required = [];
     const watchable = [];
@@ -980,9 +979,10 @@ export default class Insights extends View {
     for (const source of config.sources) {
       if (!source || source.enabled === false || !Array.isArray(source.roots)) continue;
       for (const raw of source.roots) {
-        const root = normalizeWatchPath(expandWatchRoot(raw, homeDir), caseInsensitive);
-        if (!root || seen.has(root)) continue;
-        seen.add(root);
+        const root = normalizeWatchPath(expandWatchRoot(raw, homeDir));
+        const key = caseInsensitive ? root.toLowerCase() : root;
+        if (!root || seen.has(key)) continue;
+        seen.add(key);
         required.push(root);
         // Writes to Insights' own store would re-trigger the watches forever.
         if (watchPathOverlaps(root, dataDir, caseInsensitive)) continue;
@@ -1146,9 +1146,9 @@ export default class Insights extends View {
   }
 
   flushPendingWatchRefresh(cx) {
-    if (!this.watchRefreshPending || this.closed || this.toolbarMode || checkingNow()) return;
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    if (!this.refreshSkipped && !this.watchRefreshPending) return;
     if (this.busy()) return;
-    this.watchRefreshPending = false;
     if (!windowVisible()) {
       this.refreshSkipped = true;
       return;
@@ -1190,8 +1190,8 @@ export default class Insights extends View {
 
   resumeIfVisible(cx) {
     if (this.closed || this.toolbarMode || !cx || checkingNow()) return;
-    if (!this.refreshSkipped || !windowVisible() || this.busy()) return;
-    this.refreshSkipped = false;
+    if (!this.refreshSkipped && !this.watchRefreshPending) return;
+    if (!windowVisible() || this.busy()) return;
     this.refreshAll(cx);
   }
 
@@ -1678,12 +1678,16 @@ export default class Insights extends View {
       this.activityTask = null;
       if (kind === "refresh" && this.loading) {
         this.loading = false;
+        this.watchRefreshPending = false;
+        this.refreshSkipped = false;
         this.cancelProgress();
         this.error = "Refresh timed out after 35 seconds. Retry to try again.";
         timerCx.notify();
       }
       if (kind === "save" && this.saving) {
         this.saving = false;
+        this.watchRefreshPending = false;
+        this.refreshSkipped = false;
         this.saveError = "Saving timed out after 35 seconds. Retry to try again.";
         timerCx.notify();
       }
@@ -1804,6 +1808,8 @@ export default class Insights extends View {
       return;
     }
     if (this.busy()) return;
+    this.refreshSkipped = false;
+    this.watchRefreshPending = false;
     this.cancelScanContinue();
     const generation = (this.activityGeneration ?? 0) + 1;
     this.activityGeneration = generation;
