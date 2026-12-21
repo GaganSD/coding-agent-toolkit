@@ -143,13 +143,18 @@ export async function prepareToolbar(appHome) {
   let original = await readRegular(appHome, sourceFile);
   if (original === null && staleRecord && source === staleRecord.record.layout) {
     // A stale record can name the layout Herdr still reports as selected.
-    const fallback = "main";
-    const fallbackFile = layoutFile(appHome, fallback);
-    const fallbackText = await readRegular(appHome, fallbackFile);
-    if (fallbackText !== null) {
-      source = fallback;
-      sourceFile = fallbackFile;
-      original = fallbackText;
+    const candidates = [staleRecord.record.source, "main"].filter(
+      (name, index, all) => name !== source && all.indexOf(name) === index,
+    );
+    for (const fallback of candidates) {
+      const fallbackFile = layoutFile(appHome, fallback);
+      const fallbackText = await readRegular(appHome, fallbackFile);
+      if (fallbackText !== null) {
+        source = fallback;
+        sourceFile = fallbackFile;
+        original = fallbackText;
+        break;
+      }
     }
   }
   if (original === null) throw new Error(`Layout not found: ${sourceFile}`);
@@ -171,8 +176,23 @@ export async function prepareToolbar(appHome) {
 export async function applyToolbar(plan) {
   if (plan.record) return;
   const { appHome, source, layout, file, staleRecord } = plan;
-  // Checks may have taken seconds. Revalidate clone inputs immediately before
-  // Herdr can copy state (its native clone may overwrite destination state).
+  // Checks may have taken seconds. Revalidate ownership and clone inputs
+  // immediately before Herdr can copy state (its native clone may overwrite
+  // destination state or replace a restored owned layout).
+  const recordPath = path.join(dataDir(appHome), RECORD);
+  const currentRecord = await readRecord(appHome);
+  if (staleRecord) {
+    const expected = staleRecord.record;
+    if (!currentRecord || currentRecord.layout !== expected.layout ||
+        currentRecord.source !== expected.source || currentRecord.hash !== expected.hash) {
+      throw new Error(`Toolbar ownership record changed during install: ${recordPath}; no layout or click state replaced.`);
+    }
+    if (await readRegular(appHome, staleRecord.file) !== null) {
+      throw new Error(`Toolbar layout changed during install (missing layout appeared): ${staleRecord.file}; no layout or click state replaced.`);
+    }
+  } else if (currentRecord !== null) {
+    throw new Error(`Toolbar ownership record changed during install (record appeared): ${recordPath}; no layout or click state replaced.`);
+  }
   await readRegular(appHome, stateFile(appHome, source));
   const state = stateFile(appHome, layout);
   await assertNoSymlinkComponents(appHome, state);

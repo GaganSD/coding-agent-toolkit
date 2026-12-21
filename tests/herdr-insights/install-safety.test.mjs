@@ -127,6 +127,43 @@ test("toolbar revalidates destination state and source links after preflight", a
   assert.equal((await readLog(fake)).filter((entry) => entry.args[1] === "layout.clone").length, 0);
 });
 
+test("toolbar revalidates stale records and layout availability before cloning", async (t) => {
+  const root = await temporaryRoot(t);
+  const fake = await createFakeRunner(root);
+  useFakeHerdr(t, fake);
+  const record = (hash = "a".repeat(64)) => `${JSON.stringify({
+    version: 1, owner: "herdr-insights-toolbar", source: "main", layout: "main-insights", hash,
+  })}\n`;
+  for (const kind of ["stale-layout-appeared", "stale-record-changed", "record-appeared"]) {
+    const appHome = path.join(root, kind);
+    await writeTree(appHome, APP_FILES);
+    if (kind !== "record-appeared") {
+      await writeTree(appHome, { "data/insights/toolbar-install.json": record() });
+    }
+    const plan = await prepareToolbar(appHome);
+    if (kind === "stale-layout-appeared") {
+      await writeTree(appHome, { "layouts/main-insights.json": "restored layout\n" });
+    }
+    if (kind === "stale-record-changed") {
+      await writeTree(appHome, { "data/insights/toolbar-install.json": record("b".repeat(64)) });
+    }
+    if (kind === "record-appeared") {
+      await writeTree(appHome, { "data/insights/toolbar-install.json": record() });
+    }
+    await assert.rejects(applyToolbar(plan), /Toolbar (layout|ownership record) changed during install/);
+    if (kind === "stale-layout-appeared") {
+      assert.equal(await fs.readFile(path.join(appHome, "layouts/main-insights.json"), "utf8"), "restored layout\n");
+    }
+    if (kind === "stale-record-changed") {
+      assert.match(await fs.readFile(path.join(appHome, "data/insights/toolbar-install.json"), "utf8"), new RegExp("b".repeat(64)));
+    }
+    if (kind === "record-appeared") {
+      assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
+    }
+  }
+  assert.equal((await readLog(fake)).filter((entry) => entry.args[1] === "layout.clone").length, 0);
+});
+
 test("uninstall rechecks the active layout instead of deleting a newly selected toolbar", async (t) => {
   const root = await temporaryRoot(t);
   const sourceRoot = await createSource(root);

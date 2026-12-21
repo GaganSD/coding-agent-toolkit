@@ -62,8 +62,26 @@ test("distribution inspection accepts a suggested keys.json beside the mod and r
     ["[]\n", /keys\.json must contain a JSON object/],
     ['{"not-a-section":{}}\n', /unsupported section/],
     ['{"global":[]}\n', /section global must be an object/],
+    ['{"global":{"ctrl-shift-i":{"command":"tab.new","args":[]}}}\n', /invalid binding: global\.ctrl-shift-i/],
+    ['{"global":{"ctrl-shift-i":""}}\n', /invalid binding: global\.ctrl-shift-i/],
   ]) {
     await writeFile(keysFile, contents);
+    assert.match((await inspectDistribution(root)).errors.join("\n"), reason);
+  }
+});
+
+test("distribution inspection rejects invalid mod.json palette entries", async (t) => {
+  const { root } = await fixture(t);
+  const modFile = path.join(root, "mods/insights/mod.json");
+  for (const [palette, reason] of [
+    [[], /palette must be a non-empty array/],
+    ["Insights", /palette must be a non-empty array/],
+    [[{ title: "Insights" }], /palette entries need a title and command/],
+    [[{ title: "", command: "tab.new" }], /palette entries need a title and command/],
+    [[{ title: "Insights", command: "" }], /palette entries need a title and command/],
+    [["bad"], /palette entries need a title and command/],
+  ]) {
+    await writeFile(modFile, `${JSON.stringify({ place: "none", title: "Insights", palette })}\n`);
     assert.match((await inspectDistribution(root)).errors.join("\n"), reason);
   }
 });

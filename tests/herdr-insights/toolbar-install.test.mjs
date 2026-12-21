@@ -312,6 +312,38 @@ test("--toolbar repairs a stale record and preserves existing layouts and click 
   assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
 });
 
+test("--toolbar stale repair prefers the recorded source, then main, when status reports the missing layout", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const fake = await createFakeRunner(root);
+  for (const [kind, expectedSource] of [["source", "custom"], ["main", "main"]]) {
+    const appHome = path.join(root, `app-${kind}`);
+    const customLayout = `${JSON.stringify({ ...JSON.parse(TOOLBAR_LAYOUT), theme: "custom-theme" })}\n`;
+    await writeTree(appHome, {
+      ...APP_FILES,
+      ...(kind === "source" ? { "layouts/custom.json": customLayout } : {}),
+      "data/insights/toolbar-install.json": staleRecord("custom-insights", "custom"),
+    });
+    const realHome = await fs.realpath(appHome);
+    const switched = spawnSync(fake.runner, ["do", "layout.switch", JSON.stringify({ name: "custom-insights" })], {
+      env: makeEnvironment(root, realHome, fake), encoding: "utf8", timeout: 30_000,
+    });
+    assertSuccess(switched);
+    const result = runInstall({ appHome, fake, sourceRoot, extra: ["--toolbar"] });
+    assertSuccess(result);
+    assert.match(result.stderr, /Stale toolbar record.*custom-insights.*missing/i);
+    const record = await readJson(path.join(appHome, "data/insights/toolbar-install.json"));
+    assert.equal(record.source, expectedSource);
+    assert.equal(record.layout, `${expectedSource}-insights`);
+    assert.equal(await exists(path.join(appHome, `layouts/${expectedSource}-insights.json`)), true);
+    if (kind === "source") {
+      const layout = await readJson(path.join(appHome, "layouts/custom-insights.json"));
+      assert.equal(layout.theme, "custom-theme");
+      assert.deepEqual(toolbarButton(layout).content, SINGLE_TOOLBAR_CONTENT);
+    }
+  }
+});
+
 test("uninstall clears a stale toolbar record without touching layouts or state", async (t) => {
   const root = await temporaryRoot(t);
   const sourceRoot = await createSource(root);
