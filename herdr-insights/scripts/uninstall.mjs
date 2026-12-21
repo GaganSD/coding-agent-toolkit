@@ -1,6 +1,5 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
 
 import {
   assertNoSymlinkComponents,
@@ -9,12 +8,9 @@ import {
   localPath,
   manifestPath,
   modDir,
-  readKeysRecord,
   readManifest,
-  removeKeysRecord,
   resolveAppHome,
   sha256,
-  writeFileAtomic,
   writeManifest,
   withInstallerLock,
 } from "./lib.mjs";
@@ -182,95 +178,6 @@ async function applyUninstall(plan) {
   console.log("Left data/insights, insights.json and unowned files in place.");
 }
 
-function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-async function prepareKeyRemoval(appHome) {
-  if (!appHome) return null;
-  const record = await readKeysRecord(appHome);
-  if (!record) return null;
-  const file = path.join(appHome, "keys.json");
-  await assertNoSymlinkComponents(appHome, file);
-  const stat = await lstatOrNull(file);
-  let keys = null;
-  if (stat) {
-    if (stat.isSymbolicLink()) throw new Error(`Refusing to edit a symbolic-link keys file: ${file}`);
-    if (!stat.isFile()) throw new Error(`Refusing to edit a non-regular keys file: ${file}`);
-    const text = await fs.readFile(file, "utf8");
-    let data;
-    try {
-      data = JSON.parse(text.replace(/^\uFEFF/, ""));
-    } catch (error) {
-      throw new Error(`Herdr keys.json is not valid JSON: ${file}: ${error.message}\nNo files were removed.`, { cause: error });
-    }
-    if (!isPlainObject(data)) {
-      throw new Error(`Herdr keys.json must contain a JSON object: ${file}\nNo files were removed.`);
-    }
-    for (const [section, entries] of Object.entries(data)) {
-      if (!isPlainObject(entries)) {
-        throw new Error(`Herdr keys.json section ${JSON.stringify(section)} must be an object: ${file}\nNo files were removed.`);
-      }
-    }
-    keys = { file, data, hash: sha256(text) };
-  }
-  const next = keys ? structuredClone(keys.data) : null;
-  const removed = [];
-  const kept = [];
-  if (next) {
-    for (const binding of record.bindings) {
-      const entries = Object.prototype.hasOwnProperty.call(next, binding.section) ? next[binding.section] : null;
-      if (!entries || !Object.prototype.hasOwnProperty.call(entries, binding.key)) continue;
-      if (isDeepStrictEqual(entries[binding.key], binding.action)) {
-        delete entries[binding.key];
-        removed.push(binding);
-      } else {
-        kept.push(binding);
-      }
-    }
-    const touchedSections = new Set(removed.map((binding) => binding.section));
-    for (const section of touchedSections) {
-      if (!next[section] || Object.keys(next[section]).length > 0) continue;
-      const ownedInSection = record.bindings.filter((binding) => binding.section === section);
-      if (ownedInSection.every((binding) => binding.sectionExisted === false)) {
-        delete next[section];
-      }
-    }
-  }
-  const writeKeys = Boolean(keys && removed.length > 0);
-  return {
-    appHome,
-    record,
-    keys,
-    writeKeys,
-    text: writeKeys ? `${JSON.stringify(next, null, 2)}\n` : null,
-    removed,
-    kept,
-  };
-}
-
-async function removeKeys(plan) {
-  if (!plan) return;
-  if (plan.writeKeys) {
-    await assertNoSymlinkComponents(plan.appHome, plan.keys.file);
-    const current = await lstatOrNull(plan.keys.file);
-    if (!current || current.isSymbolicLink() || !current.isFile()) {
-      throw new Error(`keys.json changed during uninstall: ${plan.keys.file}; no keys removed.`);
-    }
-    if (sha256(await fs.readFile(plan.keys.file)) !== plan.keys.hash) {
-      throw new Error(`keys.json changed during uninstall: ${plan.keys.file}; no keys removed.`);
-    }
-    await writeFileAtomic(plan.keys.file, plan.text, 0o644);
-  }
-  await removeKeysRecord(plan.appHome);
-  if (plan.removed.length > 0) {
-    console.log(`Removed ${plan.removed.length} unchanged installer-added key binding(s).`);
-  }
-  if (plan.kept.length > 0) {
-    console.warn(`Kept ${plan.kept.length} modified installer-added key binding(s).`);
-  }
-}
-
 async function main() {
   let options;
   try {
@@ -292,11 +199,9 @@ async function main() {
       // Validate ownership, manifests and target types before deleting anything.
       const plan = appHome ? await prepareUninstall(appHome) : null;
       const toolbar = await prepareToolbarRemoval(appHome);
-      const keys = await prepareKeyRemoval(appHome);
       await removeToolbar(toolbar);
-      await removeKeys(keys);
       if (plan) await applyUninstall(plan);
-      if (!plan && !toolbar && !keys) {
+      if (!plan && !toolbar) {
         console.log("Insights is not installed by this package; nothing to remove.");
       }
     });

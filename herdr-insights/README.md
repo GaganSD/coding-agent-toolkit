@@ -23,7 +23,9 @@ cd coding-agent-toolkit
 npm run install:local --prefix herdr-insights
 ```
 
-The installer copies the mod and adds a suggested key shortcut only if that key is not already in use; it never replaces your existing bindings. Open **Insights** from the command palette (search "Insights") or add `-- --open` to open a tab after install. Layouts, existing keys, tabs, terminals and usage data are unchanged.
+The installer copies the mod and leaves layouts, keys, tabs, terminals and usage data untouched. Open **Insights** from the command palette (search "Insights") or add `-- --open` to open a tab after install.
+
+The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
 
 For an optional **Insights** button beside the native tabs, add `-- --toolbar`:
 

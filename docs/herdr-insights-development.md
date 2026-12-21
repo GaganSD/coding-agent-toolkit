@@ -67,10 +67,11 @@ mod. Do not ship layouts, developer tests/fixtures, or smoke-test tooling in tha
 folder. One native mod serves both views: `props.mode: "toolbar"` renders the
 button, and ordinary panes render the dashboard. The mod's palette entry opens
 Insights through `tab.new` because Herdr mod commands need a shown listening copy.
-The installer preflights the mod tree, adds missing suggested key bindings without
-replacing existing keys, checks a temporary buffered copy before replacing live
-files, generates the dashboard's local Node path, and records ownership in
-`install-manifest.json`. Install/uninstall share an exclusive lock; interrupted
+The installer preflights the mod tree, leaves `keys.json` untouched (the shipped
+`keys.json` is a suggestion to merge per Herdr `AGENTS.md`), checks a temporary
+buffered copy before replacing live files, generates the dashboard's local Node
+path, and records ownership in `install-manifest.json`. Install/uninstall share an
+exclusive lock; interrupted
 operations require confirming the process stopped before removing it.
 By default the installer leaves layouts untouched. The optional `--toolbar` path
 creates a personal layout clone wrapping Herdr's original `tabs` block; no

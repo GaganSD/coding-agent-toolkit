@@ -72,11 +72,8 @@ test("the standalone distribution installs the dashboard without touching layout
   assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
   assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
   assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
-  const keys = await readJson(path.join(appHome, "keys.json"));
-  assert.deepEqual(keys.global["ctrl-shift-i"], {
-    command: "tab.new",
-    args: { name: "Insights", mod: "insights" },
-  });
+  assert.equal(await exists(path.join(appHome, "keys.json")), false,
+    "default installation leaves the person's keys.json untouched");
   assert.ok(!log.some((entry) => entry.args[0] === "do" || entry.args[0] === "status"),
     "default installation never changes layouts or tabs");
 });

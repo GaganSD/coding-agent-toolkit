@@ -14,13 +14,17 @@ npm run install:local --prefix herdr-insights
 
 The installer checks `mods/insights` before copying it to the app home, which
 defaults to `$HERDR_APP_HOME` or `~/.config/herdr-app`. By default it installs
-only the mod, leaves layouts untouched, and adds the suggested key binding from
-`keys.json` only when that key is not already used anywhere in your `keys.json`.
-It never replaces an existing key binding. Open Insights from the command
-palette (search **Insights**); the palette entry opens an Insights tab.
+only the mod and leaves layouts and `keys.json` untouched. It never writes or
+replaces the person's key bindings. Open Insights from the command palette
+(search **Insights**); the palette entry opens an Insights tab.
 
-Reinstall updates owned files without rewriting layouts. Existing layouts,
-shipped tabs, existing keys, and usage data are preserved.
+The shipped `keys.json` beside the mod is only a suggestion. The person or their
+agent may merge its sections and keys into their own `keys.json` following
+Herdr `AGENTS.md` ("Layouts and mods other people made", step 4), asking before
+replacing a key already in use.
+
+Reinstall updates owned files without rewriting layouts or keys. Existing
+layouts, shipped tabs, existing keys, and usage data are preserved.
 
 To also add the optional **Insights** button beside the tab bar (Herdr's `tabs`
 or a personal clone), opt in with `--toolbar`:
@@ -40,8 +44,7 @@ missing, the installer reports the stale record and clears it by default; with
 `--toolbar` it replaces the record with a fresh toolbar clone. No user layouts
 or click state are deleted. Uninstall removes an unchanged toolbar clone the
 installer added and switches back to the original layout; edited clones block
-removal and are preserved. Uninstall also removes only the unchanged key
-bindings the installer added, keeping pre-existing bindings and user edits.
+removal and are preserved. Uninstall leaves `keys.json` untouched.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
 Do not run native smoke tests or open the dashboard during installation. Open
