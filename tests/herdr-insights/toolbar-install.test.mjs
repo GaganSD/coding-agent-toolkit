@@ -56,6 +56,11 @@ function staleRecord(layout = "main-insights", source = "main") {
   }) + "\n";
 }
 
+function appFilesWithoutLayouts() {
+  const { "layouts/main.json": _layout, ...files } = APP_FILES;
+  return files;
+}
+
 test("the standalone distribution installs the dashboard without touching layouts or toolbar by default", async (t) => {
   const root = await temporaryRoot(t);
   const distribution = path.join(root, "herdr-insights");
@@ -265,27 +270,60 @@ test("toolbar ownership records reject traversal and do not overwrite personal f
   assertFailure(runUninstall({ appHome, fake }));
 });
 
-test("default install reports and clears a stale toolbar record without deleting layouts or state", async (t) => {
+test("default install mentions and preserves a toolbar record without inspecting layouts or state", async (t) => {
   const root = await temporaryRoot(t);
   const sourceRoot = await createSource(root);
   const appHome = path.join(root, "app");
   const userState = '{"main-insights":"keep"}\n';
+  const record = staleRecord();
   await writeTree(appHome, {
     ...APP_FILES,
     "layouts/user.json": '{"id":"user"}\n',
     "layouts/.state/main-insights.json": userState,
-    "data/insights/toolbar-install.json": staleRecord(),
+    "data/insights/toolbar-install.json": record,
   });
   const fake = await createFakeRunner(root);
   const result = runInstall({ appHome, fake, sourceRoot });
   assertSuccess(result);
-  assert.match(result.stderr, /Stale toolbar record.*main-insights.*missing/i);
-  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  assert.match(result.stdout, /Kept existing toolbar record.*main-insights/i);
+  assert.equal(await fs.readFile(path.join(appHome, "data/insights/toolbar-install.json"), "utf8"), record);
   assert.equal(await exists(path.join(appHome, "layouts/main-insights.json")), false);
   assert.equal(await fs.readFile(path.join(appHome, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
   assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights.json"), "utf8"), userState);
   assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
   assert.ok(!(await readLog(fake)).some((entry) => entry.args[0] === "do"));
+});
+
+test("default install succeeds when layouts is a symlink, with and without a toolbar record", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const fake = await createFakeRunner(root);
+  for (const withRecord of [false, true]) {
+    const appHome = path.join(root, withRecord ? "app-stale" : "app-clean");
+    const dotfiles = path.join(root, withRecord ? "dotfiles-stale" : "dotfiles-clean");
+    await writeTree(dotfiles, {
+      "layouts/main.json": TOOLBAR_LAYOUT,
+      "layouts/user.json": '{"id":"user"}\n',
+    });
+    await writeTree(appHome, appFilesWithoutLayouts());
+    await fs.symlink(path.join(dotfiles, "layouts"), path.join(appHome, "layouts"));
+    const record = staleRecord();
+    if (withRecord) {
+      await writeTree(appHome, { "data/insights/toolbar-install.json": record });
+    }
+    const result = runInstall({ appHome, fake, sourceRoot });
+    assertSuccess(result);
+    assert.equal((await fs.lstat(path.join(appHome, "layouts"))).isSymbolicLink(), true);
+    assert.equal(await fs.readFile(path.join(dotfiles, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+    assert.equal(await fs.readFile(path.join(dotfiles, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
+    assert.equal(await exists(path.join(dotfiles, "layouts/main-insights.json")), false);
+    if (withRecord) {
+      assert.match(result.stdout, /Kept existing toolbar record.*main-insights/i);
+      assert.equal(await fs.readFile(path.join(appHome, "data/insights/toolbar-install.json"), "utf8"), record);
+    } else {
+      assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+    }
+  }
 });
 
 test("--toolbar repairs a stale record and preserves existing layouts and click state", async (t) => {
@@ -365,4 +403,35 @@ test("uninstall clears a stale toolbar record without touching layouts or state"
   assert.equal(await fs.readFile(path.join(appHome, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
   assert.equal(await fs.readFile(path.join(appHome, "layouts/.state/main-insights.json"), "utf8"), userState);
   assert.ok(!(await readLog(fake)).some((entry) => entry.args[0] === "do"));
+});
+
+test("uninstall succeeds when layouts is a symlink, with and without a stale toolbar record", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const fake = await createFakeRunner(root);
+  for (const withRecord of [false, true]) {
+    const appHome = path.join(root, withRecord ? "uninstall-stale" : "uninstall-clean");
+    const dotfiles = path.join(root, withRecord ? "dotfiles-uninstall-stale" : "dotfiles-uninstall-clean");
+    await writeTree(dotfiles, {
+      "layouts/main.json": TOOLBAR_LAYOUT,
+      "layouts/user.json": '{"id":"user"}\n',
+    });
+    await writeTree(appHome, appFilesWithoutLayouts());
+    await fs.symlink(path.join(dotfiles, "layouts"), path.join(appHome, "layouts"));
+    assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+    if (withRecord) {
+      await writeTree(appHome, { "data/insights/toolbar-install.json": staleRecord() });
+    }
+    const result = runUninstall({ appHome, fake });
+    assertSuccess(result);
+    assert.equal((await fs.lstat(path.join(appHome, "layouts"))).isSymbolicLink(), true);
+    assert.equal(await fs.readFile(path.join(dotfiles, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+    assert.equal(await fs.readFile(path.join(dotfiles, "layouts/user.json"), "utf8"), '{"id":"user"}\n');
+    assert.equal(await exists(path.join(dotfiles, "layouts/main-insights.json")), false);
+    assert.equal(await exists(path.join(appHome, "mods/insights")), false);
+    if (withRecord) {
+      assert.match(result.stderr, /Stale toolbar record.*main-insights.*missing/i);
+    }
+    assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  }
 });

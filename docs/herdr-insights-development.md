@@ -74,10 +74,12 @@ buffered copy before replacing live files, generates the dashboard's local Node
 path, and records ownership in `install-manifest.json`. Install/uninstall share an
 exclusive lock; interrupted
 operations require confirming the process stopped before removing it.
-By default the installer leaves layouts untouched. The optional `--toolbar` path
-creates a personal layout clone wrapping Herdr's original `tabs` block; no
-built-in mod source is cloned, patched, or vendored. Stale toolbar records whose
-layout file is missing are reported and cleared without deleting layouts or state.
+By default the installer leaves layouts untouched and never reads or stats them,
+even when `layouts/` is a symlink; existing toolbar records are mentioned but
+left alone. The optional `--toolbar` path creates a personal layout clone
+wrapping Herdr's original `tabs` block; no built-in mod source is cloned,
+patched, or vendored. Stale toolbar records whose layout file is missing are
+replaced by `--toolbar`; uninstall clears them without touching layouts.
 See [INSTALL.md](../herdr-insights/INSTALL.md) for the clone, click-state, and
 ownership rules. A clone does not inherit future structural changes to its
 source layout. A normal install has one `install-manifest.json` and the dashboard

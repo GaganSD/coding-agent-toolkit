@@ -42,12 +42,15 @@ window buttons stay last. Reinstall keeps an existing toolbar clone. To move a
 button placed by an older version: uninstall, select the layout you want the
 button in, and install again with `--toolbar`.
 
-If `data/insights/toolbar-install.json` points at a toolbar layout whose file is
-missing, the installer reports the stale record and clears it by default; with
-`--toolbar` it replaces the record with a fresh toolbar clone. No user layouts
-or click state are deleted. Uninstall removes an unchanged toolbar clone the
-installer added and switches back to the original layout; edited clones block
-removal and are preserved. Uninstall leaves `keys.json` untouched.
+By default the installer never reads or stats anything under `layouts/`, even
+when it is a symlink to a dotfiles folder. An existing
+`data/insights/toolbar-install.json` is mentioned but left untouched. With
+`--toolbar`, a stale record whose toolbar layout file is missing is replaced
+with a fresh toolbar clone; no user layouts or click state are deleted.
+Uninstall leaves layouts alone when there is no toolbar record, and clears a
+stale record without touching layouts; removing an unchanged owned toolbar
+clone still refuses symlinked layout paths. Edited clones block removal and are
+preserved. Uninstall leaves `keys.json` untouched.
 
 Success requires one `herdr-app check passed` message **and exit code 0**.
 Do not run native smoke tests or open the dashboard during installation. Open

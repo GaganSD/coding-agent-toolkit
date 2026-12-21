@@ -29,9 +29,8 @@ import {
 
 import {
   applyToolbar,
-  clearStaleToolbarRecord,
-  prepareStaleToolbarCleanup,
   prepareToolbar,
+  reportExistingToolbarRecord,
 } from "./toolbar.mjs";
 
 function usage() {
@@ -348,16 +347,14 @@ async function main() {
     await withInstallerLock(appHome, async () => {
       // Preflight every target before changing the live mod.
       let plan = await prepareInstall(appHome, source, options.force);
-      const toolbar = options.toolbar
-        ? await prepareToolbar(appHome)
-        : await prepareStaleToolbarCleanup(appHome);
+      const toolbar = options.toolbar ? await prepareToolbar(appHome) : null;
+      if (!options.toolbar) await reportExistingToolbarRecord(appHome);
       await checkInstallSource(source);
       // Native checks yield to the running app. Refuse edits/collisions made
       // during validation before replacing any live files.
       plan = await prepareInstall(appHome, plan.source, options.force);
       await applyInstall(plan);
       if (options.toolbar) await applyToolbar(toolbar);
-      else await clearStaleToolbarRecord(toolbar);
       // Default installation never opens a tab.
       if (options.open) {
         const opened = await runHerdr(["do", "tab.new", '{"name":"Insights","mod":"insights"}'], {

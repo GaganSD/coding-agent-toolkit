@@ -124,9 +124,11 @@ lists stay eager.
 
 `scripts/toolbar.mjs` integrates through layout composition, not source patching,
 and only runs when installation is given `--toolbar`. Without it the installer
-does not touch layouts or clone or switch them. A stale `toolbar-install.json`
-whose owned layout file is missing is reported and cleared without deleting any
-layout or click state; with `--toolbar` a fresh clone replaces the record.
+must not read or stat anything under `layouts/`, even a symlinked dotfiles
+folder, and leaves any `toolbar-install.json` untouched while mentioning it in
+output (reading only that record). With `--toolbar`, a stale record whose owned
+layout file is missing is replaced by a fresh clone without deleting any layout
+or click state.
 Use `layout.clone {name: current, as: current + "-insights"}` to preserve Herdr's
 appearance/click state. Before cloning, reject symlinked source state or `.state`
 parents; choose a numeric suffix if either the destination layout or its state
@@ -144,8 +146,9 @@ Reinstall must not rewrite this layout or switch the user's selected layout.
 Uninstall validates the original layout and confirms it actually became selected
 before deleting an active, unchanged owned clone. Locally edited clones, missing
 originals, or unsuccessful switching block removal before deleting any files.
-A stale record whose owned toolbar layout file is missing is cleared on uninstall
-without deleting layouts or click state.
+Uninstall with no toolbar record does not touch layouts; a stale record whose
+owned toolbar layout file is missing is cleared without deleting layouts or
+click state, while removing an owned toolbar still refuses symlinked layouts.
 `main.js` default-exports a gpui-kit `View`; use gpui-base flex/controls, `theme()`
 semantic colors, `on_size_change`, and fresh callback contexts. Do not retain `cx`.
 Cancel tasks/timers/watches and release native editor/input state on close. Use native
