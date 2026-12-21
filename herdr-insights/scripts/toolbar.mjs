@@ -105,25 +105,12 @@ async function removeRecordFile(appHome) {
   return true;
 }
 
-export async function prepareStaleToolbarCleanup(appHome) {
+export async function reportExistingToolbarRecord(appHome) {
   if (!appHome) return null;
   const record = await readRecord(appHome);
   if (!record) return null;
-  const file = layoutFile(appHome, record.layout);
-  if (await readRegular(appHome, file) !== null) return null;
-  return { appHome, record, file, stale: true };
-}
-
-export async function clearStaleToolbarRecord(plan) {
-  if (!plan) return;
-  const { appHome, record, file } = plan;
-  const current = await readRecord(appHome);
-  if (!current || current.layout !== record.layout || current.source !== record.source || current.hash !== record.hash) {
-    return;
-  }
-  if (await readRegular(appHome, file) !== null) return;
-  await removeRecordFile(appHome);
-  console.warn(staleToolbarRecordMessage(record, file, `cleared ${RECORD}`));
+  console.log(`Kept existing toolbar record for layout ${record.layout}; default install leaves layouts and toolbar records untouched.`);
+  return record;
 }
 
 export async function prepareToolbar(appHome) {
@@ -231,6 +218,9 @@ export async function prepareToolbarRemoval(appHome) {
   const record = await readRecord(appHome);
   if (!record) return null;
   const file = layoutFile(appHome, record.layout);
+  if (await lstatOrNull(file) === null) {
+    return { appHome, record, file, stale: true };
+  }
   const text = await readRegular(appHome, file);
   if (text === null) {
     return { appHome, record, file, stale: true };
@@ -256,7 +246,7 @@ export async function removeToolbar(plan) {
     if (!currentRecord || currentRecord.layout !== record.layout || currentRecord.source !== record.source || currentRecord.hash !== record.hash) {
       return;
     }
-    if (await readRegular(appHome, file) !== null) {
+    if (await lstatOrNull(file) !== null) {
       throw new Error(`Toolbar layout appeared during uninstall: ${file}; no files removed.`);
     }
     await removeRecordFile(appHome);

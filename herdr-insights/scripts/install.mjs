@@ -29,9 +29,8 @@ import {
 
 import {
   applyToolbar,
-  clearStaleToolbarRecord,
-  prepareStaleToolbarCleanup,
   prepareToolbar,
+  reportExistingToolbarRecord,
 } from "./toolbar.mjs";
 
 function usage() {
@@ -52,7 +51,8 @@ Options:
 By default the installer copies mods/insights and leaves layouts and keys
 untouched. The shipped keys.json is only a suggestion to merge into the
 person's keys.json following Herdr's AGENTS.md. Open Insights from the command
-palette (search "Insights"). With --toolbar the installer also creates or keeps
+palette (search "Insights"), which toggles the remembered window; "Insights in a
+tab" opens a tab. With --toolbar the installer also creates or keeps
 a personal layout with an Insights button beside the original tabs mod. It
 never edits shipped layouts/mods, keys, terminals, or insights.json. It
 generates mods/insights/runtime.json with the absolute Node executable used for
@@ -347,16 +347,14 @@ async function main() {
     await withInstallerLock(appHome, async () => {
       // Preflight every target before changing the live mod.
       let plan = await prepareInstall(appHome, source, options.force);
-      const toolbar = options.toolbar
-        ? await prepareToolbar(appHome)
-        : await prepareStaleToolbarCleanup(appHome);
+      const toolbar = options.toolbar ? await prepareToolbar(appHome) : null;
+      if (!options.toolbar) await reportExistingToolbarRecord(appHome);
       await checkInstallSource(source);
       // Native checks yield to the running app. Refuse edits/collisions made
       // during validation before replacing any live files.
       plan = await prepareInstall(appHome, plan.source, options.force);
       await applyInstall(plan);
       if (options.toolbar) await applyToolbar(toolbar);
-      else await clearStaleToolbarRecord(toolbar);
       // Default installation never opens a tab.
       if (options.open) {
         const opened = await runHerdr(["do", "tab.new", '{"name":"Insights","mod":"insights"}'], {

@@ -96,6 +96,33 @@ export async function inspectDistribution(packageRoot) {
     if (mod.title !== "Insights" || mod.place !== "none") {
       errors.push('mod.json must use title "Insights" and place "none"');
     }
+    if (mod.focusable !== undefined && typeof mod.focusable !== "boolean") {
+      errors.push("mod.json focusable must be a boolean");
+    }
+    if (mod.overlay !== undefined) {
+      const overlay = mod.overlay;
+      if (!isPlainObject(overlay)) {
+        errors.push("mod.json overlay must be an object");
+      } else {
+        if (overlay.kind !== undefined && !["dialog", "popup", "window"].includes(overlay.kind)) {
+          errors.push("mod.json overlay kind must be dialog, popup or window");
+        }
+        for (const field of ["width", "height"]) {
+          if (overlay[field] !== undefined && (typeof overlay[field] !== "number" || !Number.isFinite(overlay[field]) || overlay[field] <= 0)) {
+            errors.push(`mod.json overlay ${field} must be a positive number`);
+          }
+        }
+        if (overlay.key !== undefined && (typeof overlay.key !== "string" || overlay.key.length === 0)) {
+          errors.push("mod.json overlay key must be a non-empty string");
+        }
+        if (overlay.keep !== undefined && typeof overlay.keep !== "boolean") {
+          errors.push("mod.json overlay keep must be a boolean");
+        }
+        if (overlay.keep === true && (typeof overlay.key !== "string" || overlay.key.length === 0)) {
+          errors.push("mod.json overlay keep requires key");
+        }
+      }
+    }
     if (mod.palette !== undefined) {
       if (!Array.isArray(mod.palette) || mod.palette.length === 0) {
         errors.push("mod.json palette must be a non-empty array");
@@ -104,6 +131,8 @@ export async function inspectDistribution(packageRoot) {
           if (!isPlainObject(entry) || typeof entry.title !== "string" || entry.title.length === 0 ||
               typeof entry.command !== "string" || entry.command.length === 0) {
             errors.push("mod.json palette entries need a title and command");
+          } else if (entry.args !== undefined && !isPlainObject(entry.args)) {
+            errors.push("mod.json palette entry args must be an object");
           }
         }
       }

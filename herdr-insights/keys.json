@@ -1,10 +1,9 @@
 {
   "global": {
     "ctrl-shift-i": {
-      "command": "tab.new",
+      "command": "mod.open",
       "args": {
-        "name": "Insights",
-        "mod": "insights"
+        "name": "insights"
       }
     }
   }

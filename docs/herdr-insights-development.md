@@ -65,18 +65,21 @@ Keep `herdr-insights/` self-contained, with `RECIPE.md`, `INSTALL.md`, `README.m
 `preview.png`, `mods/insights/`, and its optional suggested `keys.json` beside the
 mod. Do not ship layouts, developer tests/fixtures, or smoke-test tooling in that
 folder. One native mod serves both views: `props.mode: "toolbar"` renders the
-button, and ordinary panes render the dashboard. The mod's palette entry opens
-Insights through `tab.new` because Herdr mod commands need a shown listening copy.
+button, and ordinary panes render the dashboard. Its default palette entry and
+toolbar button toggle the remembered window with `mod.open`, while a second
+palette entry keeps the `tab.new` tab workflow.
 The installer preflights the mod tree, leaves `keys.json` untouched (the shipped
 `keys.json` is a suggestion to merge per Herdr `AGENTS.md`), checks a temporary
 buffered copy before replacing live files, generates the dashboard's local Node
 path, and records ownership in `install-manifest.json`. Install/uninstall share an
 exclusive lock; interrupted
 operations require confirming the process stopped before removing it.
-By default the installer leaves layouts untouched. The optional `--toolbar` path
-creates a personal layout clone wrapping Herdr's original `tabs` block; no
-built-in mod source is cloned, patched, or vendored. Stale toolbar records whose
-layout file is missing are reported and cleared without deleting layouts or state.
+By default the installer leaves layouts untouched and never reads or stats them,
+even when `layouts/` is a symlink; existing toolbar records are mentioned but
+left alone. The optional `--toolbar` path creates a personal layout clone
+wrapping Herdr's original `tabs` block; no built-in mod source is cloned,
+patched, or vendored. Stale toolbar records whose layout file is missing are
+replaced by `--toolbar`; uninstall clears them without touching layouts.
 See [INSTALL.md](../herdr-insights/INSTALL.md) for the clone, click-state, and
 ownership rules. A clone does not inherit future structural changes to its
 source layout. A normal install has one `install-manifest.json` and the dashboard
