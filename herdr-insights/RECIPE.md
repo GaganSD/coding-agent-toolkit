@@ -66,9 +66,12 @@ the header area stays draggable while controls, inputs, the editor and scroll
 areas stop drag-starting presses. Window size comes from `mod.json` (1000x720),
 and the existing `on_size_change` responsive layout still applies.
 
-**How it behaves:** Refresh incrementally on opening and every configured
-30–3600 seconds (default 60); prevent overlapping scans. No-op scans do not rewrite
-the store. Filters scope only the model chart and leaderboard, not lifetime
+**How it behaves:** Refresh incrementally on opening, on the configured
+30–3600 second interval (default 60), and when local transcript roots change
+(debounced into one extra refresh); pause timers, watch debounces and automatic
+scan continuations while the window is hidden, then refresh once when it becomes
+visible again; prevent overlapping scans. Never watch Insights' own data
+directory. No-op scans do not rewrite the store. Filters scope only the model chart and leaderboard, not lifetime
 metrics or heatmap. Menus cap choices at 250 while retaining selected values.
 Week, month, and current-year periods are calendar-to-date; past years are full.
 Compare with the same calendar portion of the previous period, clamping month
@@ -145,7 +148,7 @@ A stale record whose owned toolbar layout file is missing is cleared on uninstal
 without deleting layouts or click state.
 `main.js` default-exports a gpui-kit `View`; use gpui-base flex/controls, `theme()`
 semantic colors, `on_size_change`, and fresh callback contexts. Do not retain `cx`.
-Cancel tasks/timers and release native editor/input state on close. Use native
+Cancel tasks/timers/watches and release native editor/input state on close. Use native
 animations, never redraw timers. No DOM, web view, shell interpolation, or network.
 `ui.js` centralizes surfaces, typography, spacing, and controls; bundle provider/model
 SVGs in `logos/`. Some logos carry brand colors, so do not assume they are
