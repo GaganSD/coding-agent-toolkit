@@ -25,7 +25,7 @@ npm run install:local --prefix herdr-insights
 
 The installer copies the mod and leaves layouts, keys, tabs, terminals and usage data untouched. Open **Insights** from the command palette (search "Insights") to open a dashboard tab, or pick **Insights in a window** to open it in a floating window. `-- --open` opens a tab after install.
 
-The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut that opens or focuses an Insights tab. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
+The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut that opens a new Insights tab. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
 
 For an optional **Insights** button beside the native tabs, add `-- --toolbar`:
 

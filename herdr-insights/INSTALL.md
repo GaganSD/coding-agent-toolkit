@@ -21,7 +21,7 @@ the optional floating window (it remembers its position but does not reopen on
 the next Herdr start).
 
 The shipped `keys.json` beside the mod is only a suggestion (`ctrl-shift-i`
-opens or focuses an Insights tab). The person or their agent may
+opens a new Insights tab). The person or their agent may
 merge its sections and keys into their own `keys.json` following Herdr `AGENTS.md`
 ("Layouts and mods other people made", step 4), asking before replacing a key
 already in use.
