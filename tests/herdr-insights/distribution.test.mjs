@@ -103,6 +103,7 @@ test("distribution inspection validates mod.json focusable and window overlay fi
     [{ kind: "window", height: "tall" }, /overlay height must be a positive number/],
     [{ kind: "window", key: "" }, /overlay key must be a non-empty string/],
     [{ kind: "window", keep: "yes" }, /overlay keep must be a boolean/],
+    [{ kind: "window", keep: true }, /overlay keep requires key/],
   ]) {
     await writeFile(modFile, `${JSON.stringify({ ...valid, overlay })}\n`);
     assert.match((await inspectDistribution(root)).errors.join("\n"), reason);

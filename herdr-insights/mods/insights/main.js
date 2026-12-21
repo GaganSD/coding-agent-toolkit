@@ -60,6 +60,7 @@ const DAY_LABEL_WIDTH = 30;
 const LEADERBOARD_ROW_HEIGHT = 42;
 const LEADERBOARD_MAX_VISIBLE_ROWS = 6;
 const FILTER_OPTION_ROW_HEIGHT = 30;
+const FILTER_DETAIL_ROW_HEIGHT = 40;
 const FILTER_OPTION_MAX_VISIBLE_ROWS = 10;
 const STATUS_SOURCE_ROW_HEIGHT = 36;
 const STATUS_SOURCE_MAX_VISIBLE_ROWS = 5;
@@ -540,15 +541,38 @@ export default class Insights extends View {
   init(_props, cx) {
     this.toolbarMode = props()?.mode === "toolbar";
     this.closed = false;
-    // The toolbar is a button, not a dashboard copy: no runtime read, collector,
-    // command loop, timer or editor state belongs to it.
-    if (this.toolbarMode) return;
-
-    this.overlay = props()?.overlay ?? null;
-    this.windowMode = Boolean(this.overlay);
     this.handle = cx.focus_handle();
     this.focusedText = new Set();
     this.textFocused = false;
+    this.commandTask = null;
+    // The toolbar is a button, not a dashboard copy: no runtime read, collector,
+    // timer or editor state belongs to it. It still consumes focus commands for
+    // keyboard navigation.
+    if (this.toolbarMode) {
+      if (typeof herdr.checking === "function" && herdr.checking()) return;
+      this.commandTask = cx.spawn(async (commandCx) => {
+        for (;;) {
+          let command;
+          try {
+            command = await nextCommand();
+          } catch {
+            break;
+          }
+          const name = String(command).replace(/^insights\./, "");
+          if (name === "focus") {
+            this.handle?.focus();
+            commandCx.notify();
+          }
+        }
+      });
+      return;
+    }
+
+    this.overlay = props()?.overlay ?? null;
+    this.windowMode = Boolean(this.overlay);
+    this.filterHandles = new Map(["machine", "source", "provider", "model", "project"]
+      .map((field) => [field, cx.focus_handle()]));
+    this.openOptionIndex = 0;
     if (this.windowMode) this.handle.focus();
     this.snapshot = null;
     this.loading = false;
@@ -642,10 +666,8 @@ export default class Insights extends View {
           commandCx.notify();
         } else if (name === "refresh") this.refreshAll(commandCx);
         else if (name === "settings") this.openSettings(commandCx);
-        else if (name === "dashboard") {
-          this.showSettings = false;
-          commandCx.notify();
-        } else if (name.startsWith("period.")) {
+        else if (name === "dashboard") this.leaveSettings(commandCx);
+        else if (name.startsWith("period.")) {
           this.setPeriod(name.slice("period.".length), commandCx);
           commandCx.notify();
         } else if (name === "year.prev" || name === "year.next") {
@@ -669,6 +691,8 @@ export default class Insights extends View {
 
   close() {
     this.closed = true;
+    try { this.commandTask?.cancel(); } catch { /* already gone */ }
+    this.commandTask = null;
     if (this.toolbarMode) return;
     this.cancelDashboardWork();
     this.activityGeneration = (this.activityGeneration ?? 0) + 1;
@@ -691,7 +715,6 @@ export default class Insights extends View {
     try { this.exportTask?.cancel(); } catch { /* already gone */ }
     this.exportTask = null;
     try { this.settingsTask?.cancel(); } catch { /* already gone */ }
-    try { this.commandTask?.cancel(); } catch { /* already gone */ }
     try { this.runtimeTask?.cancel(); } catch { /* already gone */ }
     try { this.refreshInput?.release(); } catch { /* already released */ }
     for (const state of this.sourceInputs.values()) {
@@ -1922,6 +1945,14 @@ export default class Insights extends View {
     cx.notify();
   }
 
+  leaveSettings(cx) {
+    this.focusedText = new Set();
+    this.textFocused = false;
+    this.showSettings = false;
+    this.handle?.focus?.();
+    cx?.notify?.();
+  }
+
   setPeriod(period, cx) {
     this.period = period;
     const today = todayKey();
@@ -1951,6 +1982,14 @@ export default class Insights extends View {
     if (this.textFocused || (this.focusedText?.size ?? 0) > 0) return;
     const key = String(event?.key ?? "");
     if (key === "escape") {
+      if (this.openFilter) {
+        this.openFilter = null;
+        this.openOptions = null;
+        this.handle?.focus?.();
+        cx?.stop_propagation?.();
+        cx?.notify?.();
+        return;
+      }
       const overlay = this.overlay ?? props()?.overlay;
       if (this.windowMode && overlay) {
         closeOverlay(overlay);
@@ -1979,7 +2018,8 @@ export default class Insights extends View {
     c.overlayWindow = this.windowMode;
     const width = this.width || 960;
     const padding = width < 620 ? G.md : width < 900 ? G.lg : G.xl;
-    const content = [this.header(c)];
+    const header = this.header(c);
+    const content = [header];
     if (this.error && this.snapshot) content.push(this.errorBanner(c));
     if (this.dashboardError && this.snapshot) content.push(this.dashboardErrorBanner(c));
     if (!this.snapshot) content.push(this.initialState(c));
@@ -2004,8 +2044,8 @@ export default class Insights extends View {
         .on_key_down((event, keyCx) => this.handleKey(event, keyCx))
         .on_size_change(onSizeChange)
         .child(h_flex().w_full().justify_center().px(padding).pt(padding).pb(G.sm)
-          .child(v_flex().w_full().max_w(1180).child(this.header(c))))
-        .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
+          .child(v_flex().w_full().max_w(1180).child(header)))
+        .child(v_flex().id("insights-body").flex_1().min_h(0).overflow_y_scrollbar()
           .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
           .child(h_flex().w_full().justify_center().px(padding).pb(padding)
             .child(v_flex().w_full().max_w(1180).gap(G.lg).children(body))));
@@ -2023,6 +2063,8 @@ export default class Insights extends View {
   toolbar() {
     const t = theme();
     return h_flex().size_full().pr(10).items_center()
+      .track_focus(this.handle)
+      .on_key_down((event, keyCx) => this.toolbarKey(event, keyCx))
       .bg(t.chrome).border_b(1).border_color(t.border)
       .child(h_flex().id("insights-open").h(26).px(8).gap(5).flex_none()
         .items_center().rounded(6).text_size(12).bg(t.chrome).text_color(t.muted)
@@ -2031,6 +2073,16 @@ export default class Insights extends View {
         .on_click(() => run("mod.open", { name: "insights" }))
         .child(svg("mods/insights/insights.svg").size(14))
         .child("Insights"));
+  }
+
+  toolbarKey(event, cx) {
+    const key = String(event?.key ?? "");
+    const modifiers = event?.modifiers ?? {};
+    if (modifiers.control || modifiers.platform || modifiers.alt || modifiers.function) return;
+    if (key === "enter" || key === " " || key === "space") {
+      run("mod.open", { name: "insights" });
+      cx?.stop_propagation?.();
+    }
   }
 
   header(c) {
@@ -2063,12 +2115,8 @@ export default class Insights extends View {
           "insights-settings",
           this.showSettings ? "Dashboard" : "Settings",
           (_event, clickCx) => {
-            if (this.showSettings) {
-              this.showSettings = false;
-              clickCx.notify();
-            } else {
-              this.openSettings(clickCx);
-            }
+            if (this.showSettings) this.leaveSettings(clickCx);
+            else this.openSettings(clickCx);
           },
           c,
           { variant: "outline" },
@@ -2182,8 +2230,7 @@ export default class Insights extends View {
     const menu = Popover.new(id).trigger(menuTrigger("ins-machine-trigger", "Machine", machineLabel(value), value !== "all", c))
       .open(this.openFilter === id)
       .on_open_change((open, changeCx) => {
-        this.openFilter = open ? id : null;
-        this.openOptions = open ? {
+        const nextOptions = open ? {
           truncated: false,
           options: [
             { value: "all", label: machineLabel("all") },
@@ -2195,6 +2242,13 @@ export default class Insights extends View {
             })),
           ],
         } : null;
+        this.openFilter = open ? id : null;
+        this.openOptions = nextOptions;
+        if (open) {
+          const active = nextOptions.options.findIndex((option) => option.value === value);
+          this.openOptionIndex = active >= 0 ? active : 0;
+          this.filterHandle("machine")?.focus?.();
+        }
         changeCx.notify();
       });
     if (this.openFilter === id && this.openOptions) {
@@ -2256,9 +2310,15 @@ export default class Insights extends View {
     const menu = Popover.new(id).trigger(trigger)
       .open(this.openFilter === id)
       .on_open_change((open, changeCx) => {
-        this.openFilter = open ? id : null;
         // Menu data is prepared in this event, never in the 50 ms render pass.
-        this.openOptions = open ? buildFacetOptions(field, facet, config) : null;
+        const nextOptions = open ? buildFacetOptions(field, facet, config) : null;
+        this.openFilter = open ? id : null;
+        this.openOptions = nextOptions;
+        if (open) {
+          const active = nextOptions.options.findIndex((option) => option.value === value);
+          this.openOptionIndex = active >= 0 ? active : 0;
+          this.filterHandle(field)?.focus?.();
+        }
         changeCx.notify();
       });
     // Closed menus build no option elements; only the trigger is rendered.
@@ -2268,20 +2328,62 @@ export default class Insights extends View {
     return menu;
   }
 
+  filterHandle(field) {
+    return this.filterHandles?.get(field) ?? this.handle ?? null;
+  }
+
   filterMenuContent(field, value, options, c, onPick) {
     const listId = `ins-${field}-filter-list`;
     const rowCount = options.options.length;
-    const listHeight = Math.min(rowCount, FILTER_OPTION_MAX_VISIBLE_ROWS) * FILTER_OPTION_ROW_HEIGHT;
+    const rowHeight = options.options.some((option) => Boolean(option.detail))
+      ? FILTER_DETAIL_ROW_HEIGHT : FILTER_OPTION_ROW_HEIGHT;
+    const listHeight = Math.min(rowCount, FILTER_OPTION_MAX_VISIBLE_ROWS) * rowHeight;
+    const optionKey = (option, index) => index === 0 && option?.value === "all"
+      ? "__all__" : `value:${String(option?.value ?? index)}`;
+    const activeIndex = Math.min(Math.max(0, Number(this.openOptionIndex) || 0), Math.max(0, rowCount - 1));
+    const activate = (index, clickCx) => {
+      const option = options.options[index];
+      if (!option) return;
+      this.openFilter = null;
+      this.openOptions = null;
+      this.openOptionIndex = 0;
+      onPick(option.value, clickCx);
+      this.handle?.focus?.();
+      clickCx?.notify?.();
+    };
+    const handleListKey = (event, keyCx) => {
+      if (!rowCount) return;
+      const key = String(event?.key ?? "");
+      if (key === "escape") {
+        this.openFilter = null;
+        this.openOptions = null;
+        this.handle?.focus?.();
+        keyCx?.stop_propagation?.();
+        keyCx?.notify?.();
+      } else if (key === "down" || key === "up") {
+        const current = Math.min(Math.max(0, Number(this.openOptionIndex) || 0), rowCount - 1);
+        const delta = key === "down" ? 1 : -1;
+        this.openOptionIndex = (current + delta + rowCount) % rowCount;
+        keyCx?.stop_propagation?.();
+        keyCx?.notify?.();
+      } else if (key === "enter" || key === " " || key === "space") {
+        const index = Math.min(Math.max(0, Number(this.openOptionIndex) || 0), rowCount - 1);
+        activate(index, keyCx);
+        keyCx?.stop_propagation?.();
+      }
+    };
     const optionRow = (option, index) => {
       const selected = option.value === value;
-      return v_flex().h(FILTER_OPTION_ROW_HEIGHT).pb(2).child(
+      const active = index === activeIndex;
+      return v_flex().h(rowHeight).pb(2).child(
         Button.new(`ins-${field}-option-${index}`)
-          .h(28).px(8).gap(G.sm).items_center().rounded(R.control)
+          .h(rowHeight - 2).px(8).gap(G.sm).items_center().rounded(R.control)
           .selected(selected)
           .set_position(index + 1, rowCount)
           .cursor_pointer()
           .when(selected, (el) => el.bg(c.selected))
-          .when(!selected, (el) => el.hover((style) => style.bg(c.subtle)))
+          .when(!selected && active, (el) => el.bg(c.subtle))
+          .when(!selected && !active, (el) => el.hover((style) => style.bg(c.subtle)))
           .focus((style) => style.bg(c.selected))
           .accessibility_label(option.label)
           .child(div().w(12).text_size(10).text_color(c.accent).child(selected ? "✓" : ""))
@@ -2293,25 +2395,25 @@ export default class Insights extends View {
     const list = v_virtual_list(
       listId,
       rowCount,
-      FILTER_OPTION_ROW_HEIGHT,
-      (index) => String(options.options[index]?.value ?? index),
+      rowHeight,
+      (index) => optionKey(options.options[index], index),
       (range) => options.options.slice(range.start, range.end)
         .map((option, offset) => optionRow(option, range.start + offset)),
     ).on_item_click((key, clickCx) => {
-      const option = options.options.find((item) => String(item.value) === key);
-      if (!option) return;
-      this.openFilter = null;
-      this.openOptions = null;
-      onPick(option.value, clickCx);
-      clickCx.notify();
+      const index = options.options.findIndex((option, optionIndex) => optionKey(option, optionIndex) === key);
+      if (index >= 0) activate(index, clickCx);
     });
+    const listFocus = this.filterHandle(field);
+    const listBody = v_flex().relative().w_full().h(listHeight)
+      .when(Boolean(listFocus), (el) => el.track_focus(listFocus))
+      .on_key_down((event, keyCx) => handleListKey(event, keyCx))
+      .child(list.size_full())
+      .when(rowCount > FILTER_OPTION_MAX_VISIBLE_ROWS, (el) => el.child(
+        Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0()));
     return v_flex().w(240).p(G.xs).gap(2).rounded(R.card)
       .bg(c.popover).border_1().border_color(c.border)
       .when(c.overlayWindow, (el) => el.on_mouse_down("left", (_event, cx) => cx.stop_propagation()))
-      .child(v_flex().relative().w_full().h(listHeight)
-        .child(list.size_full())
-        .when(rowCount > FILTER_OPTION_MAX_VISIBLE_ROWS, (el) => el.child(
-          Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0())))
+      .child(listBody)
       .when(options.truncated, (el) => el.child(div().p(G.sm).text_size(T.label).text_color(c.dim)
         .child(`Showing top ${MAX_FACET_OPTIONS} by tokens.`)));
   }

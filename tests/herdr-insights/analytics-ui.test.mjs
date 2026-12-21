@@ -369,6 +369,19 @@ function blankInstance() {
   instance.textFocused = false;
   instance.windowMode = false;
   instance.overlay = null;
+  instance.openOptionIndex = 0;
+  instance.handle = {
+    focused: false,
+    focus() { this.focused = true; },
+    is_focused() { return this.focused; },
+    release() { return true; },
+  };
+  instance.filterHandles = new Map(["machine", "source", "provider", "model", "project"].map((field) => [field, {
+    focused: false,
+    focus() { this.focused = true; },
+    is_focused() { return this.focused; },
+    release() { return true; },
+  }]));
   instance.presenterPath = () => "/app/mods/insights/presenter.mjs";
   instance.storePath = () => "/app/data/insights/insights.json";
   return instance;
@@ -548,7 +561,7 @@ test("check init keeps the initial loading view without side effects", async () 
   assert.doesNotThrow(() => instance.close());
 });
 
-test("toolbar init does not start dashboard work", async () => {
+test("toolbar init starts only its focus command loop, not dashboard work", async () => {
   const state = useHerdr();
   globalThis.__insightsTestHostCalls.inputStates = 0;
   globalThis.__insightsTestHostCalls.editorStates = 0;
@@ -562,7 +575,8 @@ test("toolbar init does not start dashboard work", async () => {
   assert.deepEqual(state.execCalls, []);
   assert.deepEqual(calls.timers, []);
   assert.deepEqual(calls.after, []);
-  assert.equal(calls.spawn, 0);
+  assert.equal(calls.spawn, 1, "only the lightweight focus command loop starts");
+  assert.equal(state.nextCommandResolvers.length, 1);
   assert.deepEqual(globalThis.__insightsTestHostCalls, { inputStates: 0, editorStates: 0 });
   assert.doesNotThrow(() => instance.close());
 });
@@ -613,6 +627,31 @@ test("toolbar opens and toggles the remembered Insights window", () => {
   ]);
 });
 
+test("toolbar consumes focus and opens Insights with Enter or Space", async () => {
+  const state = useHerdr();
+  state.props = { mode: "toolbar" };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  await flush();
+  const handle = calls.handles[0];
+  assert.equal(handle.focused, false);
+  state.nextCommandResolvers.shift()("focus");
+  await flush();
+  assert.equal(handle.focused, true);
+
+  const root = instance.render();
+  const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
+  assert.ok(root.calls.some(([name, args]) => name === "track_focus" && args[0] === handle));
+  keyHandler({ key: "enter", modifiers: {} }, fakeCx());
+  assert.deepEqual(state.commands, [["mod.open", { name: "insights" }]]);
+  assert.equal(state.windowOpen, true);
+  keyHandler({ key: " ", modifiers: {} }, fakeCx());
+  assert.equal(state.windowOpen, false);
+  assert.equal(state.commands.length, 2);
+  instance.close();
+});
+
 test("focus command focuses the dashboard's own key handle", async () => {
   const state = useHerdr();
   const { cx, calls } = liveCx();
@@ -620,12 +659,13 @@ test("focus command focuses the dashboard's own key handle", async () => {
   state.props = {};
   instance.init({}, cx);
   await flush();
-  assert.equal(calls.handles.length, 1);
-  assert.equal(calls.handles[0].focused, false);
+  assert.ok(calls.handles.length >= 1);
+  const handle = calls.handles[0];
+  assert.equal(handle.focused, false);
   assert.equal(state.nextCommandResolvers.length, 1);
   state.nextCommandResolvers.shift()("focus");
   await flush();
-  assert.equal(calls.handles[0].focused, true);
+  assert.equal(handle.focused, true);
   instance.close();
 });
 
@@ -669,6 +709,90 @@ test("keyboard shortcuts navigate and are ignored while a text field has focus",
   }
 });
 
+test("source input focus tracks editing and clears when its source is removed", () => {
+  const instance = blankInstance();
+  const first = { id: "first", adapter: "pi", enabled: true, roots: ["~/first"] };
+  const second = { id: "second", adapter: "codex", enabled: true, roots: ["~/second"] };
+  instance.ensureSourceInputs({ sources: [first, second] });
+  const firstState = instance.sourceInputs.get("first");
+  assert.ok(firstState);
+  firstState.focus();
+  assert.equal(instance.textFocused, true);
+  assert.ok(instance.focusedText.has(firstState));
+  firstState.blur();
+  assert.equal(instance.textFocused, false);
+  assert.equal(instance.focusedText.has(firstState), false);
+  firstState.focus();
+  assert.equal(instance.textFocused, true);
+  instance.ensureSourceInputs({ sources: [second] });
+  assert.equal(firstState.released, true);
+  assert.equal(instance.focusedText.has(firstState), false);
+  assert.equal(instance.textFocused, false);
+});
+
+test("Settings to Dashboard clears stale text focus through the button and command", async () => {
+  const instance = blankInstance();
+  instance.snapshot = savedSnapshot();
+  instance.configDraft = structuredClone(instance.snapshot.config);
+  instance.showSettings = true;
+  instance.ensureSettingsControls();
+  instance.refreshInput.focus();
+  assert.equal(instance.textFocused, true);
+  assert.equal(instance.focusedText.size, 1);
+  instance.handle.focused = false;
+  const root = instance.render(fakeCx());
+  const dashboard = findElement(root, (node) => node.calls?.some(
+    ([name, args]) => name === "accessibility_label" && args[0] === "Dashboard"));
+  assert.ok(dashboard);
+  dashboard.calls.find(([name]) => name === "on_click")[1][0]({}, fakeCx());
+  assert.equal(instance.showSettings, false);
+  assert.equal(instance.textFocused, false);
+  assert.equal(instance.focusedText.size, 0);
+  assert.equal(instance.handle.focused, true, "the Dashboard button returns focus to the view");
+
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const { cx, calls } = liveCx();
+  const live = new Insights();
+  live.init({}, cx);
+  await flush();
+  await flush();
+  live.openSettings(cx);
+  assert.ok(live.refreshInput);
+  live.refreshInput.focus();
+  assert.equal(live.textFocused, true);
+  state.nextCommandResolvers.shift()("dashboard");
+  await flush();
+  assert.equal(live.showSettings, false);
+  assert.equal(live.textFocused, false);
+  assert.equal(live.focusedText.size, 0);
+  assert.equal(calls.handles[0].focused, true, "the dashboard command returns focus to the view");
+  live.close();
+});
+
+test("Escape dismisses an open filter popover before closing the window", () => {
+  const state = useHerdr();
+  state.checking = true;
+  state.props = { overlay: "insights-window" };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  instance.openFilter = "ins-model-filter";
+  instance.openOptions = { truncated: false, options: [] };
+  const root = instance.render(cx);
+  const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
+  let stopped = false;
+  const keyCx = { notify() {}, stop_propagation() { stopped = true; } };
+  keyHandler({ key: "escape", modifiers: {} }, keyCx);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.openOptions, null);
+  assert.deepEqual(state.closedOverlays, [], "the first Escape only dismisses the popover");
+  assert.equal(stopped, true);
+  assert.equal(calls.handles[0].focused, true);
+  keyHandler({ key: "escape", modifiers: {} }, keyCx);
+  assert.deepEqual(state.closedOverlays, ["insights-window"]);
+  instance.close();
+});
+
 test("Escape and the close control close a window overlay and its controls stop drag", () => {
   const state = useHerdr();
   state.checking = true;
@@ -691,8 +815,9 @@ test("Escape and the close control close a window overlay and its controls stop 
   close.calls.find(([name]) => name === "on_click")[1][0]({}, fakeCx());
   assert.deepEqual(state.closedOverlays, ["insights-window", "insights-window"]);
 
-  assert.ok(findElement(root, (node) => node.calls?.some(([name]) => name === "overflow_y_scrollbar")
-    && node.calls?.some(([name]) => name === "on_mouse_down")), "the window's scroll area stops drag presses");
+  assert.ok(findElement(root, (node) => node.calls?.some(([name, args]) => name === "id" && args[0] === "insights-body")
+    && node.calls?.some(([name]) => name === "overflow_y_scrollbar")
+    && node.calls?.some(([name]) => name === "on_mouse_down")), "the window's scroll area has a stable id and stops drag presses");
   const refresh = findElement(root, (node) => node.calls?.some(
     ([name, args]) => name === "accessibility_label" && args[0] === "↻ Refresh"));
   assert.ok(refresh?.calls.some(([name]) => name === "on_mouse_down"), "window buttons stop drag presses");
@@ -1058,9 +1183,72 @@ test("long filter option breakdowns use v_virtual_list", () => {
   assert.equal(rows.length, 3);
   assert.ok(visibleText(rows).includes("model-1"));
   const click = list.calls.find(([name]) => name === "on_item_click")[1][0];
-  click("model-2", fakeCx());
+  click(list._virtualList.get_key(2), fakeCx());
   assert.deepEqual(picked, ["model-2"]);
   assert.equal(instance.openFilter, null);
+});
+
+test("filter options support keyboard activation with unique virtual keys", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const options = {
+    truncated: false,
+    options: [
+      { value: "all", label: "All models", meta: "2K" },
+      { value: "all", label: "Real all value", meta: "1K" },
+      { value: "model-1", label: "model-1", meta: "1K" },
+    ],
+  };
+  const picked = [];
+  const content = instance.filterMenuContent("model", "all", options, c, (value) => picked.push(value));
+  const list = virtualList(content, "ins-model-filter-list");
+  assert.ok(list);
+  assert.equal(list._virtualList.get_key(0), "__all__");
+  assert.equal(list._virtualList.get_key(1), "value:all");
+  assert.notEqual(list._virtualList.get_key(0), list._virtualList.get_key(1));
+  const body = findElement(content, (node) => node.calls?.some(([name]) => name === "track_focus")
+    && node.calls?.some(([name]) => name === "on_key_down"));
+  assert.ok(body, "the list container tracks focus and keyboard handling outside rows");
+  assert.ok(body.calls.some(([name, args]) => name === "track_focus" && args[0] === instance.filterHandles.get("model")));
+  const keyHandler = body.calls.find(([name]) => name === "on_key_down")[1][0];
+  const cx = fakeCx();
+  instance.openFilter = "ins-model-filter";
+  instance.openOptionIndex = 0;
+  keyHandler({ key: "down", modifiers: {} }, cx);
+  assert.equal(instance.openOptionIndex, 1);
+  keyHandler({ key: "up", modifiers: {} }, cx);
+  assert.equal(instance.openOptionIndex, 0);
+  keyHandler({ key: "down", modifiers: {} }, cx);
+  keyHandler({ key: "enter", modifiers: {} }, cx);
+  assert.deepEqual(picked, ["all"]);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.handle.focused, true, "activation returns focus to the view handle");
+  instance.openFilter = "ins-model-filter";
+  instance.openOptionIndex = 2;
+  keyHandler({ key: " ", modifiers: {} }, cx);
+  assert.deepEqual(picked, ["all", "model-1"]);
+  instance.openOptionIndex = 2;
+  list.calls.find(([name]) => name === "on_item_click")[1][0](list._virtualList.get_key(2), cx);
+  assert.deepEqual(picked, ["all", "model-1", "model-1"]);
+});
+
+test("filter rows with two-line detail reserve taller virtual slots", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const options = {
+    truncated: false,
+    options: [
+      { value: "all", label: "All machines", meta: "0" },
+      { value: "box", label: "box", detail: "Syncing…", meta: "1" },
+    ],
+  };
+  const content = instance.filterMenuContent("machine", "all", options, c, () => {});
+  const list = virtualList(content, "ins-machine-filter-list");
+  assert.ok(list);
+  assert.equal(list._virtualList.item_sizes, 40);
+  const rows = renderVirtualList(list, 0, 2);
+  assert.ok(findElement(rows[1], (node) => node.calls?.some(([name, args]) => name === "h" && args[0] === 38)),
+    "the detail row button uses the taller slot height");
 });
 
 test("settings scan status source lists use v_virtual_list", () => {
@@ -1930,7 +2118,8 @@ test("a remote named all is selectable separately from All machines", async () =
   const list = virtualList(menu().contentEl, "ins-machine-filter-list");
   assert.ok(list, "the picker renders its options through a virtual list");
   assert.ok(visibleText(renderVirtualList(list)).includes("all"), "the picker includes the remote as a separate option");
-  list.calls.find(([name]) => name === "on_item_click")[1][0](analytics.machineFilterValue("all"), cx);
+  const remoteKey = list._virtualList.get_key(2);
+  list.calls.find(([name]) => name === "on_item_click")[1][0](remoteKey, cx);
   await calls.runAfter();
   await flush();
   assert.equal(instance.dashboard.lifetime.total, 7, "selecting the remote excludes local usage");

@@ -118,6 +118,9 @@ export async function inspectDistribution(packageRoot) {
         if (overlay.keep !== undefined && typeof overlay.keep !== "boolean") {
           errors.push("mod.json overlay keep must be a boolean");
         }
+        if (overlay.keep === true && (typeof overlay.key !== "string" || overlay.key.length === 0)) {
+          errors.push("mod.json overlay keep requires key");
+        }
       }
     }
     if (mod.palette !== undefined) {
