@@ -2212,7 +2212,18 @@ test("scheduled refresh pauses while hidden and catches up once visible", async 
     assert.ok(refreshTimer, "the fallback refresh timer is scheduled");
     const before = snapshots();
 
+    state.watches.at(-1).change(["/home/saved/before-hide.jsonl"]);
+    await settle();
+    const debounce = calls.after.find((timer) => !timer.cancelled && timer.ms === 2000);
+    assert.ok(debounce, "a watch change arms the debounce while visible");
+    calls.after.splice(calls.after.indexOf(debounce), 1);
+
     state.visible = false;
+    debounce.fn();
+    await settle();
+    assert.equal(snapshots(), before, "a debounce expiring while hidden skips work");
+    assert.equal(instance.refreshSkipped, true);
+
     refreshTimer.fn(cx);
     await settle();
     assert.equal(snapshots(), before, "a hidden timer tick skips work");
@@ -2230,6 +2241,98 @@ test("scheduled refresh pauses while hidden and catches up once visible", async 
     instance.render(cx);
     await settle();
     assert.equal(snapshots(), before + 1, "the catch-up only happens once");
+  } finally {
+    instance.close();
+  }
+});
+
+test("the periodic timer still refreshes locally with healthy watches", async () => {
+  const state = useHerdr({ readTextFile: () => JSON.stringify({ node: "/test/node" }) });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    assert.equal(instance.watchesCoverAll(), true, "watches are healthy");
+    const before = snapshots();
+    calls.timers.find((timer) => timer.ms === 60_000).fn(cx);
+    await settle();
+    assert.equal(snapshots(), before + 1, "the timer performs a full refreshAll regardless of watch coverage");
+  } finally {
+    instance.close();
+  }
+});
+
+test("scan continuations skip while hidden and resume after a visible catch-up", async () => {
+  const state = useHerdr();
+  state.visible = false;
+  const { cx, calls } = liveCx();
+  const instance = blankInstance();
+  instance.sourceInputs = new Map();
+  instance.refreshInput = null;
+  instance.configEditor = null;
+  instance.refreshSkipped = false;
+  instance.snapshot = { ...savedSnapshot(), scan: { status: "partial", processed: 1, total: 3 } };
+  const refreshes = [];
+  instance.refresh = (timerCx) => refreshes.push(timerCx);
+  try {
+    instance.scheduleScanContinue(cx);
+    assert.equal(calls.after.filter((timer) => !timer.cancelled).length, 0,
+      "a hidden scan continuation is not armed");
+    assert.equal(instance.refreshSkipped, true, "a hidden scan continuation is marked pending");
+
+    state.visible = true;
+    instance.refreshSkipped = false;
+    instance.scheduleScanContinue(cx);
+    const pending = calls.after.filter((timer) => !timer.cancelled);
+    assert.equal(pending.length, 1);
+    state.visible = false;
+    pending[0].fn();
+    await settle();
+    assert.equal(refreshes.length, 0, "an already-armed continuation skips when hidden");
+    assert.equal(instance.refreshSkipped, true, "the skipped continuation is marked pending");
+
+    const catchUps = [];
+    instance.refreshAll = () => catchUps.push(1);
+    state.visible = true;
+    instance.resumeIfVisible(cx);
+    assert.equal(catchUps.length, 1, "becoming visible runs one catch-up refresh");
+    assert.equal(instance.refreshSkipped, false);
+    instance.resumeIfVisible(cx);
+    assert.equal(catchUps.length, 1, "the catch-up runs once");
+  } finally {
+    instance.close();
+  }
+});
+
+test("remote continuations skip while hidden and catch up when visible", async () => {
+  const state = remoteHerdr({
+    rows: "ok",
+    scan: { status: "partial", processed: 4, total: 10 },
+    machines: [{ name: "box", layout: "ready" }],
+  });
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  const rowCalls = () => state.execCalls.filter((call) =>
+    call.command === "sh" && call.args.at(-1) === "rows").length;
+  try {
+    instance.init({}, cx);
+    await settle();
+    const retry = calls.after.find((timer) => timer.ms === 1000 && !timer.cancelled);
+    assert.ok(retry, "the remote continuation timer is armed while visible");
+    const before = rowCalls();
+    state.visible = false;
+    retry.fn();
+    await settle();
+    assert.equal(rowCalls(), before, "a hidden remote continuation does not launch a sync");
+    assert.equal(instance.refreshSkipped, true, "the skipped remote continuation is marked pending");
+
+    state.visible = true;
+    instance.render(cx);
+    await settle();
+    assert.equal(instance.refreshSkipped, false);
+    assert.ok(rowCalls() > before, "visible catch-up resumes remote work");
   } finally {
     instance.close();
   }
@@ -2555,95 +2658,5 @@ test("excluded roots keep local polling fallback and dot-segment aliases are exc
     assert.equal(snapshots(), before + 1, "collector writes cannot sustain extra refreshes");
   } finally {
     instance.close();
-  }
-});
-
-test("two dashboard copies pick up persisted root changes on timer ticks without rescanning", async () => {
-  const initial = savedSnapshot();
-  initial.scan = { status: "complete", generation: 0 };
-  const nextConfig = {
-    ...initial.config,
-    sources: [{ id: "codex", label: "Codex", adapter: "codex", enabled: true, roots: ["~/.codex/sessions"] }],
-  };
-  let sharedSnapshot = initial;
-  let sharedStore = {
-    version: 1,
-    config: initial.config,
-    generation: 0,
-    lastScanAt: "2024-01-10T12:00:00Z",
-    lastCompletedScanAt: "2024-01-10T12:00:00Z",
-    scan: { status: "complete", generation: 0 },
-  };
-  const state = useHerdr({
-    readTextFile: (path) => {
-      if (path === "/app/mods/insights/runtime.json") return JSON.stringify({ node: "/test/node" });
-      if (path === "/app/data/insights/insights.json.meta.json") return null;
-      if (path === "/app/data/insights/insights.json") return JSON.stringify(sharedStore);
-      return null;
-    },
-    execResult: (_node, args) => {
-      const command = args[1];
-      const options = optionArgument(args);
-      if (command === "configure") {
-        const config = configArgument(args);
-        sharedSnapshot = {
-          ...sharedSnapshot,
-          config,
-          lastScanAt: "2024-01-10T12:05:00Z",
-          lastCompletedScanAt: "2024-01-10T12:05:00Z",
-          scan: { status: "complete", generation: 1 },
-        };
-        sharedStore = {
-          ...sharedStore,
-          config,
-          generation: 1,
-          lastScanAt: "2024-01-10T12:05:00Z",
-          lastCompletedScanAt: "2024-01-10T12:05:00Z",
-          scan: { status: "complete", generation: 1 },
-        };
-      }
-      return {
-        code: 0,
-        stdout: JSON.stringify(presentationFor(sharedSnapshot, options, command)),
-        stderr: "",
-      };
-    },
-  });
-  const { cx, calls } = liveCx();
-  const first = new Insights();
-  const second = new Insights();
-  try {
-    first.init({}, cx);
-    second.init({}, cx);
-    await settle();
-    assert.equal(second.watchesCoverAll(), true);
-    const oldWatches = state.watches.filter((watch) => watch.dir === "/home/saved");
-    assert.ok(oldWatches.length >= 2, "both copies watch the initial root");
-    const snapshots = () => state.execCalls.filter((call) => call.args?.[1] === "snapshot").length;
-    const prepares = () => state.execCalls.filter((call) => call.args?.[1] === "prepare").length;
-    const snapshotsBefore = snapshots();
-    const preparesBefore = prepares();
-
-    first.buildConfigForSave = () => nextConfig;
-    first.saveConfig(cx);
-    await settle();
-    assert.equal(sharedStore.config.sources[0].roots[0], "~/.codex/sessions");
-    assert.deepEqual(second.snapshot.config.sources[0].roots, ["~/saved"],
-      "the other copy still has the old roots until its timer tick");
-
-    for (const timer of calls.timers.filter((item) => item.ms === 60_000)) timer.fn(cx);
-    await settle();
-    assert.deepEqual(second.snapshot.config.sources[0].roots, ["~/.codex/sessions"],
-      "persisted store metadata updates the other copy's configuration");
-    assert.equal(second.watchesCoverAll(), true);
-    assert.ok(state.watches.some((watch) => !watch.cancelled && watch.dir === "/home/.codex/sessions"),
-      "the other copy watches the new root");
-    assert.ok(oldWatches.every((watch) => watch.cancelled), "the old root watches are cancelled");
-    assert.equal(snapshots(), snapshotsBefore,
-      "persisted configuration changes do not trigger collector rescans");
-    assert.ok(prepares() > preparesBefore, "read-only metadata refresh runs instead");
-  } finally {
-    first.close();
-    second.close();
   }
 });

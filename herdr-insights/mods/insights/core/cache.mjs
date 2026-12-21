@@ -12,23 +12,6 @@ export function presentationCachePath(storePath) {
   return `${storePath}.cache.json`;
 }
 
-export function storeMetaPath(storePath) {
-  return `${storePath}.meta.json`;
-}
-
-export async function writeStoreMeta(storePath, { savedAt, store }) {
-  const value = {
-    version: 1,
-    savedAt: savedAt ?? store?.lastScanAt ?? null,
-    lastScanAt: store?.lastScanAt ?? null,
-    lastCompletedScanAt: store?.lastCompletedScanAt ?? null,
-    generation: Number.isInteger(store?.generation) ? store.generation : 0,
-    config: store?.config ?? {},
-  };
-  await atomicWriteJson(storeMetaPath(storePath), value);
-  return value;
-}
-
 /**
  * Exact identity of one committed atomic store revision. The publisher calls
  * this only after its store rename while still holding the writer lock, so a

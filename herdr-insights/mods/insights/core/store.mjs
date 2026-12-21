@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { storeRevisionFingerprint, writePresentationCache, writeStoreMeta } from "./cache.mjs";
+import { storeRevisionFingerprint, writePresentationCache } from "./cache.mjs";
 import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./config.mjs";
 import { settleCodexInterval } from "./codex-spend.mjs";
 import { codexCheckpointEvidence, codexCycleRoots, codexReferencedInput, readCodexInterval } from "./codex-draft-compat.mjs";
@@ -1499,7 +1499,6 @@ export async function saveStore(
     store.lastCompletedScanAt = savedAt;
   }
   await atomicWriteJson(storePath, store);
-  try { await writeStoreMeta(storePath, { savedAt, store }); } catch { /* optional metadata */ }
   // The presentation cache is derived from this exact committed store. Capture
   // the post-rename identity while the caller still holds writer authority so
   // an old cache can never be accepted for a newer atomic store revision. A

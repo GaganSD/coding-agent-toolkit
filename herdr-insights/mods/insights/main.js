@@ -461,69 +461,6 @@ function watchPathOverlaps(root, directory, caseInsensitive = false) {
   return left === right || left.startsWith(prefix(right)) || right.startsWith(prefix(left));
 }
 
-function configSignature(config) {
-  const normalized = normalizeConfig(config ?? {});
-  return JSON.stringify({
-    profile: normalized.profile,
-    palette: normalized.palette,
-    includeCache: normalized.includeCache,
-    weekStartsOn: normalized.weekStartsOn,
-    refreshSeconds: normalized.refreshSeconds,
-    sources: (normalized.sources ?? []).map((source) => ({
-      id: source?.id ?? "",
-      label: source?.label ?? "",
-      adapter: source?.adapter ?? "",
-      enabled: source?.enabled !== false,
-      roots: Array.isArray(source?.roots) ? source.roots : [],
-      mapping: source?.mapping ?? null,
-    })),
-  });
-}
-
-function persistedGeneration(value) {
-  const number = Number(value);
-  return Number.isInteger(number) && number > 0 ? number : 0;
-}
-
-function persistedRevisionSignature(revision) {
-  return JSON.stringify([
-    configSignature(revision?.config),
-    persistedGeneration(revision?.generation),
-    revision?.lastScanAt ?? null,
-    revision?.lastCompletedScanAt ?? null,
-    revision?.savedAt ?? revision?.lastScanAt ?? null,
-  ]);
-}
-
-function snapshotRevisionSignature(snapshot) {
-  return persistedRevisionSignature({
-    config: snapshot?.config,
-    generation: snapshot?.scan?.generation ?? snapshot?.generation,
-    lastScanAt: snapshot?.lastScanAt ?? null,
-    lastCompletedScanAt: snapshot?.lastCompletedScanAt ?? null,
-    savedAt: snapshot?.savedAt ?? snapshot?.lastScanAt ?? null,
-  });
-}
-
-function parsePersistedRevision(raw) {
-  if (raw === null || raw === undefined) return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  if (!parsed.config || typeof parsed.config !== "object" || Array.isArray(parsed.config)) return null;
-  return {
-    config: parsed.config,
-    generation: parsed.generation ?? parsed.scan?.generation ?? null,
-    lastScanAt: parsed.lastScanAt ?? null,
-    lastCompletedScanAt: parsed.lastCompletedScanAt ?? null,
-    savedAt: parsed.savedAt ?? parsed.lastScanAt ?? null,
-  };
-}
-
 function sourceLabel(value, config) {
   const source = (config.sources ?? []).find((item) => item?.adapter === value || item?.id === value);
   return source?.label || (value === "unknown" ? "Unknown source" : value);
@@ -739,8 +676,6 @@ export default class Insights extends View {
     this.watchRefreshTimer = null;
     this.watchRefreshPending = false;
     this.refreshSkipped = false;
-    this.storeRevision = null;
-    this.storePollTask = null;
     this.commandTask = null;
     this.runtimeTask = null;
     this.runtimeReady = false;
@@ -824,8 +759,6 @@ export default class Insights extends View {
     this.watchRefreshTimer = null;
     this.watchRefreshPending = false;
     this.refreshSkipped = false;
-    try { this.storePollTask?.cancel(); } catch { /* already gone */ }
-    this.storePollTask = null;
     try { this.timer?.cancel(); } catch { /* already gone */ }
     try { this.remoteSettingsTask?.cancel(); } catch { /* already gone */ }
     for (const entry of this.remote?.values() ?? []) {
@@ -1029,79 +962,8 @@ export default class Insights extends View {
       this.refreshSkipped = true;
       return;
     }
-    if (this.refreshSkipped) {
-      this.refreshSkipped = false;
-      this.refreshAll(cx);
-      return;
-    }
-    // Change watches cover the local roots; the timer remains for remote
-    // machines and only falls back to local refreshAll when a watch is missing.
-    if (this.watchesCoverAll()) {
-      this.reconcileMachineRoster(cx);
-      this.syncRemotes(cx);
-      this.pollPersistedRevision(cx);
-    } else {
-      this.refreshAll(cx);
-    }
-  }
-
-  pollPersistedRevision(cx) {
-    if (this.closed || this.toolbarMode || checkingNow() || this.storePollTask) return;
-    const store = this.storePath();
-    let task = null;
-    task = cx.spawn(async (pollCx) => {
-      try {
-        let revision = null;
-        try {
-          revision = parsePersistedRevision(await readTextFile(`${store}.meta.json`));
-        } catch { /* fall through to the committed store */ }
-        if (!revision) {
-          try {
-            revision = parsePersistedRevision(await readTextFile(store));
-          } catch { /* leave the last dashboard in place */ }
-        }
-        if (!revision || this.closed || this.toolbarMode || checkingNow()
-          || this.storePollTask !== task) return;
-        const signature = persistedRevisionSignature(revision);
-        if (signature === this.storeRevision) return;
-        if (this.busy() || this.runtimeError || !this.nodeBinary) return;
-        const options = this.dashboardOptions();
-        const remoteSettingsGeneration = this.remoteSettingsGeneration;
-        const remoteRequest = ++this.remoteRequest;
-        const result = await exec(this.nodeBinary, [
-          this.presenterPath(),
-          "prepare",
-          "--store",
-          store,
-          "--options",
-          JSON.stringify(options),
-        ]);
-        if (this.closed || this.toolbarMode || checkingNow() || this.storePollTask !== task) return;
-        if (result.code !== 0) return;
-        const payload = parseSnapshot(result.stdout);
-        const snapshot = payload.snapshot && typeof payload.snapshot === "object" ? payload.snapshot : {};
-        const mergedSnapshot = {
-          ...snapshot,
-          config: revision.config,
-          lastScanAt: revision.lastScanAt ?? null,
-          lastCompletedScanAt: revision.lastCompletedScanAt ?? null,
-          savedAt: revision.savedAt ?? revision.lastScanAt ?? null,
-          scan: {
-            ...(snapshot.scan && typeof snapshot.scan === "object" ? snapshot.scan : {}),
-            generation: persistedGeneration(revision.generation),
-          },
-        };
-        this.applySnapshot({ ...payload, snapshot: mergedSnapshot }, pollCx, {
-          remoteSettingsGeneration, remoteRequest,
-          remoteRoster: options.remoteRoster ?? null, continueScan: false,
-        });
-      } catch {
-        // Read-only polling never surfaces errors over the last dashboard.
-      } finally {
-        if (this.storePollTask === task) this.storePollTask = null;
-      }
-    });
-    this.storePollTask = task;
+    this.refreshSkipped = false;
+    this.refreshAll(cx);
   }
 
   watchRoots(config) {
@@ -1545,13 +1407,21 @@ export default class Insights extends View {
       this.scheduleDashboard(syncCx, { force: true });
       const delay = envelope ? REMOTE_CONTINUE_MS[envelope.scan?.status] : undefined;
       if (delay && entry.stalls < REMOTE_MAX_STALLS) {
-        const timer = syncCx.timer.after(delay, (timerCx) => {
-          if (entry.timer !== timer || !active()) return;
-          entry.timer = null;
-          this.reconcileMachineRoster(timerCx);
-          if (active()) this.syncMachine(timerCx, name);
-        });
-        entry.timer = timer;
+        if (!windowVisible()) {
+          this.refreshSkipped = true;
+        } else {
+          const timer = syncCx.timer.after(delay, (timerCx) => {
+            if (entry.timer !== timer || !active()) return;
+            entry.timer = null;
+            if (!windowVisible()) {
+              this.refreshSkipped = true;
+              return;
+            }
+            this.reconcileMachineRoster(timerCx);
+            if (active()) this.syncMachine(timerCx, name);
+          });
+          entry.timer = timer;
+        }
       }
       syncCx.notify();
     });
@@ -1745,10 +1615,19 @@ export default class Insights extends View {
       this.cancelScanContinue();
       return;
     }
+    if (!windowVisible()) {
+      this.cancelScanContinue();
+      this.refreshSkipped = true;
+      return;
+    }
     if (this.scanContinueTimer) return;
     this.scanContinueTimer = cx.timer.after(delay, (timerCx) => {
       this.scanContinueTimer = null;
       if (this.closed) return;
+      if (!windowVisible()) {
+        this.refreshSkipped = true;
+        return;
+      }
       // A tick during an in-flight load/save must not be lost: refresh is a
       // no-op while busy, so keep the continuation armed until it can run.
       if (this.busy()) {
@@ -2036,13 +1915,12 @@ export default class Insights extends View {
 
   applySnapshot(payload, cx, {
     remoteSettingsGeneration = this.remoteSettingsGeneration, remoteRequest = ++this.remoteRequest,
-    remoteRoster = this.remoteRoster ?? null, continueScan = true,
+    remoteRoster = this.remoteRoster ?? null,
   } = {}) {
     if (!isPresentation(payload)) throw new Error("The presentation helper returned an unexpected dashboard payload.");
     const snapshot = payload.snapshot;
     this.cancelDashboardWork();
     this.snapshot = snapshot;
-    this.storeRevision = snapshotRevisionSignature(snapshot);
     const currentRemoteSettings = !this.remoteSettingsTask && remoteSettingsGeneration === this.remoteSettingsGeneration;
     // Compare the captured list instance as membership can change and then
     // return to the same names while a collection or config save is in flight.
@@ -2082,7 +1960,7 @@ export default class Insights extends View {
     // Only compact metadata and the prepared dashboard are applied here. The
     // native settings controls are created or synced by a separate Task after
     // this notification, so they can never interrupt the first dashboard frame.
-    if (continueScan) this.scheduleScanContinue(cx);
+    this.scheduleScanContinue(cx);
     cx.notify();
     if (this.showSettings) this.scheduleSettingsSync(cx);
   }
