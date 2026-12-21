@@ -5,22 +5,22 @@
   "overlay": {
     "kind": "window",
     "key": "insights",
-    "keep": true,
+    "keep": false,
     "width": 1000,
     "height": 720
   },
   "palette": [
     {
       "title": "Insights",
-      "command": "mod.open",
-      "args": { "name": "insights" },
+      "command": "tab.new",
+      "args": { "name": "Insights", "mod": "insights" },
       "words": "usage tokens cost"
     },
     {
-      "title": "Insights in a tab",
-      "command": "tab.new",
-      "args": { "name": "Insights", "mod": "insights" },
-      "words": "usage tokens cost tab"
+      "title": "Insights in a window",
+      "command": "mod.open",
+      "args": { "name": "insights" },
+      "words": "usage tokens cost window"
     }
   ]
 }

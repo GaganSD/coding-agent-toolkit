@@ -672,28 +672,67 @@ test("toolbar renders the Insights button and icon without activating it", async
   assert.equal(stopped, true);
 });
 
-test("toolbar opens and toggles the remembered Insights window", () => {
+test("toolbar focuses the active space's existing Insights tab", () => {
   const state = useHerdr();
+  state.spaces = [
+    { id: "s1", active: false, tabs: [{ id: "t2" }] },
+    { id: "s2", active: true, tabs: [{ id: "t1" }] },
+  ];
+  state.panes = [
+    { pane: "p-other-space", tab: "t2", mod: "insights", zoomed: false },
+    { pane: "p-terminal", tab: "t1", zoomed: false },
+    { pane: "p-insights", tab: "t1", mod: "insights", zoomed: false },
+  ];
   const instance = new Insights();
   state.props = { mode: "toolbar" };
   instance.init({}, fakeCx());
   const button = instance.render().childNodes[0];
-  const click = button.calls.find(([name]) => name === "on_click")[1][0];
+  button.calls.find(([name]) => name === "on_click")[1][0]();
+  assert.deepEqual(state.commands, [["pane.focus", { pane: "p-insights" }]]);
+  assert.equal(state.windowOpen, false, "the toolbar does not open a window");
+});
 
-  assert.equal(state.windowOpen, false);
-  click();
-  assert.equal(state.windowOpen, true);
-  assert.deepEqual(state.commands, [["mod.open", { name: "insights" }]]);
-  click();
-  assert.equal(state.windowOpen, false);
+test("toolbar unzooms another pane in the tab before focusing Insights", () => {
+  const state = useHerdr();
+  state.spaces = [{ id: "s1", active: true, tabs: [{ id: "t1" }] }];
+  state.panes = [
+    { pane: "p-terminal", tab: "t1", zoomed: true },
+    { pane: "p-insights", tab: "t1", mod: "insights", zoomed: false },
+  ];
+  const instance = new Insights();
+  state.props = { mode: "toolbar" };
+  instance.init({}, fakeCx());
+  const button = instance.render().childNodes[0];
+  button.calls.find(([name]) => name === "on_click")[1][0]();
   assert.deepEqual(state.commands, [
-    ["mod.open", { name: "insights" }],
-    ["mod.open", { name: "insights" }],
+    ["pane.zoom", { pane: "p-terminal" }],
+    ["pane.focus", { pane: "p-insights" }],
   ]);
 });
 
-test("toolbar consumes focus and opens Insights with Enter or Space", async () => {
+test("toolbar creates an Insights tab when the active space has none", () => {
   const state = useHerdr();
+  state.spaces = [
+    { id: "s1", active: true, tabs: [{ id: "t1" }] },
+    { id: "s2", active: false, tabs: [{ id: "t2" }] },
+  ];
+  state.panes = [
+    { pane: "p-terminal", tab: "t1", zoomed: false },
+    { pane: "p-other-space", tab: "t2", mod: "insights", zoomed: false },
+  ];
+  const instance = new Insights();
+  state.props = { mode: "toolbar" };
+  instance.init({}, fakeCx());
+  const button = instance.render().childNodes[0];
+  button.calls.find(([name]) => name === "on_click")[1][0]();
+  assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]]);
+  assert.equal(state.windowOpen, false, "the toolbar does not open a window");
+});
+
+test("toolbar consumes focus and activates Insights with Enter or Space", async () => {
+  const state = useHerdr();
+  state.spaces = [{ id: "s1", active: true, tabs: [{ id: "t1" }] }];
+  state.panes = [{ pane: "p-insights", tab: "t1", mod: "insights", zoomed: false }];
   state.props = { mode: "toolbar" };
   const { cx, calls } = liveCx();
   const instance = new Insights();
@@ -709,11 +748,12 @@ test("toolbar consumes focus and opens Insights with Enter or Space", async () =
   const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
   assert.ok(root.calls.some(([name, args]) => name === "track_focus" && args[0] === handle));
   keyHandler({ key: "enter", modifiers: {} }, fakeCx());
-  assert.deepEqual(state.commands, [["mod.open", { name: "insights" }]]);
-  assert.equal(state.windowOpen, true);
   keyHandler({ key: " ", modifiers: {} }, fakeCx());
+  assert.deepEqual(state.commands, [
+    ["pane.focus", { pane: "p-insights" }],
+    ["pane.focus", { pane: "p-insights" }],
+  ]);
   assert.equal(state.windowOpen, false);
-  assert.equal(state.commands.length, 2);
   instance.close();
 });
 
@@ -964,20 +1004,44 @@ test("Escape and the close control close a window overlay and its controls stop 
   instance.close();
 });
 
-test("palette entries toggle the remembered window and keep the tab entry", async () => {
+test("palette entries open Insights in a tab by default and a window as opt-in", async () => {
   const mod = JSON.parse(await readFile(new URL("../../herdr-insights/mods/insights/mod.json", import.meta.url), "utf8"));
+  assert.deepEqual(mod.palette, [
+    {
+      title: "Insights",
+      command: "tab.new",
+      args: { name: "Insights", mod: "insights" },
+      words: "usage tokens cost",
+    },
+    {
+      title: "Insights in a window",
+      command: "mod.open",
+      args: { name: "insights" },
+      words: "usage tokens cost window",
+    },
+  ]);
+  assert.equal(mod.palette.some((entry) => entry.title === "Insights in a tab"), false);
+  assert.equal(mod.overlay.key, "insights");
+  assert.equal(mod.overlay.keep, false, "a window left open does not reopen on every Herdr start");
   const state = useHerdr();
-  const windowEntry = mod.palette.find((entry) => entry.title === "Insights");
-  const tabEntry = mod.palette.find((entry) => entry.title === "Insights in a tab");
-  assert.deepEqual({ command: windowEntry.command, args: windowEntry.args }, {
-    command: "mod.open", args: { name: "insights" },
-  });
-  state.herdr.run(windowEntry.command, windowEntry.args);
-  assert.equal(state.windowOpen, true);
-  state.herdr.run(windowEntry.command, windowEntry.args);
-  assert.equal(state.windowOpen, false);
+  state.herdr.run(mod.palette[0].command, mod.palette[0].args);
+  assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]]);
   state.commands.length = 0;
-  state.herdr.run(tabEntry.command, tabEntry.args);
+  state.herdr.run(mod.palette[1].command, mod.palette[1].args);
+  assert.equal(state.windowOpen, true);
+  state.herdr.run(mod.palette[1].command, mod.palette[1].args);
+  assert.equal(state.windowOpen, false);
+});
+
+test("keys.json suggests opening an Insights tab", async () => {
+  const keys = JSON.parse(await readFile(new URL("../../herdr-insights/keys.json", import.meta.url), "utf8"));
+  assert.deepEqual(keys.global["ctrl-shift-i"], {
+    command: "tab.new",
+    args: { name: "Insights", mod: "insights" },
+  });
+  const state = useHerdr();
+  const action = keys.global["ctrl-shift-i"];
+  state.herdr.run(action.command, action.args);
   assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]]);
 });
 

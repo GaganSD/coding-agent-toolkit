@@ -57,6 +57,7 @@ const MIN_CELL = 12;
 const MAX_CELL = 20;
 const CELL_GAP = 2;
 const DAY_LABEL_WIDTH = 30;
+const TAB = { name: "Insights", mod: "insights" };
 const LEADERBOARD_ROW_HEIGHT = 42;
 const LEADERBOARD_MAX_VISIBLE_ROWS = 6;
 const FILTER_OPTION_ROW_HEIGHT = 30;
@@ -76,6 +77,24 @@ function shortFileName(value) {
 function exportStamp(date) {
   const two = (value) => String(value).padStart(2, "0");
   return `${dayKey(date)}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
+}
+
+/** One Insights tab per space: focus it if it exists, otherwise create it. */
+function showInsights() {
+  const spaceList = typeof herdr.spaces === "function" ? herdr.spaces() : [];
+  const paneList = typeof herdr.panes === "function" ? herdr.panes() : [];
+  const active = spaceList.find((space) => space.active);
+  const tabIds = new Set(active?.tabs.map((tab) => tab.id) ?? []);
+  const open = paneList.find((pane) => pane.mod === "insights" && tabIds.has(pane.tab));
+  if (open) {
+    // A layout block is not a dashboard pane: only pane info can be focused.
+    // Selecting a tab keeps its previous zoom, so reveal the dashboard without
+    // changing split sizes when another pane in that tab is zoomed.
+    const zoomed = paneList.find((pane) => pane.tab === open.tab && pane.zoomed);
+    if (zoomed && zoomed.pane !== open.pane) run("pane.zoom", { pane: zoomed.pane });
+    return run("pane.focus", { pane: open.pane });
+  }
+  return run("tab.new", TAB);
 }
 
 // A leaderboard row needs its rank, avatar, a readable model name, and the token
@@ -2446,7 +2465,7 @@ export default class Insights extends View {
         .items_center().rounded(6).text_size(12).bg(t.chrome).text_color(t.muted)
         .hover((style) => style.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-        .on_click(() => run("mod.open", { name: "insights" }))
+        .on_click(() => showInsights())
         .child(svg("mods/insights/insights.svg").size(14))
         .child("Insights"));
   }
@@ -2456,7 +2475,7 @@ export default class Insights extends View {
     const modifiers = event?.modifiers ?? {};
     if (modifiers.control || modifiers.platform || modifiers.alt || modifiers.function) return;
     if (key === "enter" || key === " " || key === "space") {
-      run("mod.open", { name: "insights" });
+      showInsights();
       cx?.stop_propagation?.();
     }
   }

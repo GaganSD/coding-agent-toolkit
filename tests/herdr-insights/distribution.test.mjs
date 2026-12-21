@@ -112,7 +112,7 @@ test("distribution inspection validates mod.json focusable and window overlay fi
   assert.match((await inspectDistribution(root)).errors.join("\n"), /focusable must be a boolean/);
 });
 
-test("the shipped distribution offers window and tab entries, focus, and a suggested key", async () => {
+test("the shipped distribution offers a tab-first palette, opt-in window, focus, and a suggested key", async () => {
   const packageRoot = new URL("../../herdr-insights/", import.meta.url);
   const mod = JSON.parse(await readFile(new URL("mods/insights/mod.json", packageRoot), "utf8"));
   assert.equal(mod.title, "Insights");
@@ -121,25 +121,28 @@ test("the shipped distribution offers window and tab entries, focus, and a sugge
   assert.deepEqual(mod.overlay, {
     kind: "window",
     key: "insights",
-    keep: true,
+    keep: false,
     width: 1000,
     height: 720,
   });
-  assert.deepEqual(mod.palette.find((item) => item.title === "Insights"), {
-    title: "Insights",
-    command: "mod.open",
-    args: { name: "insights" },
-    words: "usage tokens cost",
-  });
-  assert.deepEqual(mod.palette.find((item) => item.title === "Insights in a tab"), {
-    title: "Insights in a tab",
-    command: "tab.new",
-    args: { name: "Insights", mod: "insights" },
-    words: "usage tokens cost tab",
-  });
+  assert.deepEqual(mod.palette, [
+    {
+      title: "Insights",
+      command: "tab.new",
+      args: { name: "Insights", mod: "insights" },
+      words: "usage tokens cost",
+    },
+    {
+      title: "Insights in a window",
+      command: "mod.open",
+      args: { name: "insights" },
+      words: "usage tokens cost window",
+    },
+  ]);
+  assert.equal(mod.palette.some((item) => item.title === "Insights in a tab"), false);
   const keys = JSON.parse(await readFile(new URL("keys.json", packageRoot), "utf8"));
   assert.deepEqual(keys.global["ctrl-shift-i"], {
-    command: "mod.open",
-    args: { name: "insights" },
+    command: "tab.new",
+    args: { name: "Insights", mod: "insights" },
   });
 });
