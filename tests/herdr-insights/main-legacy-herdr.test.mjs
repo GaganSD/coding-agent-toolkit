@@ -56,6 +56,7 @@ const hostModules = {
 };
 const fsStub = `
   export const mkdir = async () => {};
+  export const exists = async () => false;
   export const unlink = async () => {};
   export const writeFile = async () => {};
 `;

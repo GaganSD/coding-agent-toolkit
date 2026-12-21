@@ -3,7 +3,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover } from "gpui-base";
 import { exec, appHome, home, theme, settings, nextCommand, panes, props, run, readTextFile, writeTextFile, pickFolder, notify, spaces, machines } from "herdr";
 import * as herdr from "herdr";
-import { mkdir, unlink, writeFile } from "fs/promises";
+import { exists, mkdir, unlink, writeFile } from "fs/promises";
 import {
   PALETTES,
   THIS_COMPUTER,
@@ -255,6 +255,10 @@ const DEFAULT_NODE = "node";
 const RUNTIME_FILE = "mods/insights/runtime.json";
 const PRESENTER_FILE = "mods/insights/presenter.mjs";
 const ACTIVITY_TIMEOUT_MS = 35_000;
+const WATCH_DEBOUNCE_MS = 2000;
+const WATCH_IMMEDIATE_MS = 50;
+const WATCH_MAX_IMMEDIATE = 8;
+const INSIGHTS_DATA_DIR = "data/insights";
 const MAX_CAS_ATTEMPTS = 8;
 
 const HEAT_COLORS = {
@@ -390,6 +394,71 @@ function rootsText(source) {
 
 function splitRoots(text) {
   return String(text ?? "").split(/[\n,]+/).map((root) => root.trim()).filter(Boolean);
+}
+
+function checkingNow() {
+  try {
+    return typeof herdr.checking === "function" && Boolean(herdr.checking());
+  } catch {
+    return false;
+  }
+}
+
+function windowState() {
+  try {
+    return typeof herdr.window === "function" ? herdr.window() : null;
+  } catch {
+    return null;
+  }
+}
+
+function windowVisible() {
+  const state = windowState();
+  return !state || state.visible !== false;
+}
+
+function expandWatchRoot(input, homeDir) {
+  if (typeof input !== "string" || input.length === 0) return "";
+  if (input === "~") return homeDir;
+  const separator = homeDir.includes("\\") && !homeDir.includes("/") ? "\\" : "/";
+  const trimmed = String(homeDir).replace(/[\\/]+$/, "");
+  const base = trimmed || (separator === "\\" ? "\\" : "/");
+  if (input.startsWith("~/") || input.startsWith("~\\")) return `${base}${separator}${input.slice(2)}`;
+  if (input.startsWith("~")) return `${base}${separator}${input.slice(1)}`;
+  if (input.startsWith("/") || input.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(input)) return input;
+  return `${base}${separator}${input}`;
+}
+
+function normalizeWatchPath(value, caseInsensitive = false) {
+  let text = String(value ?? "").trim().replace(/\\/g, "/");
+  if (!text) return "";
+  const driveMatch = /^[A-Za-z]:/.exec(text);
+  const drive = driveMatch ? driveMatch[0] : "";
+  let rest = drive ? text.slice(2) : text;
+  const absolute = rest.startsWith("/");
+  rest = rest.replace(/^\/+/, "");
+  const parts = [];
+  for (const segment of rest.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+      else if (!absolute && !drive) parts.push("..");
+      continue;
+    }
+    parts.push(segment);
+  }
+  const body = parts.join("/");
+  let result = drive ? `${drive}/${body}` : absolute ? `/${body}` : body;
+  if (!result && absolute) result = "/";
+  return caseInsensitive ? result.toLowerCase() : result;
+}
+
+function watchPathOverlaps(root, directory, caseInsensitive = false) {
+  const left = normalizeWatchPath(root, caseInsensitive);
+  const right = normalizeWatchPath(directory, caseInsensitive);
+  if (!left || !right) return false;
+  const prefix = (value) => value.endsWith("/") ? value : `${value}/`;
+  return left === right || left.startsWith(prefix(right)) || right.startsWith(prefix(left));
 }
 
 function sourceLabel(value, config) {
@@ -597,6 +666,16 @@ export default class Insights extends View {
     this.settingsQueued = false;
     this.timer = null;
     this.timerSeconds = null;
+    this.watches = new Map();
+    this.watchCandidates = [];
+    this.watchRequired = [];
+    this.watchSignature = null;
+    this.watchToken = 0;
+    this.watchSetupPending = false;
+    this.watchSetupTask = null;
+    this.watchRefreshTimer = null;
+    this.watchRefreshPending = false;
+    this.refreshSkipped = false;
     this.commandTask = null;
     this.runtimeTask = null;
     this.runtimeReady = false;
@@ -675,6 +754,11 @@ export default class Insights extends View {
     try { this.activityTask?.cancel(); } catch { /* already gone */ }
     this.activityTask = null;
     this.cancelProgress();
+    this.cancelWatches();
+    try { this.watchRefreshTimer?.cancel(); } catch { /* already gone */ }
+    this.watchRefreshTimer = null;
+    this.watchRefreshPending = false;
+    this.refreshSkipped = false;
     try { this.timer?.cancel(); } catch { /* already gone */ }
     try { this.remoteSettingsTask?.cancel(); } catch { /* already gone */ }
     for (const entry of this.remote?.values() ?? []) {
@@ -860,13 +944,255 @@ export default class Insights extends View {
   }
 
   schedule(cx) {
+    if (checkingNow()) return;
     const seconds = clampRefreshSeconds(this.snapshot?.config?.refreshSeconds ?? 60);
-    if (this.timer && this.timerSeconds === seconds) return;
-    try { this.timer?.cancel(); } catch { /* already gone */ }
-    this.timerSeconds = seconds;
-    this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
-      this.refreshAll(timerCx);
+    if (!this.timer || this.timerSeconds !== seconds) {
+      try { this.timer?.cancel(); } catch { /* already gone */ }
+      this.timerSeconds = seconds;
+      this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
+        this.onTimer(timerCx);
+      });
+    }
+    this.updateWatches(cx);
+  }
+
+  onTimer(cx) {
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    if (!windowVisible()) {
+      this.refreshSkipped = true;
+      return;
+    }
+    this.refreshAll(cx);
+  }
+
+  watchRoots(config) {
+    if (!config || !Array.isArray(config.sources)) return { required: [], watchable: [] };
+    const homeDir = home();
+    const platform = windowState()?.platform;
+    const caseInsensitive = platform === "windows" || platform === "macos";
+    const dataDir = normalizeWatchPath(
+      `${String(appHome() ?? "").replace(/[\\/]+$/, "")}/${INSIGHTS_DATA_DIR}`,
+    );
+    const required = [];
+    const watchable = [];
+    const seen = new Set();
+    for (const source of config.sources) {
+      if (!source || source.enabled === false || !Array.isArray(source.roots)) continue;
+      for (const raw of source.roots) {
+        const root = normalizeWatchPath(expandWatchRoot(raw, homeDir));
+        const key = caseInsensitive ? root.toLowerCase() : root;
+        if (!root || seen.has(key)) continue;
+        seen.add(key);
+        required.push(root);
+        // Writes to Insights' own store would re-trigger the watches forever.
+        if (watchPathOverlaps(root, dataDir, caseInsensitive)) continue;
+        watchable.push(root);
+      }
+    }
+    return { required, watchable };
+  }
+
+  watchSetupCurrent(token) {
+    return !this.closed && !this.toolbarMode && !checkingNow()
+      && this.watchToken === token;
+  }
+
+  updateWatches(cx) {
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    const config = this.snapshot?.config;
+    if (!config) return;
+    const { required, watchable: candidates } = this.watchRoots(config);
+    const signature = JSON.stringify([required, candidates]);
+    if (this.watchSignature === signature) return;
+    this.watchSignature = signature;
+    this.cancelWatches();
+    this.watchCandidates = candidates;
+    this.watchRequired = required;
+    if (typeof herdr.watchFolder !== "function" || candidates.length === 0) return;
+    this.watchSetupPending = true;
+    const token = (this.watchToken = (this.watchToken ?? 0) + 1);
+    let task = null;
+    task = cx.spawn(async (watchCx) => {
+      try {
+        const existing = [];
+        for (const root of candidates) {
+          let present = false;
+          try { present = await exists(root); } catch { present = false; }
+          if (!this.watchSetupCurrent(token)) return;
+          if (present) existing.push(root);
+        }
+        if (!this.watchSetupCurrent(token)) return;
+        this.watchSetupPending = false;
+        this.startWatches(existing, watchCx, token);
+      } catch {
+        if (this.watchSetupCurrent(token)) this.watchSetupPending = false;
+      }
     });
+    this.watchSetupTask = task;
+  }
+
+  startWatches(roots, cx, token) {
+    if (!this.watchSetupCurrent(token)) return;
+    if (!this.watches || typeof this.watches.clear !== "function") this.watches = new Map();
+    this.watches.clear();
+    for (const root of roots) {
+      if (!this.watchSetupCurrent(token)) return;
+      const entry = { root, active: true, pending: null, task: null, failed: false, immediate: 0 };
+      this.watches.set(root, entry);
+      try {
+        entry.task = cx.spawn(async (loopCx) => {
+          await this.watchLoop(root, entry, loopCx, token);
+        });
+      } catch {
+        entry.failed = true;
+        entry.active = false;
+      }
+    }
+  }
+
+  async watchLoop(root, entry, cx, token) {
+    try {
+      while (entry.active && this.watchSetupCurrent(token) && this.watches?.get(root) === entry) {
+        if (typeof herdr.watchFolder !== "function") {
+          entry.failed = true;
+          entry.active = false;
+          return;
+        }
+        const startedAt = Date.now();
+        let pending;
+        try {
+          pending = herdr.watchFolder(root);
+        } catch {
+          entry.failed = true;
+          entry.active = false;
+          return;
+        }
+        if (!pending || typeof pending.then !== "function") {
+          entry.failed = true;
+          entry.active = false;
+          return;
+        }
+        entry.pending = pending;
+        let changed;
+        try {
+          changed = await pending;
+        } catch {
+          if (entry.active && this.watches?.get(root) === entry) {
+            entry.failed = true;
+            entry.active = false;
+          }
+          return;
+        } finally {
+          if (entry.pending === pending) entry.pending = null;
+        }
+        if (!entry.active || !this.watchSetupCurrent(token) || this.watches?.get(root) !== entry) return;
+        if (!Array.isArray(changed) || changed.length === 0) {
+          // An empty result is indistinguishable from a reclaimed/cancelled
+          // watch here; stop watching and let the timer poll instead of
+          // spinning on an immediately-settled promise.
+          entry.failed = true;
+          entry.active = false;
+          return;
+        }
+        this.noteWatchChange(cx);
+        if (Date.now() - startedAt < WATCH_IMMEDIATE_MS) {
+          entry.immediate = (entry.immediate ?? 0) + 1;
+          if (entry.immediate >= WATCH_MAX_IMMEDIATE) {
+            // A watch that keeps resolving instantly must not starve timers
+            // or close handling; fall back to polling.
+            entry.failed = true;
+            entry.active = false;
+            return;
+          }
+        } else {
+          entry.immediate = 0;
+        }
+      }
+    } catch {
+      if (entry.active && this.watches?.get(root) === entry) {
+        entry.failed = true;
+        entry.active = false;
+      }
+    }
+  }
+
+  noteWatchChange(cx) {
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    if (!windowVisible()) {
+      this.refreshSkipped = true;
+      return;
+    }
+    if (this.watchRefreshPending || this.watchRefreshTimer) return;
+    const timer = cx.timer.after(WATCH_DEBOUNCE_MS, (timerCx) => {
+      if (this.watchRefreshTimer !== timer) return;
+      this.watchRefreshTimer = null;
+      if (this.closed || this.toolbarMode || checkingNow()) return;
+      if (!windowVisible()) {
+        this.refreshSkipped = true;
+        return;
+      }
+      this.requestWatchRefresh(timerCx);
+    });
+    this.watchRefreshTimer = timer;
+  }
+
+  requestWatchRefresh(cx) {
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    if (this.busy()) {
+      this.watchRefreshPending = true;
+      return;
+    }
+    this.refreshAll(cx);
+  }
+
+  flushPendingWatchRefresh(cx) {
+    if (this.closed || this.toolbarMode || checkingNow()) return;
+    if (!this.refreshSkipped && !this.watchRefreshPending) return;
+    if (this.busy()) return;
+    if (!windowVisible()) {
+      this.refreshSkipped = true;
+      return;
+    }
+    this.refreshAll(cx);
+  }
+
+  watchesCoverAll() {
+    const candidates = this.watchCandidates ?? [];
+    const required = this.watchRequired ?? [];
+    if (this.watchSetupPending || candidates.length === 0) return false;
+    if (required.length !== candidates.length) return false;
+    if (!this.watches || this.watches.size !== candidates.length) return false;
+    for (const entry of this.watches.values()) {
+      if (!entry.active || entry.failed) return false;
+    }
+    return true;
+  }
+
+  cancelWatches() {
+    this.watchToken = (this.watchToken ?? 0) + 1;
+    try { this.watchSetupTask?.cancel(); } catch { /* already gone */ }
+    this.watchSetupTask = null;
+    this.watchSetupPending = false;
+    this.watchCandidates = [];
+    this.watchRequired = [];
+    if (!this.watches) {
+      this.watches = new Map();
+      return;
+    }
+    for (const entry of this.watches.values()) {
+      entry.active = false;
+      try { entry.pending?.cancel(); } catch { /* already gone */ }
+      entry.pending = null;
+      try { entry.task?.cancel(); } catch { /* already gone */ }
+    }
+    this.watches.clear();
+  }
+
+  resumeIfVisible(cx) {
+    if (this.closed || this.toolbarMode || !cx || checkingNow()) return;
+    if (!this.refreshSkipped && !this.watchRefreshPending) return;
+    if (!windowVisible() || this.busy()) return;
+    this.refreshAll(cx);
   }
 
   machinesDir(timeZone) {
@@ -1081,13 +1407,21 @@ export default class Insights extends View {
       this.scheduleDashboard(syncCx, { force: true });
       const delay = envelope ? REMOTE_CONTINUE_MS[envelope.scan?.status] : undefined;
       if (delay && entry.stalls < REMOTE_MAX_STALLS) {
-        const timer = syncCx.timer.after(delay, (timerCx) => {
-          if (entry.timer !== timer || !active()) return;
-          entry.timer = null;
-          this.reconcileMachineRoster(timerCx);
-          if (active()) this.syncMachine(timerCx, name);
-        });
-        entry.timer = timer;
+        if (!windowVisible()) {
+          this.refreshSkipped = true;
+        } else {
+          const timer = syncCx.timer.after(delay, (timerCx) => {
+            if (entry.timer !== timer || !active()) return;
+            entry.timer = null;
+            if (!windowVisible()) {
+              this.refreshSkipped = true;
+              return;
+            }
+            this.reconcileMachineRoster(timerCx);
+            if (active()) this.syncMachine(timerCx, name);
+          });
+          entry.timer = timer;
+        }
       }
       syncCx.notify();
     });
@@ -1281,10 +1615,19 @@ export default class Insights extends View {
       this.cancelScanContinue();
       return;
     }
+    if (!windowVisible()) {
+      this.cancelScanContinue();
+      this.refreshSkipped = true;
+      return;
+    }
     if (this.scanContinueTimer) return;
     this.scanContinueTimer = cx.timer.after(delay, (timerCx) => {
       this.scanContinueTimer = null;
       if (this.closed) return;
+      if (!windowVisible()) {
+        this.refreshSkipped = true;
+        return;
+      }
       // A tick during an in-flight load/save must not be lost: refresh is a
       // no-op while busy, so keep the continuation armed until it can run.
       if (this.busy()) {
@@ -1335,12 +1678,16 @@ export default class Insights extends View {
       this.activityTask = null;
       if (kind === "refresh" && this.loading) {
         this.loading = false;
+        this.watchRefreshPending = false;
+        this.refreshSkipped = false;
         this.cancelProgress();
         this.error = "Refresh timed out after 35 seconds. Retry to try again.";
         timerCx.notify();
       }
       if (kind === "save" && this.saving) {
         this.saving = false;
+        this.watchRefreshPending = false;
+        this.refreshSkipped = false;
         this.saveError = "Saving timed out after 35 seconds. Retry to try again.";
         timerCx.notify();
       }
@@ -1461,6 +1808,8 @@ export default class Insights extends View {
       return;
     }
     if (this.busy()) return;
+    this.refreshSkipped = false;
+    this.watchRefreshPending = false;
     this.cancelScanContinue();
     const generation = (this.activityGeneration ?? 0) + 1;
     this.activityGeneration = generation;
@@ -1475,42 +1824,46 @@ export default class Insights extends View {
     const remoteSettingsGeneration = this.remoteSettingsGeneration;
     const remoteRequest = ++this.remoteRequest;
     this.activityTask = cx.spawn(async (refreshCx) => {
-      let payload = null;
-      let failure = null;
       try {
-        const result = await exec(this.nodeBinary, [
-          presenter,
-          "snapshot",
-          "--store",
-          store,
-          "--home",
-          home(),
-          "--options",
-          JSON.stringify(options),
-        ]);
-        if (result.code !== 0) throw new Error(resultError(result));
-        payload = parseSnapshot(result.stdout);
-      } catch (error) {
-        failure = error;
-      } finally {
-        if (generation === this.activityGeneration) {
-          this.activityTask = null;
-          this.loading = false;
-          this.cancelWatchdog("refresh");
-          this.cancelProgress();
-          if (failure) {
-            this.error = sanitizeError(failure);
-            refreshCx.notify();
+        let payload = null;
+        let failure = null;
+        try {
+          const result = await exec(this.nodeBinary, [
+            presenter,
+            "snapshot",
+            "--store",
+            store,
+            "--home",
+            home(),
+            "--options",
+            JSON.stringify(options),
+          ]);
+          if (result.code !== 0) throw new Error(resultError(result));
+          payload = parseSnapshot(result.stdout);
+        } catch (error) {
+          failure = error;
+        } finally {
+          if (generation === this.activityGeneration) {
+            this.activityTask = null;
+            this.loading = false;
+            this.cancelWatchdog("refresh");
+            this.cancelProgress();
+            if (failure) {
+              this.error = sanitizeError(failure);
+              refreshCx.notify();
+            }
           }
         }
-      }
-      if (!payload || generation !== this.activityGeneration) return;
-      this.error = null;
-      try {
-        this.applySnapshot(payload, refreshCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
-      } catch (error) {
-        this.error = sanitizeError(error);
-        refreshCx.notify();
+        if (!payload || generation !== this.activityGeneration) return;
+        this.error = null;
+        try {
+          this.applySnapshot(payload, refreshCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
+        } catch (error) {
+          this.error = sanitizeError(error);
+          refreshCx.notify();
+        }
+      } finally {
+        this.flushPendingWatchRefresh(refreshCx);
       }
     });
   }
@@ -1807,53 +2160,57 @@ export default class Insights extends View {
     const remoteSettingsGeneration = this.remoteSettingsGeneration;
     const remoteRequest = ++this.remoteRequest;
     this.activityTask = cx.spawn(async (saveCx) => {
-      let payload = null;
-      let failure = null;
       try {
-        const result = await exec(this.nodeBinary, [
-          presenter,
-          "configure",
-          "--store",
-          store,
-          "--home",
-          home(),
-          "--config",
-          JSON.stringify(config),
-          "--options",
-          JSON.stringify(options),
-        ]);
-        if (result.code !== 0) throw new Error(resultError(result));
-        payload = parseSnapshot(result.stdout);
-      } catch (error) {
-        failure = error;
-      } finally {
-        if (generation === this.activityGeneration) {
-          this.activityTask = null;
-          this.saving = false;
-          this.cancelWatchdog("save");
-          if (failure) this.saveError = sanitizeError(failure);
-          saveCx.notify();
+        let payload = null;
+        let failure = null;
+        try {
+          const result = await exec(this.nodeBinary, [
+            presenter,
+            "configure",
+            "--store",
+            store,
+            "--home",
+            home(),
+            "--config",
+            JSON.stringify(config),
+            "--options",
+            JSON.stringify(options),
+          ]);
+          if (result.code !== 0) throw new Error(resultError(result));
+          payload = parseSnapshot(result.stdout);
+        } catch (error) {
+          failure = error;
+        } finally {
+          if (generation === this.activityGeneration) {
+            this.activityTask = null;
+            this.saving = false;
+            this.cancelWatchdog("save");
+            if (failure) this.saveError = sanitizeError(failure);
+            saveCx.notify();
+          }
         }
+        if (!payload || generation !== this.activityGeneration) return;
+        const draftUnchanged = this.draftSignature() === draftSignature;
+        if (draftUnchanged) {
+          this.configDirty = false;
+          this.editorDirty = false;
+          this.rootsDirty = false;
+          this.refreshDirty = false;
+        } else {
+          this.configDirty = true;
+        }
+        this.error = null;
+        this.saveError = null;
+        try {
+          this.applySnapshot(payload, saveCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
+          this.saveMessage = draftUnchanged ? "Configuration saved." : "Saved. Newer edits are still unsaved.";
+        } catch (error) {
+          this.saveError = sanitizeError(error);
+        }
+        saveCx.notify();
+      } finally {
+        this.flushPendingWatchRefresh(saveCx);
       }
-      if (!payload || generation !== this.activityGeneration) return;
-      const draftUnchanged = this.draftSignature() === draftSignature;
-      if (draftUnchanged) {
-        this.configDirty = false;
-        this.editorDirty = false;
-        this.rootsDirty = false;
-        this.refreshDirty = false;
-      } else {
-        this.configDirty = true;
-      }
-      this.error = null;
-      this.saveError = null;
-      try {
-        this.applySnapshot(payload, saveCx, { remoteSettingsGeneration, remoteRequest, remoteRoster: options.remoteRoster ?? null });
-        this.saveMessage = draftUnchanged ? "Configuration saved." : "Saved. Newer edits are still unsaved.";
-      } catch (error) {
-        this.saveError = sanitizeError(error);
-      }
-      saveCx.notify();
     });
   }
 
@@ -1924,8 +2281,9 @@ export default class Insights extends View {
     this.scheduleDashboard(cx, { force: true });
   }
 
-  render(_cx) {
+  render(cx) {
     if (this.toolbarMode) return this.toolbar();
+    this.resumeIfVisible(cx);
     const c = tokens(theme());
     const width = this.width || 960;
     const padding = width < 620 ? G.md : width < 900 ? G.lg : G.xl;
