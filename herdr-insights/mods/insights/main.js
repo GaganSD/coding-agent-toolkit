@@ -1,6 +1,6 @@
 // Insights: a native, local-only usage dashboard. No DOM, no shell, no stored cx.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { exec, appHome, home, theme, settings, nextCommand, props, run, readTextFile, writeTextFile, pickFolder, notify, machines } from "herdr";
 import * as herdr from "herdr";
 import { exists, mkdir, unlink, writeFile } from "fs/promises";
@@ -64,6 +64,7 @@ const FILTER_DETAIL_ROW_HEIGHT = 40;
 const FILTER_OPTION_MAX_VISIBLE_ROWS = 10;
 const STATUS_SOURCE_ROW_HEIGHT = 36;
 const STATUS_SOURCE_MAX_VISIBLE_ROWS = 5;
+const FILTER_FIELDS = ["machine", "source", "provider", "model", "project"];
 
 function shortFileName(value) {
   if (typeof value !== "string" || value.length === 0) return "";
@@ -639,8 +640,8 @@ export default class Insights extends View {
 
     this.overlay = props()?.overlay ?? null;
     this.windowMode = Boolean(this.overlay);
-    this.filterHandles = new Map(["machine", "source", "provider", "model", "project"]
-      .map((field) => [field, cx.focus_handle()]));
+    this.filterHandles = new Map(FILTER_FIELDS.map((field) => [field, cx.focus_handle()]));
+    this.filterScroll = new Map(FILTER_FIELDS.map((field) => [field, VirtualListScrollHandle.new()]));
     this.openOptionIndex = 0;
     if (this.windowMode) this.handle.focus();
     this.snapshot = null;
@@ -805,6 +806,10 @@ export default class Insights extends View {
       try { state.release(); } catch { /* already released */ }
     }
     try { this.configEditor?.release(); } catch { /* already released */ }
+    for (const scroll of this.filterScroll?.values() ?? []) {
+      try { scroll.release(); } catch { /* already released */ }
+    }
+    this.filterScroll = new Map();
     this.refreshInput = null;
     this.configEditor = null;
     this.settingsTask = null;
@@ -2606,6 +2611,7 @@ export default class Insights extends View {
           const active = nextOptions.options.findIndex((option) => option.value === value);
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle("machine")?.focus?.();
+          this.revealFilterOption("machine", this.openOptionIndex);
         }
         changeCx.notify();
       });
@@ -2676,6 +2682,7 @@ export default class Insights extends View {
           const active = nextOptions.options.findIndex((option) => option.value === value);
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle(field)?.focus?.();
+          this.revealFilterOption(field, this.openOptionIndex);
         }
         changeCx.notify();
       });
@@ -2688,6 +2695,15 @@ export default class Insights extends View {
 
   filterHandle(field) {
     return this.filterHandles?.get(field) ?? this.handle ?? null;
+  }
+
+  filterScrollHandle(field) {
+    return this.filterScroll?.get(field) ?? null;
+  }
+
+  revealFilterOption(field, index) {
+    if (!Number.isFinite(index) || index < 0) return;
+    this.filterScrollHandle(field)?.scroll_to_item?.(index);
   }
 
   filterMenuContent(field, value, options, c, onPick) {
@@ -2722,6 +2738,7 @@ export default class Insights extends View {
         const current = Math.min(Math.max(0, Number(this.openOptionIndex) || 0), rowCount - 1);
         const delta = key === "down" ? 1 : -1;
         this.openOptionIndex = (current + delta + rowCount) % rowCount;
+        this.revealFilterOption(field, this.openOptionIndex);
         keyCx?.stop_propagation?.();
         keyCx?.notify?.();
       } else if (key === "enter" || key === " " || key === "space") {
@@ -2750,7 +2767,7 @@ export default class Insights extends View {
             .when(Boolean(option.detail), (el) => el.child(div().text_size(T.label).text_color(c.dim).truncate().child(option.detail))))
           .child(div().text_size(T.label).text_color(c.dim).child(option.meta ?? "")));
     };
-    const list = v_virtual_list(
+    let list = v_virtual_list(
       listId,
       rowCount,
       rowHeight,
@@ -2761,6 +2778,11 @@ export default class Insights extends View {
       const index = options.options.findIndex((option, optionIndex) => optionKey(option, optionIndex) === key);
       if (index >= 0) activate(index, clickCx);
     });
+    const listScroll = this.filterScrollHandle(field);
+    if (listScroll) {
+      list = list.track_scroll(listScroll);
+      if (rowCount > 0) listScroll.scroll_to_item(activeIndex);
+    }
     const listFocus = this.filterHandle(field);
     const listBody = v_flex().relative().w_full().h(listHeight)
       .when(Boolean(listFocus), (el) => el.track_focus(listFocus))

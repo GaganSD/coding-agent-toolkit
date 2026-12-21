@@ -98,6 +98,18 @@ const hostModules = {
     export const Scrollbar = {
       new: element, horizontal: element, vertical: (id) => element().scrollbar(id),
     };
+    export const VirtualListScrollHandle = {
+      new() {
+        const handle = {
+          calls: [],
+          scroll_to_item(index, strategy) { handle.calls.push([index, strategy]); },
+          scroll_to_bottom() {},
+          release() { handle.released = true; return true; },
+        };
+        (globalThis.__insightsTestScrollHandles ??= []).push(handle);
+        return handle;
+      },
+    };
     export const v_virtual_list = (id, item_count, item_sizes, get_key, render) => {
       const el = element();
       el._virtualList = { id, item_count, item_sizes, get_key, render };
@@ -418,6 +430,15 @@ function blankInstance() {
     is_focused() { return this.focused; },
     release() { return true; },
   }]));
+  instance.filterScroll = new Map(["machine", "source", "provider", "model", "project"].map((field) => {
+    const handle = {
+      calls: [],
+      scroll_to_item(index, strategy) { handle.calls.push([index, strategy]); },
+      scroll_to_bottom() {},
+      release() { handle.released = true; return true; },
+    };
+    return [field, handle];
+  }));
   instance.presenterPath = () => "/app/mods/insights/presenter.mjs";
   instance.storePath = () => "/app/data/insights/insights.json";
   return instance;
@@ -1266,6 +1287,53 @@ test("filter options support keyboard activation with unique virtual keys", () =
   instance.openOptionIndex = 2;
   list.calls.find(([name]) => name === "on_item_click")[1][0](list._virtualList.get_key(2), cx);
   assert.deepEqual(picked, ["all", "model-1", "model-1"]);
+});
+
+test("filter keyboard navigation scrolls long lists, wraps, and reveals the selection on reopen", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const cx = fakeCx();
+  instance.machineFilter = "all";
+  instance.dashboard = {
+    machines: [
+      { name: null },
+      ...Array.from({ length: 30 }, (_, index) => ({ name: `remote-${String(index).padStart(2, "0")}` })),
+    ],
+  };
+  const scroll = instance.filterScroll.get("machine");
+  const menu = () => instance.machineBar(c).childNodes[0];
+  menu().onOpenChange(true, cx);
+  assert.equal(instance.openFilter, "ins-machine-filter");
+  assert.equal(instance.openOptionIndex, 0);
+  assert.equal(scroll.calls.at(-1)[0], 0, "opening reveals the selected item");
+  const content = menu().contentEl;
+  const list = virtualList(content, "ins-machine-filter-list");
+  assert.ok(list);
+  assert.ok(list.calls.some(([name, args]) => name === "track_scroll" && args[0] === scroll),
+    "the virtual list is attached to the per-filter scroll handle");
+  const body = findElement(content, (node) => node.calls?.some(([name]) => name === "track_focus")
+    && node.calls?.some(([name]) => name === "on_key_down"));
+  assert.ok(body);
+  const keyHandler = body.calls.find(([name]) => name === "on_key_down")[1][0];
+
+  instance.openOptionIndex = 9;
+  keyHandler({ key: "down", modifiers: {} }, cx);
+  assert.equal(instance.openOptionIndex, 10, "Down moves past the tenth option");
+  assert.equal(scroll.calls.at(-1)[0], 10, "the eleventh option is revealed");
+
+  instance.openOptionIndex = 0;
+  keyHandler({ key: "up", modifiers: {} }, cx);
+  assert.equal(instance.openOptionIndex, instance.openOptions.options.length - 1, "Up wraps to the last option");
+  assert.equal(scroll.calls.at(-1)[0], instance.openOptionIndex, "the wrapped option is revealed");
+
+  instance.openFilter = null;
+  instance.openOptions = null;
+  instance.openOptionIndex = 0;
+  scroll.calls.length = 0;
+  instance.machineFilter = "remote-20";
+  menu().onOpenChange(true, cx);
+  assert.equal(instance.openOptionIndex, 22, "reopening selects the configured off-screen option");
+  assert.equal(scroll.calls.at(-1)[0], 22, "reopening reveals the off-screen selection");
 });
 
 test("filter rows with two-line detail reserve taller virtual slots", () => {

@@ -29,6 +29,7 @@ const hostModules = {
     export const EditorState = { new: element };
     export const Popover = { new: element };
     export const Scrollbar = { new: element, horizontal: element, vertical: element };
+    export const VirtualListScrollHandle = { new: () => ({ scroll_to_item() {}, release() { return true; } }) };
     export const v_virtual_list = element;
   `,
   herdr: `
