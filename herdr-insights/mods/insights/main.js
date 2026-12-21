@@ -642,6 +642,7 @@ export default class Insights extends View {
     this.windowMode = Boolean(this.overlay);
     this.filterHandles = new Map(FILTER_FIELDS.map((field) => [field, cx.focus_handle()]));
     this.filterScroll = new Map(FILTER_FIELDS.map((field) => [field, VirtualListScrollHandle.new()]));
+    this.pendingFilterReveal = null;
     this.openOptionIndex = 0;
     if (this.windowMode) this.handle.focus();
     this.snapshot = null;
@@ -810,6 +811,7 @@ export default class Insights extends View {
       try { scroll.release(); } catch { /* already released */ }
     }
     this.filterScroll = new Map();
+    this.pendingFilterReveal = null;
     this.refreshInput = null;
     this.configEditor = null;
     this.settingsTask = null;
@@ -1383,6 +1385,7 @@ export default class Insights extends View {
       this.openFilter = null;
       this.openOptions = null;
       this.openOptionIndex = 0;
+      if (this.pendingFilterReveal?.field === "machine") this.pendingFilterReveal = null;
       this.handle?.focus?.();
     }
     // Never render totals or status prepared against a previous membership.
@@ -2307,6 +2310,7 @@ export default class Insights extends View {
     this.openFilter = null;
     this.openOptions = null;
     this.openOptionIndex = 0;
+    this.pendingFilterReveal = null;
     if (hadOpenFilter) this.handle?.focus?.();
     this.reconcileMachineRoster(cx);
     this.showSettings = true;
@@ -2354,6 +2358,7 @@ export default class Insights extends View {
       if (this.openFilter) {
         this.openFilter = null;
         this.openOptions = null;
+        this.pendingFilterReveal = null;
         this.handle?.focus?.();
         cx?.stop_propagation?.();
         cx?.notify?.();
@@ -2620,9 +2625,10 @@ export default class Insights extends View {
           const active = nextOptions.options.findIndex((option) => option.value === value);
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle("machine")?.focus?.();
-          this.revealFilterOption("machine", this.openOptionIndex);
+          this.requestFilterReveal("machine", this.openOptionIndex);
         } else {
           this.openOptionIndex = 0;
+          if (this.pendingFilterReveal?.field === "machine") this.pendingFilterReveal = null;
           this.handle?.focus?.();
         }
         changeCx.notify();
@@ -2695,9 +2701,10 @@ export default class Insights extends View {
           const active = nextOptions.options.findIndex((option) => option.value === value);
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle(field)?.focus?.();
-          this.revealFilterOption(field, this.openOptionIndex);
+          this.requestFilterReveal(field, this.openOptionIndex);
         } else {
           this.openOptionIndex = 0;
+          if (this.pendingFilterReveal?.field === field) this.pendingFilterReveal = null;
           this.handle?.focus?.();
         }
         changeCx.notify();
@@ -2717,9 +2724,17 @@ export default class Insights extends View {
     return this.filterScroll?.get(field) ?? null;
   }
 
-  revealFilterOption(field, index) {
-    if (!Number.isFinite(index) || index < 0) return;
-    this.filterScrollHandle(field)?.scroll_to_item?.(index);
+  requestFilterReveal(field, index) {
+    this.pendingFilterReveal = Number.isFinite(index) && index >= 0 ? { field, index } : null;
+  }
+
+  consumeFilterReveal(field, listScroll, rowCount) {
+    const pending = this.pendingFilterReveal;
+    if (!pending || pending.field !== field || !listScroll) return;
+    this.pendingFilterReveal = null;
+    if (rowCount <= 0) return;
+    const index = Math.min(Math.max(0, Number(pending.index) || 0), rowCount - 1);
+    listScroll.scroll_to_item?.(index);
   }
 
   filterMenuContent(field, value, options, c, onPick) {
@@ -2736,6 +2751,7 @@ export default class Insights extends View {
       if (!option) return;
       this.openFilter = null;
       this.openOptions = null;
+      if (this.pendingFilterReveal?.field === field) this.pendingFilterReveal = null;
       this.openOptionIndex = 0;
       onPick(option.value, clickCx);
       this.handle?.focus?.();
@@ -2747,6 +2763,7 @@ export default class Insights extends View {
       if (key === "escape") {
         this.openFilter = null;
         this.openOptions = null;
+        if (this.pendingFilterReveal?.field === field) this.pendingFilterReveal = null;
         this.handle?.focus?.();
         keyCx?.stop_propagation?.();
         keyCx?.notify?.();
@@ -2754,7 +2771,7 @@ export default class Insights extends View {
         const current = Math.min(Math.max(0, Number(this.openOptionIndex) || 0), rowCount - 1);
         const delta = key === "down" ? 1 : -1;
         this.openOptionIndex = (current + delta + rowCount) % rowCount;
-        this.revealFilterOption(field, this.openOptionIndex);
+        this.requestFilterReveal(field, this.openOptionIndex);
         keyCx?.stop_propagation?.();
         keyCx?.notify?.();
       } else if (key === "enter" || key === " " || key === "space") {
@@ -2797,7 +2814,7 @@ export default class Insights extends View {
     const listScroll = this.filterScrollHandle(field);
     if (listScroll) {
       list = list.track_scroll(listScroll);
-      if (rowCount > 0) listScroll.scroll_to_item(activeIndex);
+      this.consumeFilterReveal(field, listScroll, rowCount);
     }
     const listFocus = this.filterHandle(field);
     const listBody = v_flex().relative().w_full().h(listHeight)

@@ -439,6 +439,7 @@ function blankInstance() {
     };
     return [field, handle];
   }));
+  instance.pendingFilterReveal = null;
   instance.presenterPath = () => "/app/mods/insights/presenter.mjs";
   instance.storePath = () => "/app/data/insights/insights.json";
   return instance;
@@ -1387,12 +1388,17 @@ test("filter keyboard navigation scrolls long lists, wraps, and reveals the sele
   menu().onOpenChange(true, cx);
   assert.equal(instance.openFilter, "ins-machine-filter");
   assert.equal(instance.openOptionIndex, 0);
-  assert.equal(scroll.calls.at(-1)[0], 0, "opening reveals the selected item");
+  assert.equal(scroll.calls.length, 0, "opening queues its reveal until the list is attached");
   const content = menu().contentEl;
   const list = virtualList(content, "ins-machine-filter-list");
   assert.ok(list);
   assert.ok(list.calls.some(([name, args]) => name === "track_scroll" && args[0] === scroll),
     "the virtual list is attached to the per-filter scroll handle");
+  assert.equal(scroll.calls.at(-1)[0], 0, "attaching the list consumes the open reveal");
+  const afterOpen = scroll.calls.length;
+  menu();
+  menu();
+  assert.equal(scroll.calls.length, afterOpen, "plain re-renders issue no scroll request");
   const body = findElement(content, (node) => node.calls?.some(([name]) => name === "track_focus")
     && node.calls?.some(([name]) => name === "on_key_down"));
   assert.ok(body);
@@ -1401,21 +1407,31 @@ test("filter keyboard navigation scrolls long lists, wraps, and reveals the sele
   instance.openOptionIndex = 9;
   keyHandler({ key: "down", modifiers: {} }, cx);
   assert.equal(instance.openOptionIndex, 10, "Down moves past the tenth option");
+  assert.equal(scroll.calls.length, afterOpen, "the arrow key queues one reveal");
+  menu();
+  assert.equal(scroll.calls.length, afterOpen + 1, "the next render consumes the arrow reveal");
   assert.equal(scroll.calls.at(-1)[0], 10, "the eleventh option is revealed");
+  menu();
+  assert.equal(scroll.calls.length, afterOpen + 1, "another unchanged render adds no request");
 
   instance.openOptionIndex = 0;
   keyHandler({ key: "up", modifiers: {} }, cx);
   assert.equal(instance.openOptionIndex, instance.openOptions.options.length - 1, "Up wraps to the last option");
+  menu();
   assert.equal(scroll.calls.at(-1)[0], instance.openOptionIndex, "the wrapped option is revealed");
 
   instance.openFilter = null;
   instance.openOptions = null;
   instance.openOptionIndex = 0;
+  instance.pendingFilterReveal = null;
   scroll.calls.length = 0;
   instance.machineFilter = "remote-20";
   menu().onOpenChange(true, cx);
   assert.equal(instance.openOptionIndex, 22, "reopening selects the configured off-screen option");
-  assert.equal(scroll.calls.at(-1)[0], 22, "reopening reveals the off-screen selection");
+  assert.equal(scroll.calls.length, 0, "reopening queues its reveal");
+  menu();
+  assert.equal(scroll.calls.at(-1)[0], 22, "reopening reveals the off-screen selection once attached");
+  assert.equal(scroll.calls.length, 1, "the reopen reveal is one-shot");
 });
 
 test("filter rows with two-line detail reserve taller virtual slots", () => {
