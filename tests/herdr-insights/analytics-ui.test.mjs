@@ -657,6 +657,13 @@ test("toolbar renders the Insights button and icon without activating it", async
   }
   assert.deepEqual(state.commands, [], "render must have no side effects");
 
+  const focusStyle = root.calls.find(([name]) => name === "focus");
+  assert.ok(focusStyle, "the focused toolbar shows a visible indicator");
+  const styleTarget = globalThis.__insightsTestNative.create();
+  focusStyle[1][0](styleTarget);
+  assert.ok(styleTarget.calls.some(([name]) => name === "border_1"), "focus style draws a border");
+  assert.ok(styleTarget.calls.some(([name]) => name === "border_color"), "focus style uses the accent color");
+
   let stopped = false;
   button.calls.find(([name]) => name === "on_mouse_down")[1][1]({}, {
     stop_propagation() { stopped = true; },
@@ -848,6 +855,81 @@ test("Escape dismisses an open filter popover before closing the window", () => 
   keyHandler({ key: "escape", modifiers: {} }, keyCx);
   assert.deepEqual(state.closedOverlays, ["insights-window"]);
   instance.close();
+});
+
+test("closing filter popovers restores focus, ignores stale closes, and roster changes refocus", () => {
+  const state = useHerdr();
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const cx = fakeCx();
+  instance.dashboard = { machines: [{ name: null }, { name: "box" }] };
+  const machineMenu = () => instance.machineBar(c).childNodes[0];
+  const facet = { total: 0, stats: [] };
+  const config = { sources: [] };
+  const modelMenu = () => instance.filterMenu("model", "Model", "all", facet, config, c, () => {});
+
+  machineMenu().onOpenChange(true, cx);
+  assert.equal(instance.openFilter, "ins-machine-filter");
+  assert.equal(instance.openOptionIndex, 0);
+  modelMenu().onOpenChange(true, cx);
+  assert.equal(instance.openFilter, "ins-model-filter");
+  machineMenu().onOpenChange(false, cx);
+  assert.equal(instance.openFilter, "ins-model-filter", "a stale close cannot clear another open popover");
+  instance.handle.focused = false;
+  modelMenu().onOpenChange(false, cx);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.openOptions, null);
+  assert.equal(instance.handle.focused, true, "closing returns focus to the view");
+
+  machineMenu().onOpenChange(true, cx);
+  instance.handle.focused = false;
+  machineMenu().onOpenChange(false, cx);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.handle.focused, true, "the machine popover close also restores focus");
+
+  machineMenu().onOpenChange(true, cx);
+  assert.equal(instance.openFilter, "ins-machine-filter");
+  instance.handle.focused = false;
+  state.machines = [{ name: "other" }];
+  instance.reconcileMachineRoster(cx);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.handle.focused, true, "a roster change closing the machine filter restores focus");
+});
+
+test("opening Settings clears an open filter and returning does not reopen it", () => {
+  useHerdr();
+  const instance = blankInstance();
+  instance.snapshot = savedSnapshot();
+  instance.configDraft = structuredClone(instance.snapshot.config);
+  instance.openFilter = "ins-model-filter";
+  instance.openOptions = { truncated: false, options: [{ value: "all", label: "All models" }] };
+  instance.openOptionIndex = 1;
+  instance.handle.focused = false;
+  const cx = fakeCx();
+  instance.handleKey({ key: "s", modifiers: {} }, cx);
+  assert.equal(instance.showSettings, true);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.openOptions, null);
+  assert.equal(instance.openOptionIndex, 0);
+  assert.equal(instance.handle.focused, true);
+  instance.leaveSettings(cx);
+  assert.equal(instance.openFilter, null);
+  assert.equal(instance.openOptions, null);
+});
+
+test("s shortcut does not open Settings before the first snapshot loads", () => {
+  const instance = blankInstance();
+  instance.snapshot = null;
+  const opened = [];
+  instance.openSettings = (cx) => opened.push(cx);
+  const root = instance.render(fakeCx());
+  const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
+  const cx = fakeCx();
+  keyHandler({ key: "s", modifiers: {} }, cx);
+  assert.deepEqual(opened, [], "no snapshot yet, so Settings stays closed");
+  instance.snapshot = savedSnapshot();
+  keyHandler({ key: "s", modifiers: {} }, cx);
+  assert.equal(opened.length, 1, "once a snapshot exists, s opens Settings");
 });
 
 test("Escape and the close control close a window overlay and its controls stop drag", () => {

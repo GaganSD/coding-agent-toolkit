@@ -1382,6 +1382,8 @@ export default class Insights extends View {
     if (this.openFilter === "ins-machine-filter") {
       this.openFilter = null;
       this.openOptions = null;
+      this.openOptionIndex = 0;
+      this.handle?.focus?.();
     }
     // Never render totals or status prepared against a previous membership.
     this.remoteRevision += 1;
@@ -2301,6 +2303,11 @@ export default class Insights extends View {
   }
 
   openSettings(cx) {
+    const hadOpenFilter = Boolean(this.openFilter);
+    this.openFilter = null;
+    this.openOptions = null;
+    this.openOptionIndex = 0;
+    if (hadOpenFilter) this.handle?.focus?.();
     this.reconcileMachineRoster(cx);
     this.showSettings = true;
     this.syncSettingsControls();
@@ -2368,7 +2375,7 @@ export default class Insights extends View {
     else if (key === "[") this.setYear(1, cx);
     else if (key === "]") this.setYear(-1, cx);
     else if (key === "r") this.refreshAll(cx);
-    else if (key === "s") this.openSettings(cx);
+    else if (key === "s" && this.snapshot) this.openSettings(cx);
     else return;
     cx?.stop_propagation?.();
     cx?.notify?.();
@@ -2428,6 +2435,7 @@ export default class Insights extends View {
     return h_flex().size_full().pr(10).items_center()
       .track_focus(this.handle)
       .on_key_down((event, keyCx) => this.toolbarKey(event, keyCx))
+      .focus((style) => style.border_1().border_color(t.accent))
       .bg(t.chrome).border_b(1).border_color(t.border)
       .child(h_flex().id("insights-open").h(26).px(8).gap(5).flex_none()
         .items_center().rounded(6).text_size(12).bg(t.chrome).text_color(t.muted)
@@ -2593,6 +2601,7 @@ export default class Insights extends View {
     const menu = Popover.new(id).trigger(menuTrigger("ins-machine-trigger", "Machine", machineLabel(value), value !== "all", c))
       .open(this.openFilter === id)
       .on_open_change((open, changeCx) => {
+        if (!open && this.openFilter !== id) return;
         const nextOptions = open ? {
           truncated: false,
           options: [
@@ -2612,6 +2621,9 @@ export default class Insights extends View {
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle("machine")?.focus?.();
           this.revealFilterOption("machine", this.openOptionIndex);
+        } else {
+          this.openOptionIndex = 0;
+          this.handle?.focus?.();
         }
         changeCx.notify();
       });
@@ -2674,6 +2686,7 @@ export default class Insights extends View {
     const menu = Popover.new(id).trigger(trigger)
       .open(this.openFilter === id)
       .on_open_change((open, changeCx) => {
+        if (!open && this.openFilter !== id) return;
         // Menu data is prepared in this event, never in the 50 ms render pass.
         const nextOptions = open ? buildFacetOptions(field, facet, config) : null;
         this.openFilter = open ? id : null;
@@ -2683,6 +2696,9 @@ export default class Insights extends View {
           this.openOptionIndex = active >= 0 ? active : 0;
           this.filterHandle(field)?.focus?.();
           this.revealFilterOption(field, this.openOptionIndex);
+        } else {
+          this.openOptionIndex = 0;
+          this.handle?.focus?.();
         }
         changeCx.notify();
       });
