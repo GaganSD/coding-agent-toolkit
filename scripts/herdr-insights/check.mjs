@@ -118,6 +118,7 @@ async function checkFiles() {
     ".gitignore",
     "INSTALL.md",
     "RECIPE.md",
+    "keys.json",
     "preview.png",
     "mods/insights/main.js",
     "mods/insights/mod.json",

@@ -4,6 +4,10 @@ import path from "node:path";
 import { lstatOrNull } from "../../herdr-insights/scripts/lib.mjs";
 import { validatePng } from "./png.mjs";
 
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export async function inspectDistribution(packageRoot) {
   const errors = [];
   const notes = [];
@@ -13,7 +17,6 @@ export async function inspectDistribution(packageRoot) {
   }
   for (const [relative, message] of [
     ["layouts", "Herdr mods must not ship layouts/"],
-    ["keys.json", "Herdr mods must not ship keys.json"],
     ["tests", "Developer tests and fixtures must stay outside herdr-insights/"],
   ]) {
     try {
@@ -21,6 +24,40 @@ export async function inspectDistribution(packageRoot) {
     } catch (error) {
       errors.push(`Cannot inspect ${relative}: ${error.message}`);
     }
+  }
+
+  try {
+    const keysPath = path.join(packageRoot, "keys.json");
+    const stat = await lstatOrNull(keysPath);
+    if (stat) {
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        errors.push("keys.json must be a regular file");
+      } else {
+        const keys = JSON.parse(await fs.readFile(keysPath, "utf8"));
+        if (!isPlainObject(keys)) {
+          errors.push("keys.json must contain a JSON object");
+        } else {
+          for (const [section, entries] of Object.entries(keys)) {
+            if (!/^(?:global|terminal|layout:[a-zA-Z0-9][a-zA-Z0-9_-]*|mod:[a-zA-Z0-9][a-zA-Z0-9_-]*)$/.test(section)) {
+              errors.push(`keys.json has an unsupported section: ${section}`);
+            } else if (!isPlainObject(entries)) {
+              errors.push(`keys.json section ${section} must be an object`);
+            } else {
+              for (const [key, action] of Object.entries(entries)) {
+                const validAction = (typeof action === "string" && action.length > 0) ||
+                  (isPlainObject(action) && typeof action.command === "string" && action.command.length > 0 &&
+                    (action.args === undefined || isPlainObject(action.args)));
+                if (key.length === 0 || !validAction) {
+                  errors.push(`keys.json has an invalid binding: ${section}.${key}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (error) {
+    errors.push(`Invalid keys.json: ${error.message}`);
   }
 
   try {
@@ -58,6 +95,18 @@ export async function inspectDistribution(packageRoot) {
     );
     if (mod.title !== "Insights" || mod.place !== "none") {
       errors.push('mod.json must use title "Insights" and place "none"');
+    }
+    if (mod.palette !== undefined) {
+      if (!Array.isArray(mod.palette) || mod.palette.length === 0) {
+        errors.push("mod.json palette must be a non-empty array");
+      } else {
+        for (const entry of mod.palette) {
+          if (!isPlainObject(entry) || typeof entry.title !== "string" || entry.title.length === 0 ||
+              typeof entry.command !== "string" || entry.command.length === 0) {
+            errors.push("mod.json palette entries need a title and command");
+          }
+        }
+      }
     }
   } catch (error) {
     errors.push(`Invalid Herdr distribution: ${error.message}`);

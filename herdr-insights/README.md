@@ -23,7 +23,17 @@ cd coding-agent-toolkit
 npm run install:local --prefix herdr-insights
 ```
 
-The installer adds an **Insights** button beside the native tabs. It does not change your tabs, keys, terminals or usage data.
+The installer copies the mod and leaves layouts, keys, tabs, terminals and usage data untouched. Open **Insights** from the command palette (search "Insights") or add `-- --open` to open a tab after install.
+
+The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
+
+For an optional **Insights** button beside the native tabs, add `-- --toolbar`:
+
+```bash
+npm run install:local --prefix herdr-insights -- --toolbar
+```
+
+The toolbar button reuses the current space's existing Insights tab. The palette entry opens an Insights tab because Herdr mod commands require a visible listening copy.
 
 ## Use
 

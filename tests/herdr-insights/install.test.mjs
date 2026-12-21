@@ -287,12 +287,13 @@ test("locally edited owned files are refused unless --force is explicit", async 
     path.join(sourceRoot, "mods", "insights", "main.js"),
     "reviewed edit\n",
   );
+  const logBefore = (await readLog(fake)).length;
 
   const refused = runInstall({ appHome, fake, sourceRoot });
   assertFailure(refused);
   assert.match(refused.stderr, /edited locally/i);
   assert.equal(await fs.readFile(targetMain, "utf8"), "local edit\n");
-  assert.equal((await readLog(fake)).length, 3);
+  assert.equal((await readLog(fake)).length, logBefore);
 
   const forced = runInstall({ appHome, fake, sourceRoot, extra: ["--force"] });
   assertSuccess(forced);
@@ -701,6 +702,22 @@ test("uninstaller remains usable on an older Node runtime", async (t) => {
     await exists(path.join(appHome, "data", "insights", "install-manifest.json")),
     false,
   );
+});
+
+test("default install leaves layouts untouched and does not query or clone them", async (t) => {
+  const root = await temporaryRoot(t);
+  const sourceRoot = await createSource(root);
+  const appHome = path.join(root, "app home");
+  await writeTree(appHome, APP_FILES);
+  const fake = await createFakeRunner(root);
+
+  assertSuccess(runInstall({ appHome, fake, sourceRoot }));
+  assert.deepEqual(await listFiles(path.join(appHome, "layouts")), ["main.json"]);
+  assert.equal(await fs.readFile(path.join(appHome, "layouts/main.json"), "utf8"), TOOLBAR_LAYOUT);
+  assert.equal(await exists(path.join(appHome, "data/insights/toolbar-install.json")), false);
+  const log = await readLog(fake);
+  assert.ok(!log.some((entry) => entry.args[0] === "do" || entry.args[0] === "status"),
+    "default installation must not touch layouts or open tabs");
 });
 
 test("async smoke test refuses to open a window without explicit opt-in", async (t) => {

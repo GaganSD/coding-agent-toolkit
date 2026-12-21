@@ -27,7 +27,12 @@ import {
   withInstallerLock,
 } from "./lib.mjs";
 
-import { applyToolbar, prepareToolbar } from "./toolbar.mjs";
+import {
+  applyToolbar,
+  clearStaleToolbarRecord,
+  prepareStaleToolbarCleanup,
+  prepareToolbar,
+} from "./toolbar.mjs";
 
 function usage() {
   return `Insights local installer
@@ -38,16 +43,20 @@ Usage:
 
 Options:
   --open                Open an Insights tab after installation (optional)
+  --toolbar             Add an Insights button beside the tab bar by cloning the selected layout (opt-in)
   --force               Replace owned files edited locally (never unowned files or links)
   --source <folder>     Source package folder containing mods/insights (development)
   --app-home <folder>   Herdr app home (default: $HERDR_APP_HOME or ~/.config/herdr-app)
   -h, --help            Show this help
 
-The installer copies mods/insights and creates a personal layout with an Insights
-button beside the original tabs mod. It never edits shipped layouts/mods, keys,
-terminals, or insights.json. It generates mods/insights/runtime.json with the
-absolute Node executable used for installation. It does not publish or use the
-network.
+By default the installer copies mods/insights and leaves layouts and keys
+untouched. The shipped keys.json is only a suggestion to merge into the
+person's keys.json following Herdr's AGENTS.md. Open Insights from the command
+palette (search "Insights"). With --toolbar the installer also creates or keeps
+a personal layout with an Insights button beside the original tabs mod. It
+never edits shipped layouts/mods, keys, terminals, or insights.json. It
+generates mods/insights/runtime.json with the absolute Node executable used for
+installation. It does not publish or use the network.
 `;
 }
 
@@ -58,6 +67,7 @@ function parseArgs(argv) {
     help: false,
     open: false,
     source: null,
+    toolbar: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -73,6 +83,10 @@ function parseArgs(argv) {
     }
     if (argument === "--force") {
       options.force = true;
+      continue;
+    }
+    if (argument === "--toolbar") {
+      options.toolbar = true;
       continue;
     }
     if (argument === "--source") {
@@ -333,13 +347,16 @@ async function main() {
     await withInstallerLock(appHome, async () => {
       // Preflight every target before changing the live mod.
       let plan = await prepareInstall(appHome, source, options.force);
-      const toolbar = await prepareToolbar(appHome);
+      const toolbar = options.toolbar
+        ? await prepareToolbar(appHome)
+        : await prepareStaleToolbarCleanup(appHome);
       await checkInstallSource(source);
       // Native checks yield to the running app. Refuse edits/collisions made
       // during validation before replacing any live files.
       plan = await prepareInstall(appHome, plan.source, options.force);
       await applyInstall(plan);
-      await applyToolbar(toolbar);
+      if (options.toolbar) await applyToolbar(toolbar);
+      else await clearStaleToolbarRecord(toolbar);
       // Default installation never opens a tab.
       if (options.open) {
         const opened = await runHerdr(["do", "tab.new", '{"name":"Insights","mod":"insights"}'], {
@@ -347,7 +364,7 @@ async function main() {
         });
         relayHerdrOutput(opened);
         if (opened.error || opened.code !== 0 || opened.signal) {
-          throw new Error(`${herdrFailure(opened, "Opening Insights")}\nFiles are installed; open the tab from the toolbar.`);
+          throw new Error(`${herdrFailure(opened, "Opening Insights")}\nFiles are installed; open the tab from the command palette.`);
         }
         console.log("Opened the Insights tab.");
       }
