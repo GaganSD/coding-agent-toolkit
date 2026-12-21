@@ -105,6 +105,10 @@ export function statCell(label, display, c, options = {}) {
       .tooltip(options.tooltip ?? String(display)).child(display));
 }
 
+function stopPress(el, c) {
+  return c?.overlayWindow ? el.on_mouse_down("left", (_event, cx) => cx.stop_propagation()) : el;
+}
+
 /**
  * One button family: primary (filled solid), outline (card with border),
  * and ghost (no fill). Buttons are native gpui-base
@@ -143,7 +147,7 @@ export function button(id, label, onClick, c, options = {}) {
   const content = typeof label === "string"
     ? div().text_size(options.textSize ?? T.body).font_medium().text_color(foreground).child(label)
     : label;
-  return el.child(content);
+  return stopPress(el.child(content), c);
 }
 
 export function iconButton(id, glyph, label, onClick, c, options = {}) {
@@ -162,14 +166,14 @@ export function segmented(id, items, value, onChange, c) {
     .bg(c.secondary).border_1().border_color(c.border)
     .children(items.map((item, index) => {
       const selected = value === item.key;
-      return Button.new(`${id}-${item.key}`).h(H.compact).px(8).items_center().justify_center().rounded(R.control)
+      const el = Button.new(`${id}-${item.key}`).h(H.compact).px(8).items_center().justify_center().rounded(R.control)
         .border_1().border_color(selected ? c.border : c.secondary)
         .bg(selected ? c.card : c.secondary)
         .selected(selected)
         .set_position(index + 1, items.length)
         .cursor_pointer()
         .accessibility_label(item.label)
-        .when(!selected, (el) => el.hover((style) => style.bg(c.subtle)))
+        .when(!selected, (inner) => inner.hover((style) => style.bg(c.subtle)))
         .focus((style) => style.border_color(c.ring))
         .on_click((_event, cx) => {
           if (selected) return;
@@ -177,6 +181,7 @@ export function segmented(id, items, value, onChange, c) {
           cx.notify();
         })
         .child(div().text_size(T.small).font_medium().text_color(selected ? c.text : c.mutedForeground).child(item.label));
+      return stopPress(el, c);
     }));
 }
 
@@ -186,7 +191,7 @@ export function toggleSwitch(id, checked, onChange, c, options = {}) {
   const row = h_flex().w_full().items_center();
   const thumb = div().size(14).flex_none().rounded_full()
     .bg(checked ? c.primaryForeground : c.mutedForeground);
-  return Toggle.new(id).w(36).h(20).p(2).items_center().rounded_full()
+  return stopPress(Toggle.new(id).w(36).h(20).p(2).items_center().rounded_full()
     .bg(checked ? c.primary : c.secondary).border_1().border_color(checked ? c.primary : c.input)
     .cursor_pointer().pressed(checked)
     .accessibility_label(options.label ?? "Toggle")
@@ -196,7 +201,7 @@ export function toggleSwitch(id, checked, onChange, c, options = {}) {
     })
     .hover((style) => style.border_color(checked ? c.primary : c.input))
     .focus((style) => style.border_color(c.ring))
-    .child((checked ? row.justify_end() : row.justify_start()).child(thumb));
+    .child((checked ? row.justify_end() : row.justify_start()).child(thumb)), c);
 }
 
 export function controlInput(el, c) {

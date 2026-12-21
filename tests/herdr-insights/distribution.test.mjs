@@ -79,6 +79,7 @@ test("distribution inspection rejects invalid mod.json palette entries", async (
     [[{ title: "Insights" }], /palette entries need a title and command/],
     [[{ title: "", command: "tab.new" }], /palette entries need a title and command/],
     [[{ title: "Insights", command: "" }], /palette entries need a title and command/],
+    [[{ title: "Insights", command: "mod.open", args: [] }], /palette entry args must be an object/],
     [["bad"], /palette entries need a title and command/],
   ]) {
     await writeFile(modFile, `${JSON.stringify({ place: "none", title: "Insights", palette })}\n`);
@@ -86,21 +87,58 @@ test("distribution inspection rejects invalid mod.json palette entries", async (
   }
 });
 
-test("the shipped distribution offers an Insights palette entry and suggested key", async () => {
+test("distribution inspection validates mod.json focusable and window overlay fields", async (t) => {
+  const { root } = await fixture(t);
+  const modFile = path.join(root, "mods/insights/mod.json");
+  const valid = {
+    place: "none", title: "Insights", focusable: true,
+    overlay: { kind: "window", key: "insights", keep: true, width: 1000, height: 720 },
+  };
+  await writeFile(modFile, `${JSON.stringify(valid)}\n`);
+  assert.deepEqual((await inspectDistribution(root)).errors, []);
+  for (const [overlay, reason] of [
+    ["window", /overlay must be an object/],
+    [{ kind: "banana" }, /overlay kind must be dialog, popup or window/],
+    [{ kind: "window", width: 0 }, /overlay width must be a positive number/],
+    [{ kind: "window", height: "tall" }, /overlay height must be a positive number/],
+    [{ kind: "window", key: "" }, /overlay key must be a non-empty string/],
+    [{ kind: "window", keep: "yes" }, /overlay keep must be a boolean/],
+  ]) {
+    await writeFile(modFile, `${JSON.stringify({ ...valid, overlay })}\n`);
+    assert.match((await inspectDistribution(root)).errors.join("\n"), reason);
+  }
+  await writeFile(modFile, `${JSON.stringify({ ...valid, focusable: "yes" })}\n`);
+  assert.match((await inspectDistribution(root)).errors.join("\n"), /focusable must be a boolean/);
+});
+
+test("the shipped distribution offers window and tab entries, focus, and a suggested key", async () => {
   const packageRoot = new URL("../../herdr-insights/", import.meta.url);
   const mod = JSON.parse(await readFile(new URL("mods/insights/mod.json", packageRoot), "utf8"));
   assert.equal(mod.title, "Insights");
   assert.equal(mod.place, "none");
-  const entry = mod.palette.find((item) => item.title === "Insights");
-  assert.deepEqual(entry, {
+  assert.equal(mod.focusable, true);
+  assert.deepEqual(mod.overlay, {
+    kind: "window",
+    key: "insights",
+    keep: true,
+    width: 1000,
+    height: 720,
+  });
+  assert.deepEqual(mod.palette.find((item) => item.title === "Insights"), {
     title: "Insights",
+    command: "mod.open",
+    args: { name: "insights" },
+    words: "usage tokens cost",
+  });
+  assert.deepEqual(mod.palette.find((item) => item.title === "Insights in a tab"), {
+    title: "Insights in a tab",
     command: "tab.new",
     args: { name: "Insights", mod: "insights" },
-    words: "usage tokens cost",
+    words: "usage tokens cost tab",
   });
   const keys = JSON.parse(await readFile(new URL("keys.json", packageRoot), "utf8"));
   assert.deepEqual(keys.global["ctrl-shift-i"], {
-    command: "tab.new",
-    args: { name: "Insights", mod: "insights" },
+    command: "mod.open",
+    args: { name: "insights" },
   });
 });

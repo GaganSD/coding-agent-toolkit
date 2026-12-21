@@ -65,8 +65,9 @@ Keep `herdr-insights/` self-contained, with `RECIPE.md`, `INSTALL.md`, `README.m
 `preview.png`, `mods/insights/`, and its optional suggested `keys.json` beside the
 mod. Do not ship layouts, developer tests/fixtures, or smoke-test tooling in that
 folder. One native mod serves both views: `props.mode: "toolbar"` renders the
-button, and ordinary panes render the dashboard. The mod's palette entry opens
-Insights through `tab.new` because Herdr mod commands need a shown listening copy.
+button, and ordinary panes render the dashboard. Its default palette entry and
+toolbar button toggle the remembered window with `mod.open`, while a second
+palette entry keeps the `tab.new` tab workflow.
 The installer preflights the mod tree, leaves `keys.json` untouched (the shipped
 `keys.json` is a suggestion to merge per Herdr `AGENTS.md`), checks a temporary
 buffered copy before replacing live files, generates the dashboard's local Node

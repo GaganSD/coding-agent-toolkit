@@ -21,13 +21,15 @@ const hostModules = {
     export const svg = () => ({});
   `,
   "gpui-base": `
-    const element = () => ({});
+    const element = () => new Proxy({}, { get: () => () => ({}) });
     export const v_flex = element, h_flex = element;
     export const Button = { new: element }, Toggle = { new: element };
     export const Input = { new: element }, Editor = { new: element };
     export const InputState = { new: element };
     export const EditorState = { new: element };
     export const Popover = { new: element };
+    export const Scrollbar = { new: element, horizontal: element, vertical: element };
+    export const v_virtual_list = element;
   `,
   herdr: `
     const host = globalThis.__legacyInsightsHost;
@@ -50,6 +52,8 @@ const hostModules = {
     export const writeTextFile = async () => null;
     export const pickFolder = async () => null;
     export const notify = () => "toast";
+    export const closeOverlay = () => null;
+    export const openOverlay = () => "overlay";
     export const spaces = () => [];
     export const machines = () => [];
   `,
@@ -77,6 +81,7 @@ function liveCx() {
   const calls = { notify: 0, spawn: 0, timers: [], after: [] };
   const cx = {
     notify() { calls.notify += 1; },
+    focus_handle() { return { focus() {}, is_focused() { return false; }, release() { return true; } }; },
     spawn(fn) {
       calls.spawn += 1;
       const done = Promise.resolve().then(() => fn(cx));

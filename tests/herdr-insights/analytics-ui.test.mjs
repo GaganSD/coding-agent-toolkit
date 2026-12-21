@@ -45,35 +45,39 @@ globalThis.__insightsTestNative = { create: fakeNativeElement };
 
 globalThis.__insightsTestHostCalls = { inputStates: 0, editorStates: 0 };
 
+function fakeTextState(initial) {
+  const state = {
+    text: String(initial),
+    released: false,
+    focused: false,
+    handlers: new Map(),
+    value() { return state.text; },
+    set_value(value) { state.text = String(value); },
+    on(name, handler) { state.handlers.set(name, handler); },
+    focus() {
+      state.focused = true;
+      state.handlers.get("focus")?.({}, { notify() {} });
+    },
+    blur() {
+      state.focused = false;
+      state.handlers.get("blur")?.({}, { notify() {} });
+    },
+    release() { state.released = true; },
+  };
+  return state;
+}
+
 globalThis.__insightsTestInputState = {
   new(options = {}) {
     globalThis.__insightsTestHostCalls.inputStates += 1;
-    const state = {
-      text: String(options.value ?? ""),
-      released: false,
-      handlers: new Map(),
-      value() { return state.text; },
-      set_value(value) { state.text = String(value); },
-      on(name, handler) { state.handlers.set(name, handler); },
-      release() { state.released = true; },
-    };
-    return state;
+    return fakeTextState(options.value ?? "");
   },
 };
 
 globalThis.__insightsTestEditorState = {
   new(options = {}) {
     globalThis.__insightsTestHostCalls.editorStates += 1;
-    const state = {
-      text: String(options.value ?? "{}"),
-      released: false,
-      handlers: new Map(),
-      value() { return state.text; },
-      set_value(value) { state.text = String(value); },
-      on(name, handler) { state.handlers.set(name, handler); },
-      release() { state.released = true; },
-    };
-    return state;
+    return fakeTextState(options.value ?? "{}");
   },
 };
 
@@ -91,6 +95,15 @@ const hostModules = {
     export const Input = { new: element }, Editor = { new: element };
     export const InputState = globalThis.__insightsTestInputState;
     export const EditorState = globalThis.__insightsTestEditorState;
+    export const Scrollbar = {
+      new: element, horizontal: element, vertical: (id) => element().scrollbar(id),
+    };
+    export const v_virtual_list = (id, item_count, item_sizes, get_key, render) => {
+      const el = element();
+      el._virtualList = { id, item_count, item_sizes, get_key, render };
+      (globalThis.__insightsTestVirtualLists ??= []).push(el);
+      return el;
+    };
     export const Popover = {
       new() {
         return {
@@ -107,7 +120,7 @@ const hostModules = {
     export const settings = () => globalThis.__insightsTestSettings ?? ({});
     export const machines = () => globalThis.__insightsTestHerdr.machines();
     ${["checking", "nextCommand", "exec", "readTextFile", "writeTextFile", "pickFolder", "notify",
-      "panes", "props", "run", "spaces"].map((name) =>
+      "panes", "props", "run", "spaces", "closeOverlay", "openOverlay"].map((name) =>
       `export const ${name} = (...args) => globalThis.__insightsTestHerdr.${name}(...args);`).join("\n")}
   `,
 };
@@ -165,6 +178,7 @@ function useHerdr({ readTextFile, execResult } = {}) {
   const state = {
     commands: [], execCalls: [], panes: [], props: {}, runtimeReads: [], spaces: [],
     exportFolder: "/exports", exportWrites: [], notifications: [], checking: false,
+    closedOverlays: [], overlays: [], nextCommandResolvers: [], windowOpen: false,
   };
   state.herdr = {
     appHome: () => "/app",
@@ -172,10 +186,18 @@ function useHerdr({ readTextFile, execResult } = {}) {
     theme: () => ({}),
     settings: () => ({}),
     checking: () => state.checking,
-    nextCommand: () => new Promise(() => {}),
+    nextCommand: () => new Promise((resolve) => { state.nextCommandResolvers.push(resolve); }),
     panes: () => state.panes,
     props: () => state.props,
-    run: (...args) => state.commands.push(args),
+    run: (...args) => {
+      state.commands.push(args);
+      if (args[0] === "mod.open" && args[1]?.name === "insights") state.windowOpen = !state.windowOpen;
+    },
+    closeOverlay: (id) => { state.closedOverlays.push(id); return null; },
+    openOverlay: (spec) => {
+      state.overlays.push(spec);
+      return `overlay-${state.overlays.length}`;
+    },
     spaces: () => state.spaces,
     machines: () => state.machines,
     mkdir: async (dir) => { (state.mkdirs ??= []).push(dir); },
@@ -229,10 +251,21 @@ function useHerdr({ readTextFile, execResult } = {}) {
 }
 
 function liveCx() {
-  const calls = { notify: 0, spawn: 0, timers: [], after: [] };
+  const calls = { notify: 0, spawn: 0, timers: [], after: [], handles: [] };
   const cx = {
     calls,
     notify() { calls.notify += 1; },
+    focus_handle() {
+      const handle = {
+        focused: false,
+        released: false,
+        focus() { handle.focused = true; },
+        is_focused() { return handle.focused; },
+        release() { handle.released = true; return true; },
+      };
+      calls.handles.push(handle);
+      return handle;
+    },
     spawn(fn) {
       calls.spawn += 1;
       let cancelled = false;
@@ -270,10 +303,20 @@ function liveCx() {
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function fakeCx() {
-  const calls = { notify: 0, spawn: 0, after: [] };
+  const calls = { notify: 0, spawn: 0, after: [], handles: [] };
   return {
     calls,
     notify() { calls.notify += 1; },
+    focus_handle() {
+      const handle = {
+        focused: false,
+        focus() { handle.focused = true; },
+        is_focused() { return handle.focused; },
+        release() { return true; },
+      };
+      calls.handles.push(handle);
+      return handle;
+    },
     spawn() { calls.spawn += 1; return { cancel() {} }; },
     timer: {
       every() { return { cancel() {} }; },
@@ -313,6 +356,7 @@ function blankInstance() {
   instance.dashboardQueued = false;
   instance.dashboardGeneration = 0;
   instance.remote = new Map();
+  instance.sourceInputs = new Map();
   instance.remoteRoster = null;
   instance.registeredRemotes = new Map();
   instance.remoteRevision = 0;
@@ -321,6 +365,10 @@ function blankInstance() {
   instance.remoteAppliedRequest = 0;
   instance.refreshWatchdog = null;
   instance.saveWatchdog = null;
+  instance.focusedText = new Set();
+  instance.textFocused = false;
+  instance.windowMode = false;
+  instance.overlay = null;
   instance.presenterPath = () => "/app/mods/insights/presenter.mjs";
   instance.storePath = () => "/app/data/insights/insights.json";
   return instance;
@@ -375,7 +423,24 @@ function findElement(node, predicate) {
 
 function visibleText(node) {
   if (typeof node === "string") return [node];
+  if (Array.isArray(node)) return node.flatMap(visibleText);
   return (node?.childNodes ?? []).flatMap(visibleText);
+}
+
+function virtualList(root, id) {
+  return findElement(root, (node) => node?._virtualList?.id === id);
+}
+
+function renderVirtualList(node, start = 0, end = null) {
+  const list = node?._virtualList;
+  assert.ok(list, "expected a virtual list node");
+  return list.render({ start, end: end ?? list.item_count }, fakeCx());
+}
+
+function renderVirtualRow(root, id, index = 0) {
+  const list = virtualList(root, id);
+  assert.ok(list, `expected virtual list ${id}`);
+  return renderVirtualList(list, index, index + 1)[0];
 }
 
 test("export writes the current dashboard as Markdown without running the collector", async () => {
@@ -528,47 +593,127 @@ test("toolbar renders the Insights button and icon without activating it", async
   assert.equal(stopped, true);
 });
 
-test("toolbar reuses the active space's dashboard and reveals it behind another pane's zoom", () => {
+test("toolbar opens and toggles the remembered Insights window", () => {
   const state = useHerdr();
-  state.spaces = [{ id: "s1", active: true, tabs: [{ id: "t1" }, { id: "t2" }] }];
-  state.panes = [
-    { pane: "terminal", mod: "terminal", tab: "t2", zoomed: true },
-    { pane: "dashboard", mod: "insights", tab: "t2", focused: false, zoomed: false },
-  ];
   const instance = new Insights();
   state.props = { mode: "toolbar" };
   instance.init({}, fakeCx());
   const button = instance.render().childNodes[0];
   const click = button.calls.find(([name]) => name === "on_click")[1][0];
 
+  assert.equal(state.windowOpen, false);
   click();
+  assert.equal(state.windowOpen, true);
+  assert.deepEqual(state.commands, [["mod.open", { name: "insights" }]]);
+  click();
+  assert.equal(state.windowOpen, false);
   assert.deepEqual(state.commands, [
-    ["pane.zoom", { pane: "terminal" }],
-    ["pane.focus", { pane: "dashboard" }],
+    ["mod.open", { name: "insights" }],
+    ["mod.open", { name: "insights" }],
   ]);
 });
 
-test("toolbar keeps an already zoomed dashboard and opens a tab only when the space has none", () => {
+test("focus command focuses the dashboard's own key handle", async () => {
   const state = useHerdr();
-  state.spaces = [{ id: "s1", active: true, tabs: [{ id: "t1" }] }];
-  state.panes = [{ pane: "dashboard", mod: "insights", tab: "t1", zoomed: true }];
+  const { cx, calls } = liveCx();
   const instance = new Insights();
-  state.props = { mode: "toolbar" };
-  instance.init({}, fakeCx());
-  const click = instance.render().childNodes[0].calls.find(([name]) => name === "on_click")[1][0];
+  state.props = {};
+  instance.init({}, cx);
+  await flush();
+  assert.equal(calls.handles.length, 1);
+  assert.equal(calls.handles[0].focused, false);
+  assert.equal(state.nextCommandResolvers.length, 1);
+  state.nextCommandResolvers.shift()("focus");
+  await flush();
+  assert.equal(calls.handles[0].focused, true);
+  instance.close();
+});
 
-  click();
-  assert.deepEqual(state.commands, [["pane.focus", { pane: "dashboard" }]]);
+test("keyboard shortcuts navigate and are ignored while a text field has focus", () => {
+  const instance = blankInstance();
+  instance.snapshot = savedSnapshot();
+  instance.configDraft = structuredClone(instance.snapshot.config);
+  instance.showSettings = true;
+  instance.ensureSettingsControls();
+  const actions = [];
+  instance.setPeriod = (period) => actions.push(["period", period]);
+  instance.setYear = (delta) => actions.push(["year", delta]);
+  instance.refreshAll = () => actions.push(["refresh"]);
+  instance.openSettings = () => actions.push(["settings"]);
+  const root = instance.render(fakeCx());
+  const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
+  const cx = fakeCx();
 
-  state.spaces = [
-    { id: "s1", active: true, tabs: [{ id: "t1" }] },
-    { id: "s2", active: false, tabs: [{ id: "t2" }] },
-  ];
-  state.panes = [{ mod: "insights", tab: "t2" }];
+  keyHandler({ key: "w", modifiers: {} }, cx);
+  keyHandler({ key: "m", modifiers: {} }, cx);
+  keyHandler({ key: "y", modifiers: {} }, cx);
+  keyHandler({ key: "a", modifiers: {} }, cx);
+  keyHandler({ key: "[", modifiers: {} }, cx);
+  keyHandler({ key: "]", modifiers: {} }, cx);
+  keyHandler({ key: "r", modifiers: {} }, cx);
+  keyHandler({ key: "s", modifiers: {} }, cx);
+  keyHandler({ key: "r", modifiers: { control: true } }, cx);
+  assert.deepEqual(actions, [
+    ["period", "week"], ["period", "month"], ["period", "year"], ["period", "all"],
+    ["year", 1], ["year", -1], ["refresh"], ["settings"],
+  ]);
+
+  for (const [label, state] of [["refresh input", instance.refreshInput], ["configuration editor", instance.configEditor]]) {
+    actions.length = 0;
+    state.focus();
+    keyHandler({ key: "r", modifiers: {} }, cx);
+    assert.deepEqual(actions, [], `${label} keeps its keys`);
+    state.blur();
+    keyHandler({ key: "r", modifiers: {} }, cx);
+    assert.deepEqual(actions, [["refresh"]], `${label} blur restores shortcuts`);
+  }
+});
+
+test("Escape and the close control close a window overlay and its controls stop drag", () => {
+  const state = useHerdr();
+  state.checking = true;
+  state.props = { overlay: "insights-window" };
+  const { cx, calls } = liveCx();
+  const instance = new Insights();
+  instance.init({}, cx);
+  const root = instance.render(cx);
+  assert.equal(calls.handles[0].focused, true, "the window can take keys when it opens");
+
+  const keyHandler = root.calls.find(([name]) => name === "on_key_down")[1][0];
+  let stopped = false;
+  keyHandler({ key: "escape", modifiers: {} }, { notify() {}, stop_propagation() { stopped = true; } });
+  assert.deepEqual(state.closedOverlays, ["insights-window"]);
+  assert.equal(stopped, true);
+
+  const close = findElement(root, (node) => node.calls?.some(
+    ([name, args]) => name === "accessibility_label" && args[0] === "Close"));
+  assert.ok(close, "window mode offers a Close control");
+  close.calls.find(([name]) => name === "on_click")[1][0]({}, fakeCx());
+  assert.deepEqual(state.closedOverlays, ["insights-window", "insights-window"]);
+
+  assert.ok(findElement(root, (node) => node.calls?.some(([name]) => name === "overflow_y_scrollbar")
+    && node.calls?.some(([name]) => name === "on_mouse_down")), "the window's scroll area stops drag presses");
+  const refresh = findElement(root, (node) => node.calls?.some(
+    ([name, args]) => name === "accessibility_label" && args[0] === "↻ Refresh"));
+  assert.ok(refresh?.calls.some(([name]) => name === "on_mouse_down"), "window buttons stop drag presses");
+  instance.close();
+});
+
+test("palette entries toggle the remembered window and keep the tab entry", async () => {
+  const mod = JSON.parse(await readFile(new URL("../../herdr-insights/mods/insights/mod.json", import.meta.url), "utf8"));
+  const state = useHerdr();
+  const windowEntry = mod.palette.find((entry) => entry.title === "Insights");
+  const tabEntry = mod.palette.find((entry) => entry.title === "Insights in a tab");
+  assert.deepEqual({ command: windowEntry.command, args: windowEntry.args }, {
+    command: "mod.open", args: { name: "insights" },
+  });
+  state.herdr.run(windowEntry.command, windowEntry.args);
+  assert.equal(state.windowOpen, true);
+  state.herdr.run(windowEntry.command, windowEntry.args);
+  assert.equal(state.windowOpen, false);
   state.commands.length = 0;
-  click();
-  assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]],
-    "an Insights tab in another space never satisfies the current space");
+  state.herdr.run(tabEntry.command, tabEntry.args);
+  assert.deepEqual(state.commands, [["tab.new", { name: "Insights", mod: "insights" }]]);
 });
 
 test("init reads the runtime config once and waits before the first snapshot", async () => {
@@ -786,14 +931,15 @@ test("the leaderboard shows the model logo, then provider logo, then an initial"
   ]) {
     const leaders = analytics.leaderboard([{ model, provider, tokens: { input: 10 } }], null);
     const card = instance.leaderboardCard(c, leaders, { label: "All time" });
-    const icon = findElement(card, (node) => node.calls?.some(([name]) => name === "asset"));
+    const row = renderVirtualRow(card, "ins-leaders-left");
+    const icon = findElement(row, (node) => node.calls?.some(([name]) => name === "asset"));
     if (logo) {
       const [asset] = icon.calls.find(([name]) => name === "asset")[1];
       assert.equal(asset.split("/").at(-1), `${logo}.svg`, `${model} / ${provider}`);
       assert.match(await readFile(new URL(`../../herdr-insights/${asset}`, import.meta.url), "utf8"), /<svg\b/);
     } else {
       assert.equal(icon, null);
-      assert.ok(findElement(card, (node) => node.childNodes?.includes("M")), "unknown branding uses one initial");
+      assert.ok(findElement(row, (node) => node.childNodes?.includes("M")), "unknown branding uses one initial");
     }
   }
 });
@@ -815,8 +961,7 @@ test("model usage leaderboard is models-only with ranked change rows", () => {
   ];
   const leaders = analytics.leaderboard(rows, null, { groupBy: "model", includeCache: true });
   const card = instance.leaderboardCard(c, leaders, { label: "All time" });
-  const column = card.childNodes[1].childNodes[0];
-  const firstRow = column.childNodes[0];
+  const firstRow = renderVirtualRow(card, "ins-leaders-left", 0);
 
   assert.deepEqual(firstRow.childNodes[0].childNodes, ["1."]);
   const nameColumn = firstRow.childNodes[2];
@@ -846,9 +991,13 @@ test("model usage wraps into columns instead of switching on a pane width", () =
   }));
   const leaders = analytics.leaderboard(rows, null, { groupBy: "model", includeCache: true });
 
-  const grid = instance.leaderboardCard(c, leaders, { label: "All time" }).childNodes[1];
+  const card = instance.leaderboardCard(c, leaders, { label: "All time" });
+  const grid = card.childNodes[1];
   assert.equal(grid.style.flexWrap, "wrap", "columns wrap instead of using a width breakpoint");
-  assert.deepEqual(grid.childNodes.map((column) => column.childNodes.length), [5, 5]);
+  assert.deepEqual(
+    ["ins-leaders-left", "ins-leaders-right"].map((id) => virtualList(card, id)._virtualList.item_count),
+    [5, 5],
+  );
   for (const column of grid.childNodes) {
     assert.equal(column.style.flexBasis, 300, "preferred width controls wrapping");
     assert.equal(column.style.flexGrow, 1, "columns share remaining space");
@@ -856,8 +1005,86 @@ test("model usage wraps into columns instead of switching on a pane width", () =
   }
 
   const single = analytics.leaderboard(rows.slice(0, 1), null, { groupBy: "model", includeCache: true });
-  const singleGrid = instance.leaderboardCard(c, single, { label: "All time" }).childNodes[1];
+  const singleCard = instance.leaderboardCard(c, single, { label: "All time" });
+  const singleGrid = singleCard.childNodes[1];
   assert.equal(singleGrid.childNodes.length, 1, "an empty second column is not rendered");
+  assert.equal(virtualList(singleCard, "ins-leaders-left")._virtualList.item_count, 1);
+});
+
+test("long leaderboard lists render rows through v_virtual_list", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const rows = Array.from({ length: 60 }, (_, index) => ({
+    day: "2024-01-10",
+    model: `model-${String(index).padStart(2, "0")}`,
+    provider: "p-one",
+    tokens: { input: 1000 - index },
+  }));
+  const leaders = analytics.leaderboard(rows, null, { groupBy: "model", includeCache: true, limit: 0 });
+  const card = instance.leaderboardCard(c, leaders, { label: "All time" });
+  const left = virtualList(card, "ins-leaders-left");
+  const right = virtualList(card, "ins-leaders-right");
+  assert.ok(left && right);
+  assert.equal(left._virtualList.item_count, 30);
+  assert.equal(right._virtualList.item_count, 30);
+  assert.equal(left._virtualList.item_sizes, 42);
+  assert.ok(visibleText(card).every((text) => !text.startsWith("model-")), "rows are deferred until the list asks for them");
+  const visible = renderVirtualList(left, 0, 3);
+  assert.equal(visible.length, 3);
+  assert.deepEqual(visible.map((row) => visibleText(row).find((text) => text.startsWith("model-"))),
+    ["model-00", "model-01", "model-02"]);
+});
+
+test("long filter option breakdowns use v_virtual_list", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const options = {
+    truncated: true,
+    options: Array.from({ length: 60 }, (_, index) => ({
+      value: index === 0 ? "all" : `model-${index}`,
+      label: index === 0 ? "All models" : `model-${index}`,
+      meta: "1K",
+      tooltip: "1,000 tokens",
+    })),
+  };
+  const picked = [];
+  const content = instance.filterMenuContent("model", "all", options, c, (value) => picked.push(value));
+  const list = virtualList(content, "ins-model-filter-list");
+  assert.ok(list);
+  assert.equal(list._virtualList.item_count, 60);
+  assert.equal(list._virtualList.item_sizes, 30);
+  assert.ok(visibleText(content).every((text) => !text.startsWith("model-")), "options wait for the visible range");
+  const rows = renderVirtualList(list, 0, 3);
+  assert.equal(rows.length, 3);
+  assert.ok(visibleText(rows).includes("model-1"));
+  const click = list.calls.find(([name]) => name === "on_item_click")[1][0];
+  click("model-2", fakeCx());
+  assert.deepEqual(picked, ["model-2"]);
+  assert.equal(instance.openFilter, null);
+});
+
+test("settings scan status source lists use v_virtual_list", () => {
+  const instance = blankInstance();
+  const c = ui.tokens({});
+  const config = {
+    sources: Array.from({ length: 24 }, (_, index) => ({
+      id: `source-${index}`,
+      label: `Source ${index}`,
+      adapter: "pi",
+      enabled: true,
+      roots: ["~/sessions"],
+    })),
+  };
+  const card = instance.statusCard(c, savedSnapshot(), config);
+  const list = virtualList(card, "ins-status-sources");
+  assert.ok(list);
+  assert.equal(list._virtualList.item_count, 24);
+  assert.equal(list._virtualList.item_sizes, 36);
+  const rows = renderVirtualList(list, 0, 2);
+  assert.equal(rows.length, 2);
+  assert.ok(visibleText(rows).includes("Source 0"));
+  assert.ok(visibleText(rows).includes("Source 1"));
+  assert.ok(visibleText(card).every((text) => !text.startsWith("Source ")), "source rows are built on demand");
 });
 
 test("the loading view shows live scan progress and its current file", () => {
@@ -1700,10 +1927,10 @@ test("a remote named all is selectable separately from All machines", async () =
   const { cx, calls } = liveCx();
   const menu = () => instance.machineBar(ui.tokens({})).childNodes[0];
   menu().onOpenChange(true, cx);
-  const option = findElement(menu().contentEl, (node) =>
-    node.calls?.some(([name, args]) => name === "accessibility_label" && args[0] === "all"));
-  assert.ok(option, "the picker includes the remote as a separate option");
-  option.calls.find(([name]) => name === "on_click")[1][0]({}, cx);
+  const list = virtualList(menu().contentEl, "ins-machine-filter-list");
+  assert.ok(list, "the picker renders its options through a virtual list");
+  assert.ok(visibleText(renderVirtualList(list)).includes("all"), "the picker includes the remote as a separate option");
+  list.calls.find(([name]) => name === "on_item_click")[1][0](analytics.machineFilterValue("all"), cx);
   await calls.runAfter();
   await flush();
   assert.equal(instance.dashboard.lifetime.total, 7, "selecting the remote excludes local usage");

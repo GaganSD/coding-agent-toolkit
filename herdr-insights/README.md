@@ -23,9 +23,9 @@ cd coding-agent-toolkit
 npm run install:local --prefix herdr-insights
 ```
 
-The installer copies the mod and leaves layouts, keys, tabs, terminals and usage data untouched. Open **Insights** from the command palette (search "Insights") or add `-- --open` to open a tab after install.
+The installer copies the mod and leaves layouts, keys, tabs, terminals and usage data untouched. Open **Insights** from the command palette (search "Insights") to open or toggle a remembered floating window, or pick **Insights in a tab** to open a dashboard tab. `-- --open` opens a tab after install.
 
-The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
+The shipped `keys.json` is an optional suggestion for a `ctrl-shift-i` shortcut that opens or toggles the remembered Insights window. Merge it into your `keys.json` following Herdr's `AGENTS.md` ("Layouts and mods other people made", step 4), asking before replacing a key already in use; the installer never writes `keys.json`.
 
 For an optional **Insights** button beside the native tabs, add `-- --toolbar`:
 
@@ -33,7 +33,7 @@ For an optional **Insights** button beside the native tabs, add `-- --toolbar`:
 npm run install:local --prefix herdr-insights -- --toolbar
 ```
 
-The toolbar button reuses the current space's existing Insights tab. The palette entry opens an Insights tab because Herdr mod commands require a visible listening copy.
+The toolbar button opens or toggles the remembered Insights window too. The dashboard window closes with **Close** or Esc; in the window or a focused tab, `w`/`m`/`y`/`a` switch the period, `[`/`]` step the year, `r` refreshes and `s` opens settings. The second palette entry, **Insights in a tab**, keeps the tab workflow.
 
 ## Use
 
