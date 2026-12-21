@@ -51,9 +51,10 @@ Options:
 By default the installer copies mods/insights and leaves layouts and keys
 untouched. The shipped keys.json is only a suggestion to merge into the
 person's keys.json following Herdr's AGENTS.md. Open Insights from the command
-palette (search "Insights"), which toggles the remembered window; "Insights in a
-tab" opens a tab. With --toolbar the installer also creates or keeps
-a personal layout with an Insights button beside the original tabs mod. It
+palette (search "Insights") to open an Insights tab, or "Insights in a window"
+to open it in an optional floating window. With --toolbar the installer also
+creates or keeps a personal layout with an Insights button beside the original
+tabs mod; the button focuses or opens the current space's Insights tab. It
 never edits shipped layouts/mods, keys, terminals, or insights.json. It
 generates mods/insights/runtime.json with the absolute Node executable used for
 installation. It does not publish or use the network.

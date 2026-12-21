@@ -1,12 +1,13 @@
 # Insights
 
 A native Herdr dashboard for token usage across Pi, Codex, Claude Code, OpenCode,
-and Antigravity. It reads existing local session data, shows model rankings and activity,
-and opens as a remembered floating window from the command palette, with a
-second palette entry that opens it in a tab. The installer's optional `--toolbar`
-flag adds an Insights button beside the native tabs that toggles the same window.
-One mod provides both the button and the dashboard; no built-in Herdr code,
-terminals, or key bindings are changed by the installer.
+and Antigravity. It reads existing local session data, shows model rankings and
+activity, and opens in its own tab from the command palette, with an optional
+second palette entry that opens it in a floating window. The installer's
+optional `--toolbar` flag adds an Insights button beside the native tabs that
+focuses the current space's existing Insights tab or opens one. One mod provides
+both the button and the dashboard; no built-in Herdr code, terminals, or key
+bindings are changed by the installer.
 
 ![Insights](preview.png)
 
@@ -30,9 +31,13 @@ icon/text gap, 6px corners, 12px type, 14px theme-tinted chart icon, chrome
 background, muted text, and native hover colors. Its root matches the tab bar's
 chrome background and 1px bottom border. Stop mouse-down propagation on the
 button so it does not drag the window. Toolbar mode starts no Node helper, scans,
-tasks, timers, or editors. Every click runs `mod.open` with `{name: "insights"}`
-to open or toggle the remembered window described by `mod.json`. No tab,
-polling, file access, or helper process starts from toolbar mode.
+tasks, timers, or editors. Every click shows the current space's existing
+Insights tab (the tab whose pane runs `insights` in dashboard mode) instead of
+stacking duplicates. Focus its pane with `pane.focus`; if a different pane in
+that tab is zoomed, unzoom it first so the dashboard is visible. Call `tab.new`
+with `{name: "Insights", mod: "insights"}` only when that space has none. No
+floating window, polling, file access, or helper process starts from toolbar
+mode.
 
 Dashboard, top to bottom:
 - An Insights header with last-update status, Refresh, and Settings.
@@ -60,11 +65,11 @@ Dashboard, top to bottom:
 
 Settings replaces the dashboard content. It contains palette (blue/green/purple),
 week start, include-cache, refresh interval, per-source toggles and root editors,
-a full JSON editor, and scan status/warnings. No profile/avatar controls. In
-window mode the dashboard offers a **Close** control and Esc closes the window;
-the header area stays draggable while controls, inputs, the editor and scroll
-areas stop drag-starting presses. Window size comes from `mod.json` (1000x720),
-and the existing `on_size_change` responsive layout still applies.
+a full JSON editor, and scan status/warnings. No profile/avatar controls. When
+opened as a window, the dashboard offers a **Close** control and Esc closes the
+window; the header area stays draggable while controls, inputs, the editor and
+scroll areas stop drag-starting presses. Window size comes from `mod.json`
+(1000x720), and the existing `on_size_change` responsive layout still applies.
 
 **How it behaves:** Refresh incrementally on opening, on the configured
 30–3600 second interval (default 60), and when local transcript roots change
@@ -93,20 +98,21 @@ The recipe heading and `mod.json` title are **Insights**; the native mod ID is
 `insights`.
 
 `mods/insights/mod.json` contains `place: "none"`, `title: "Insights"`,
-`focusable: true`, a remembered window overlay
-`{"kind":"window","key":"insights","keep":true,"width":1000,"height":720}`, and
-two palette entries: the default
-`{"title":"Insights","command":"mod.open","args":{"name":"insights"},"words":"usage tokens cost"}`
-and the tab workflow
-`{"title":"Insights in a tab","command":"tab.new","args":{"name":"Insights","mod":"insights"},"words":"usage tokens cost tab"}`.
-`mod.open` toggles the mod overlay described by `mod.json`, so the default
-palette entry and toolbar button open or toggle the same remembered 1000x720
-window; the second entry keeps the existing `tab.new` tab behavior. Both are app
-commands, so no dashboard copy needs to be visible to open Insights.
-`keys.json` uses Herdr's mod sharing convention to suggest one global key
-binding (`ctrl-shift-i` to the same `mod.open` action). The installer never writes
-the person's `keys.json`; the person or their agent merges the suggestion there
-following Herdr `AGENTS.md`, asking before replacing a key already in use.
+`focusable: true`, a window overlay
+`{"kind":"window","key":"insights","keep":false,"width":1000,"height":720}`, and
+two palette entries: the default tab workflow
+`{"title":"Insights","command":"tab.new","args":{"name":"Insights","mod":"insights"},"words":"usage tokens cost"}`
+and the opt-in window workflow
+`{"title":"Insights in a window","command":"mod.open","args":{"name":"insights"},"words":"usage tokens cost window"}`.
+`tab.new` opens an Insights tab; the window overlay's `key` remembers its
+position, while `keep: false` leaves it closed on the next Herdr start until
+opened again. `mod.open` toggles that overlay, so the second palette entry opens
+or toggles the 1000x720 window. Both are app commands, so no dashboard copy needs
+to be visible to open Insights. `keys.json` uses Herdr's mod sharing convention
+to suggest one global key binding (`ctrl-shift-i` to the same `tab.new` action).
+The installer never writes the person's `keys.json`; the person or their agent
+merges the suggestion there following Herdr `AGENTS.md`, asking before replacing
+a key already in use.
 `main.js` default-exports one native View using gpui-base flex builders, `theme()`,
 `run()`, and `nextCommand()`. Read Herdr's `props()?.mode`: `"toolbar"` renders
 only the button and its click handler; every other value renders the dashboard
@@ -249,12 +255,13 @@ and checks pass, including single-mod distribution, PNG preview, recipe structur
 no layouts, token accounting, deduplication, configuration validation, incremental
 recovery, and safe installation/uninstallation.
 Run `herdr-app check` on the installed mod. Confirm default installation leaves
-layouts and existing keys untouched, the default palette entry opens or toggles
-the remembered window, the second palette entry opens Insights in a tab, and the
-shipped `keys.json` remains a documented manual merge suggestion. With
-`--toolbar`, inspect a real screenshot: Insights must be in the same row as the
-native tabs with matching button styling, no extra strip, and clicking it toggles
-the remembered window without creating duplicate tabs or windows. Verify the
+layouts and existing keys untouched, the default palette entry opens Insights in
+a tab, the second palette entry opens the opt-in window without reopening it on
+the next Herdr start, and the shipped `keys.json` remains a documented manual
+merge suggestion. With `--toolbar`, inspect a real screenshot: Insights must be
+in the same row as the native tabs with matching button styling, no extra strip
+or floating window, and clicking it focuses the current space's dashboard or
+opens one when the space has none, without creating duplicate tabs. Verify the
 window close control and Esc, focusable keyboard shortcuts while not editing,
 and virtual lists with long leaderboard/filter/settings-source data. Confirm
 built-in code/layouts are unchanged and reinstall does not duplicate the toolbar. Also run populated-render and asynchronous

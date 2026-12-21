@@ -16,11 +16,12 @@ The installer checks `mods/insights` before copying it to the app home, which
 defaults to `$HERDR_APP_HOME` or `~/.config/herdr-app`. By default it installs
 only the mod and leaves layouts and `keys.json` untouched. It never writes or
 replaces the person's key bindings. Open Insights from the command palette
-(search **Insights**); the default entry opens or toggles a remembered floating
-window, and **Insights in a tab** opens an Insights tab.
+(search **Insights**) to open a dashboard tab; **Insights in a window** opens
+the optional floating window (it remembers its position but does not reopen on
+the next Herdr start).
 
 The shipped `keys.json` beside the mod is only a suggestion (`ctrl-shift-i`
-opens or toggles the remembered Insights window). The person or their agent may
+opens or focuses an Insights tab). The person or their agent may
 merge its sections and keys into their own `keys.json` following Herdr `AGENTS.md`
 ("Layouts and mods other people made", step 4), asking before replacing a key
 already in use.
@@ -29,8 +30,8 @@ Reinstall updates owned files without rewriting layouts or keys. Existing
 layouts, shipped tabs, existing keys, and usage data are preserved.
 
 To also add the optional **Insights** button beside the tab bar (Herdr's `tabs`
-or a personal clone), opt in with `--toolbar`. The button opens or toggles the
-remembered Insights window.
+or a personal clone), opt in with `--toolbar`. The button focuses the current
+space's existing Insights tab, or opens one.
 
 ```sh
 npm run install:local --prefix herdr-insights -- --toolbar

@@ -66,8 +66,8 @@ Keep `herdr-insights/` self-contained, with `RECIPE.md`, `INSTALL.md`, `README.m
 mod. Do not ship layouts, developer tests/fixtures, or smoke-test tooling in that
 folder. One native mod serves both views: `props.mode: "toolbar"` renders the
 button, and ordinary panes render the dashboard. Its default palette entry and
-toolbar button toggle the remembered window with `mod.open`, while a second
-palette entry keeps the `tab.new` tab workflow.
+toolbar button open or focus an Insights tab with `tab.new`, while a second
+palette entry opens the optional floating window with `mod.open`.
 The installer preflights the mod tree, leaves `keys.json` untouched (the shipped
 `keys.json` is a suggestion to merge per Herdr `AGENTS.md`), checks a temporary
 buffered copy before replacing live files, generates the dashboard's local Node
