@@ -135,7 +135,7 @@ export class SubagentSettingsPanel implements Component {
     const activate = () => { this.error = undefined; if (row) this.edit = row.setting.edit(); };
     const openReady = !edit && !!row && (this.controls.openLabel !== "→" || this.searchAtEnd());
     const confirm = panelAction(this.controls.confirm, edit ? "Save" : "Change", 1,
-      data => this.controls.confirms(data) && (!typed(data) || !!edit), () => {
+      data => this.controls.confirms(data) && (!typed(data) || !!edit || this.spaceOnlyConfirm), () => {
         if (!edit) activate();
         else {
           this.error = undefined;
@@ -147,7 +147,7 @@ export class SubagentSettingsPanel implements Component {
     const open = panelAction(this.controls.openLabel, "Edit", 3, data => openReady && this.controls.open(data) && !typed(data), activate);
     const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel, () => { if (edit) back.run(""); else this.dispose(); });
     return {
-      move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row && (!!edit || !this.spaceOnlyConfirm)),
+      move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row),
       back: hint(back, !!edit && !edit.input), open: hint(open, openReady), close,
     };
   }

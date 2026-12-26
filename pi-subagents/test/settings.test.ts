@@ -265,17 +265,26 @@ test("search arrows move before Right opens and footer dims Back in the Custom i
   assert.deepEqual(columns(footerText()), listColumns);
 });
 
-test("space-only confirm saves the Custom input and is not advertised on the list", async t => {
+test("space-only confirm activates the list and saves the Custom input", async t => {
   const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
   await mkdir(agent, { recursive: true }); await writeFile(file, "{}");
   const state = loadSubagentSettings(root, agent, false);
-  const f = panelFor(state, agent, 30, new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": "space" }), dimTh);
-  assert.match(f.footer(), /\x1b\[2mChange/);
-  f.send(DOWN, DOWN, RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "4", "5");
+  const keys = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": "space" });
+  const f = panelFor(state, agent, 30, keys, dimTh);
+  assert.match(f.footer(), /Space\s+Change/);
+  assert.doesNotMatch(f.footer(), /\x1b\[2m(?:Space|Change)/);
+  f.send(" ");
+  assert.match(f.footer(), /Space\s+Save/);
+  f.send(ESC, DOWN, DOWN, RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "4", "5");
   assert.doesNotMatch(f.footer(), /\x1b\[2mSave/);
   f.send(" ");
   assert.equal(state.values.timeoutMs, 45 * 60000);
   assert.equal(JSON.parse(await readFile(file, "utf8")).minimalSubagents.timeoutMs, 45 * 60000);
+  const both = panelFor(state, agent, 30, new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": ["enter", "space"] }), dimTh);
+  both.send(" ");
+  assert.match(both.footer(), /Enter\s+Change/);
+  both.send(ENTER);
+  assert.match(both.footer(), /Enter\s+Save/);
 });
 
 test("saved custom value stays visible while editing previews a preset", async t => {
