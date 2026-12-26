@@ -1,7 +1,7 @@
 // Based on pi-slate's settings panel template (example-panel.ts). Layout, footer and keys stay as shipped.
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Input, isKeyRelease, isKeyRepeat, matchesKey, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
-import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, PICKER_OVERLAY, sectionRow, viewport } from "./control-panel/frame.ts";
+import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, PICKER_OVERLAY, sectionRow, viewport } from "./control-panel/frame.ts";
 import { cycle, focusRow, hint, moveAction, panelAction, selectionKeys, settingsHints, valueRows, valueSetting, type PanelKeys, type ValueEdit, type ValueSetting } from "./control-panel/panel.ts";
 import { BOUNDS, DEFAULT_CONFIG } from "../config.ts";
 import { loadSubagentSettings, saveGlobalSetting, type SettingKey, type SettingsState } from "../settings.ts";
@@ -211,18 +211,14 @@ export class SubagentSettingsPanel implements Component {
     if (tiny) return compactPicker(this.edit ? this.details(th, row, width, height)
       : [this.searchLine(th, width), row?.label ?? "No matching settings", this.title], width, height);
     const list = (columns: number, rows: number) => {
-      // Page rows first, a full-width rule, then `── Section` groups. Labels only: no values on the left.
+      // `── Section` groups. Labels only: no values on the left.
       const entries: (string | number)[] = [];
       this.matches.forEach((item, index) => {
-        if (item.section && item.section !== this.matches[index - 1]?.section) {
-          if (index && !this.matches[index - 1]?.section) entries.push("rule");
-          entries.push(item.section);
-        }
+        if (item.section && item.section !== this.matches[index - 1]?.section) entries.push(item.section);
         entries.push(index);
       });
       return viewport(th, "", this.selected, this.matches.length, entries.indexOf(this.selected), entries.length || 1, columns, rows, index => {
         const entry = entries[index];
-        if (entry === "rule") return pickerRule(th, columns);
         if (typeof entry === "string") return sectionRow(th, entry);
         if (entry === undefined) return th.fg("muted", "No matching settings");
         const item = this.matches[entry]!;

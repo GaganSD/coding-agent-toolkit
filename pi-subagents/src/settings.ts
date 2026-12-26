@@ -6,7 +6,6 @@ import { BOUNDS, parseConfig } from "./config.ts";
 import type { Config } from "./types.ts";
 
 export type SettingKey = "maxConcurrent" | "maxRuns" | "timeoutMs";
-export const SETTING_KEYS: readonly SettingKey[] = ["maxConcurrent", "maxRuns", "timeoutMs"];
 export type SettingsState = { values: Config; overrides: ReadonlySet<SettingKey> };
 
 export function loadSubagentSettings(cwd: string, agentDir: string, projectTrusted: boolean): SettingsState {
@@ -19,7 +18,7 @@ export function loadSubagentSettings(cwd: string, agentDir: string, projectTrust
   const overrides = new Set<SettingKey>();
   const projectSub = project.minimalSubagents;
   if (projectSub && typeof projectSub === "object" && !Array.isArray(projectSub)) {
-    for (const key of SETTING_KEYS) if ((projectSub as Record<string, unknown>)[key] !== undefined) overrides.add(key);
+    for (const key of ["maxConcurrent", "maxRuns", "timeoutMs"] as const) if ((projectSub as Record<string, unknown>)[key] !== undefined) overrides.add(key);
   }
   return { values, overrides };
 }
