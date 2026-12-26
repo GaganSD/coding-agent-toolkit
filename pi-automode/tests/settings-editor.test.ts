@@ -271,3 +271,11 @@ test("preset edit windows options around the edit cursor at 60x17", async () => 
 	const screen = plain(f.panel.render(60).join("\n"));
 	assert.match(screen, /› 300s/);
 });
+
+test("remapped arrows keep Tab opening rows while the search cursor is mid-query", async () => {
+	const f = fixture({}, bindings({ "tui.select.up": "left", "tui.select.down": "right" }));
+	await f.search("approval");
+	await f.send("\x01"); // ctrl+a moves the search cursor to the start of the query
+	await f.send(TAB);
+	assert.match(stripVTControlCharacters(f.panel.render(88).join("\n")), /Choose[\s\S]*Save/);
+});

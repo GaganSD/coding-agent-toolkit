@@ -188,6 +188,7 @@ export class AutomodePanel implements Component {
 		// Space belongs to the search box unless it is the only confirm key.
 		const typed = (data: string) => matchesKey(data, "space") && !edit && !this.spaceOnlyConfirm;
 		const cursorMidQuery = !edit && !this.searchCursorAtEnd();
+		const cursorBlocksOpen = cursorMidQuery && this.controls.openLabel === "→";
 		const move = moveAction(this.controls, 0, step => {
 			if (edit) edit.move(step); else if (this.matches.length) this.selected = cycle(this.selected, step, this.matches.length);
 		}, edit ? "Choose" : "Move");
@@ -196,11 +197,11 @@ export class AutomodePanel implements Component {
 			data => this.controls.confirms(data) && !typed(data), () => { if (!edit) activate(); else if (edit.save()) this.edit = undefined; });
 		const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => { edit?.restore(); this.edit = undefined; });
 		const open = panelAction(this.controls.openLabel, row?.open ? "Open" : "Edit", 3,
-			data => this.controls.open(data) && !typed(data) && !(cursorMidQuery && this.keys.matches(data, "tui.editor.cursorRight")), activate);
+			data => this.controls.open(data) && !typed(data) && !(cursorBlocksOpen && this.keys.matches(data, "tui.editor.cursorRight")), activate);
 		const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel, () => { if (edit) back.run(""); else this.dispose(); });
 		return {
 			move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row),
-			back: hint(back, !!edit && !edit.input), open: hint(open, !edit && !cursorMidQuery && !!(row?.page || row?.setting)), close,
+			back: hint(back, !!edit && !edit.input), open: hint(open, !edit && !cursorBlocksOpen && !!(row?.page || row?.setting)), close,
 		};
 	}
 
