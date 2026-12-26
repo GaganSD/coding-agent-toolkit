@@ -32,7 +32,7 @@ When Automode asks, you choose **Allow once**, **Always Allow**, **Decline** or 
 
 | Command | Use |
 | --- | --- |
-| `/automode` | Open the panel: on/off, rules, logs, decision models, settings |
+| `/automode` | Open the panel: Turn On/Off, Rules, Logs, Decision Models, tuning values, Reset to defaults |
 | `/automode on` / `off` | Turn checks on or off at once |
 | `/automode rules` | Add or change allowlist and blocklist rules |
 | `/automode logs` | Show recorded decisions, newest first |

@@ -734,6 +734,7 @@ export class Gate {
 		}
 		if (call.ctx.mode !== "tui" || !call.ctx.hasUI) throw new AutomodeBlockError("reusable permission requires local TUI confirmation");
 		const text = candidate.rules.map((rule) => `${rule.tool ?? "bash"}/${rule.mode ?? "glob"}: ${escapeOneLine(rule.text, 5000)}`).join("\n");
+		this.#deps.approval.beforePrompt();
 		const confirmed = await call.ctx.ui.select(`Save reusable allowlist permission?\n\n${text}\n\nThis scope applies to future matching calls. Protected targets and hard blocks remain final.`,
 			["Cancel", "Save and allow"], { signal: scope.signal });
 		this.#assertPendingLive(scope, "pattern confirmation");

@@ -93,6 +93,23 @@ function tuiKeepalive(ms = 30_000): () => void {
 
 // ------------------------------------------------------------------ tests
 
+test("beforePrompt hook runs before the approval dialog or select fallback", async () => {
+	const manager = new ApprovalManager({ settings: fakeSettings(), epochs: new EpochController() });
+	const events: string[] = [];
+	manager.setBeforePrompt(() => events.push("hook"));
+	const dialogUi = {
+		...fakeUi([]).ui,
+		custom: (() => { events.push("dialog"); return Promise.resolve(undefined); }) as never,
+	};
+	await manager.request({ ...TUI, ui: dialogUi }, makeRequest("fp-dialog"));
+	assert.deepEqual(events, ["hook", "dialog"]);
+	events.length = 0;
+	const fallback = fakeUi([]);
+	fallback.ui.select = async () => { events.push("select"); return "Decline"; };
+	await manager.request({ ...TUI, ui: fallback.ui }, makeRequest("fp-select"));
+	assert.deepEqual(events, ["hook", "select"]);
+});
+
 test("allow-once issues a token consumable exactly once", async () => {
 	const epochs = new EpochController();
 	const settings = fakeSettings();

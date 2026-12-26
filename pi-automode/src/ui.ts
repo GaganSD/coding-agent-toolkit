@@ -2,11 +2,13 @@ import type { ExtensionUIContext, Theme, ThemeColor } from "@earendil-works/pi-c
 import { showModelPicker } from "./model-picker.js";
 import { DISCLOSURE_VERSION } from "./core/disclosure.js";
 import { editTuningSettings, TUNING_FIELDS } from "./settings-editor.js";
-import type { AutomodeSettings, DecisionLog, Rule } from "./types.js";
+import { DEFAULT_SETTINGS, type AutomodeSettings, type DecisionLog, type Rule } from "./types.js";
 import { escapeOneLine, escapeTerminal } from "./runtime/escape.js";
 import { ambientShellCustomizations, type HostShellOptions } from "./runtime/host.js";
 import { normalizeDisclosureEndpoint } from "./core/disclosure.js";
 import type { AutomodeHealth } from "./runtime/health.js";
+import { PICKER_OVERLAY } from "./ui/control-panel/frame.js";
+import { AutomodePanel, type TuningKey } from "./ui/control-panel/automode-panel.js";
 
 /**
  * Pi-native dialogs: a compact panel, rules, logs and optional active safety review.
@@ -86,6 +88,7 @@ export interface UiGate {
 
 export interface UiApproval {
 	readonly pendingCount: number;
+	setBeforePrompt?(hook: (() => void) | undefined): void;
 }
 
 export interface UiDeps {
@@ -229,6 +232,7 @@ async function showPanel(deps: UiDeps, ctx: CommandCtx): Promise<void> {
 		ctx.ui.notify("Automode panel requires UI.", "error");
 		return;
 	}
+	if (ctx.mode === "tui" && ctx.ui.custom) return showAutomodePanel(deps, ctx);
 	for (;;) {
 		const settings = deps.settings.current;
 		const state = deps.gate.state;
@@ -267,6 +271,99 @@ async function showPanel(deps: UiDeps, ctx: CommandCtx): Promise<void> {
 		else if (choice === "Re-verify configuration") await reverify(deps, ctx);
 		else return;
 		refreshStatus(deps, ctx);
+	}
+}
+
+/** Persist tuning-only fields; every other saved setting and unknown key is preserved. */
+async function saveTuningPatch(
+	deps: UiDeps,
+	ctx: CommandCtx,
+	patch: Partial<AutomodeSettings>,
+	expectedEpoch: number,
+): Promise<boolean> {
+	if (!requireOperator(ctx)) return false;
+	const current = deps.settings.current;
+	if (!current) {
+		ctx.ui.notify("Automode: no valid configuration; fix automode.json first.", "error");
+		return false;
+	}
+	const changed = TUNING_FIELDS.some((field) => patch[field.key] !== undefined && patch[field.key] !== current[field.key]);
+	if (!changed) {
+		ctx.ui.notify("No settings changed.", "info");
+		return true;
+	}
+	const next: AutomodeSettings = { ...current, ...patch };
+	if (!(await saveSettings(deps, ctx, next, expectedEpoch))) return false;
+	ctx.ui.notify("Automode settings saved.", "info");
+	return true;
+}
+
+function defaultTuningPatch(): Partial<AutomodeSettings> {
+	const patch: Partial<AutomodeSettings> = {};
+	for (const field of TUNING_FIELDS) patch[field.key] = DEFAULT_SETTINGS[field.key];
+	return patch;
+}
+
+async function showAutomodePanel(deps: UiDeps, ctx: CommandCtx): Promise<void> {
+	let panel: AutomodePanel | undefined;
+	let overlay: { setHidden(hidden: boolean): void } | undefined;
+	let panelClosed = false;
+	const closePanel = () => {
+		if (panelClosed) return;
+		panelClosed = true;
+		panel?.dispose();
+	};
+	// Existing flows use ctx.ui dialogs in the editor slot; hide the overlay so
+	// those dialogs are visible, then restore the panel when the flow returns.
+	const withHidden = async <T>(run: () => Promise<T>): Promise<T> => {
+		overlay?.setHidden(true);
+		try { return await run(); } finally {
+			refreshStatus(deps, ctx);
+			if (!panelClosed) overlay?.setHidden(false);
+		}
+	};
+	const host = {
+		settings: () => deps.settings.current,
+		epoch: () => deps.settings.epoch,
+		status: () => ({
+			state: deps.gate.state,
+			haltReason: deps.gate.haltReason,
+			error: deps.settings.error,
+			pendingManaged: deps.gate.pendingManaged,
+			pendingApproval: deps.approval.pendingCount,
+			shellCustomized: ambientShellCustomizations(deps.host()).length > 0,
+		}),
+		toggle: () => setEnabled(deps, ctx, !deps.settings.current?.enabled),
+		rules: () => withHidden(() => rulesEditor(deps, ctx)),
+		logs: () => withHidden(() => logsViewer(deps, ctx)),
+		models: () => withHidden(() => decisionModelPicker(deps, ctx)),
+		reverify: () => withHidden(() => reverify(deps, ctx)),
+		saveTuning: (key: TuningKey, value: number, expectedEpoch: number) =>
+			saveTuningPatch(deps, ctx, { [key]: value } as Partial<AutomodeSettings>, expectedEpoch),
+		resetTuning: (expectedEpoch: number) => {
+			if (!requireOperator(ctx)) return false;
+			return withHidden(async () => {
+				const confirmed = await confirmAuthority(
+					ctx,
+					"Reset to defaults?",
+					"Return the seven tuning values to defaults. This can shorten log retention and remove older logs. Model, consent, rules and on/off state stay unchanged.",
+					"Reset to defaults",
+				);
+				if (!confirmed) return false;
+				return saveTuningPatch(deps, ctx, defaultTuningPatch(), expectedEpoch);
+			});
+		},
+	};
+	try {
+		await ctx.ui.custom!<void>((tui, theme, keys, done) => {
+			panel = new AutomodePanel(host, tui, () => theme, keys, () => done());
+			deps.approval.setBeforePrompt?.(closePanel);
+			return panel;
+		}, { ...PICKER_OVERLAY, onHandle: (handle) => { overlay = handle; } });
+	} finally {
+		panelClosed = true;
+		deps.approval.setBeforePrompt?.(undefined);
+		panel?.dispose();
 	}
 }
 

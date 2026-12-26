@@ -100,6 +100,7 @@ export class ApprovalManager {
 	readonly #dialogMutex = new AsyncMutex();
 	readonly #suppressed = new Set<string>();
 	#pending = 0;
+	#beforePrompt?: (() => void) | undefined;
 
 	constructor(deps: ApprovalDeps) {
 		this.#deps = deps;
@@ -107,6 +108,16 @@ export class ApprovalManager {
 
 	get pendingCount(): number {
 		return this.#pending;
+	}
+
+	/** Called before any approval prompt (dialog or select fallback) is shown. */
+	setBeforePrompt(hook: (() => void) | undefined): void {
+		this.#beforePrompt = hook;
+	}
+
+	/** Notify the panel hook before another automode prompt is shown. */
+	beforePrompt(): void {
+		this.#beforePrompt?.();
 	}
 
 	isSuppressed(fingerprint: string): boolean {
@@ -181,6 +192,7 @@ export class ApprovalManager {
 				for (;;) {
 					const title = `Needs your permission\n\n${req.summary}`;
 					const options = [CHOICE_DECLINE, CHOICE_ALLOW_ONCE, ...(req.allowAlways ? [CHOICE_ALWAYS] : []), CHOICE_INSPECT];
+					this.beforePrompt();
 					const choice = ctx.ui.custom
 						? await showPermissionDialog({ custom: ctx.ui.custom.bind(ctx.ui) }, req.summary, options, combined, remaining())
 						: await ctx.ui.select(title, options, { signal: combined, timeout: remaining() });

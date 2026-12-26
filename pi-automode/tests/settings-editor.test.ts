@@ -1,29 +1,49 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initTheme, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { type Component, visibleWidth } from "@earendil-works/pi-tui";
-import { editTuningSettings, parseTuningValue, TUNING_FIELDS } from "../src/settings-editor.js";
+import { stripVTControlCharacters } from "node:util";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS, type KeybindingsConfig } from "@earendil-works/pi-tui";
+import { AutomodePanel, type AutomodePanelHost, type TuningKey } from "../src/ui/control-panel/automode-panel.js";
+import { parseTuningValue, TUNING_FIELDS } from "../src/settings-editor.js";
 import { DEFAULT_SETTINGS, type AutomodeSettings } from "../src/types.js";
-import type { CommandUi } from "../src/ui.js";
 
-initTheme("dark", false);
+const th = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as unknown as Theme;
+const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r", TAB = "\t", BACKSPACE = "\x7f";
+const bindings = (user: KeybindingsConfig = {}) => new KeybindingsManager(TUI_KEYBINDINGS, user);
 
-const plain = (value: string) => value.replace(/\x1b\[[0-9;]*m/g, "");
-
-function harness(current = { ...DEFAULT_SETTINGS }) {
-	let component: (Component & { focused?: boolean }) | undefined;
-	let result: unknown = "pending";
-	let opens = 0;
-	const terminal = { rows: 28 };
-	const custom = ((factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
-		opens++;
-		component = factory({ terminal, requestRender() {} } as never,
-			{ fg: (_color: string, text: string) => text, bold: (text: string) => text } as never, {} as never,
-			(value: unknown) => { result = value; }) as typeof component;
-	}) as ExtensionUIContext["custom"];
-	const ui = { custom, input: async () => assert.fail("inline settings must not open an input dialog"),
-		select: async () => assert.fail("inline settings must not open a select dialog") } as unknown as CommandUi;
-	return { ui, current, terminal, get component() { assert.ok(component); return component; }, get result() { return result; }, get opens() { return opens; } };
+function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), halted = false, shellCustomized = false) {
+	const state = {
+		settings: { ...DEFAULT_SETTINGS, unknownKey: "keep", ...initial } as AutomodeSettings,
+		epoch: 5, writes: 0, closed: 0, halted, shellCustomized,
+	};
+	const host: AutomodePanelHost = {
+		settings: () => state.settings,
+		epoch: () => state.epoch,
+		status: () => ({ state: state.halted ? "halted" : "off", haltReason: state.halted ? "drift \x1b[31m" : null,
+			error: null, pendingManaged: 0, pendingApproval: 0, shellCustomized: state.shellCustomized }),
+		toggle: async () => { state.settings = { ...state.settings, enabled: !state.settings.enabled }; state.epoch++; },
+		rules: async () => {}, logs: async () => {}, models: async () => {},
+		reverify: async () => { state.halted = false; state.epoch++; },
+		saveTuning: async (key: TuningKey, value: number, epoch: number) => {
+			if (epoch !== state.epoch) return false;
+			state.settings = { ...state.settings, [key]: value };
+			state.epoch++; state.writes++;
+			return true;
+		},
+		resetTuning: async (epoch: number) => {
+			if (epoch !== state.epoch) return false;
+			const next = { ...state.settings } as Record<string, unknown>;
+			for (const field of TUNING_FIELDS) next[field.key] = DEFAULT_SETTINGS[field.key];
+			state.settings = next as unknown as AutomodeSettings;
+			state.epoch++; state.writes++;
+			return true;
+		},
+	};
+	const panel = new AutomodePanel(host, { terminal: { rows: 30 } as never, requestRender() {} }, () => th, keys, () => state.closed++);
+	const text = () => stripVTControlCharacters(panel.render(88).join("\n"));
+	const send = async (...items: string[]) => { for (const item of items) await panel.handleInput(item); };
+	const search = async (query: string) => { await send(...query); };
+	return { panel, state, text, send, search };
 }
 
 test("numeric settings reject invalid/range values and convert seconds/percent without drift", () => {
@@ -40,101 +60,103 @@ test("numeric settings reject invalid/range values and convert seconds/percent w
 	assert.equal(parseTuningValue(TUNING_FIELDS[4]!, "1.5"), undefined);
 });
 
-test("Settings matches Pi's full-width selectors and keeps stable height across selections and edits", async () => {
-	const h = harness();
-	await editTuningSettings(h.ui, h.current, "Pending: 0 managed");
-	h.component.focused = true;
-	const initial = h.component.render(140);
-	assert.equal(visibleWidth(initial[0]!), 140, "use the full available width like native selectors");
-	assert.match(plain(initial[0]!), /^─+$/);
-	assert.match(plain(initial.at(-1)!), /^─+$/);
-	assert.doesNotMatch(initial.join("\n"), /[╭╮╰╯│├┤]/, "no custom enclosing box");
-	assert.match(plain(initial.join("\n")), /→ Approval wait/);
-	for (let i = 0; i < 10; i++) {
-		const lines = h.component.render(140);
-		assert.equal(lines.length, initial.length);
-		assert.ok(lines.every((line) => visibleWidth(line) === 140));
-		h.component.handleInput?.("\x1b[B");
+test("panel shows page/action rows, tuning values and reset; halted selects Re-verify with escaped reason", async () => {
+	let text = fixture({}, bindings(), false, true).text();
+	for (const label of ["Turn On", "Rules", "Logs", "Decision Models", "Approval wait", "Maximum log entries"]) {
+		assert.match(text, new RegExp(label));
 	}
-	// Returned to the first field. An invalid inline edit must not resize it.
-	h.component.handleInput?.("0");
-	h.component.handleInput?.("\r");
-	assert.match(plain(h.component.render(140).join("\n")), /Enter 5–3600s/);
-	assert.equal(h.component.render(140).length, initial.length);
-	h.component.handleInput?.("\x1b"); // cancel just this edit
-	assert.equal(h.result, "pending");
-	h.component.handleInput?.("3");
-	h.component.handleInput?.("0");
-	h.component.handleInput?.("\r");
-	assert.match(plain(h.component.render(140).join("\n")), /30s \*/);
-	assert.equal(h.component.render(140).length, initial.length);
-	assert.equal(h.opens, 1, "all edits stay in the original interaction");
-	h.component.handleInput?.("\x13"); // Ctrl+S
-	assert.equal((h.result as unknown as AutomodeSettings).approvalTimeoutMs, 30_000);
-	assert.equal(h.current.approvalTimeoutMs, 60_000, "the original settings are never mutated");
+	assert.match(text, /Shell customization detected:/);
+	assert.match(text, /bash is blocked while on\./);
+	assert.doesNotMatch(text, /↗/);
+	assert.doesNotMatch(text, /Re-verify configuration/);
+	const halted = fixture({ enabled: true }, bindings(), true);
+	text = halted.text();
+	assert.match(text, /› Re-verify configuration/);
+	assert.ok(text.indexOf("› Re-verify configuration") < text.indexOf("Turn Off"));
+	assert.match(text, /drift/);
+	assert.doesNotMatch(text, /\x1b\[31m/);
+	await halted.search("reverify");
+	assert.match(stripVTControlCharacters(halted.text()), /drift/);
+	assert.doesNotMatch(halted.text(), /\x1b\[31m/);
 });
 
-test("Tab commits inline edits, Escape cancels an edit before discarding the draft, focus tracks Input", async () => {
-	const h = harness();
-	await editTuningSettings(h.ui, h.current, "Pending: 0 managed");
-	h.component.focused = true;
-	h.component.handleInput?.("4");
-	h.component.handleInput?.("5");
-	h.component.handleInput?.("\t"); // commit 45s and move to next row
-	h.component.handleInput?.("9");
-	h.component.handleInput?.("5");
-	h.component.handleInput?.("\t"); // commit 95% and move to confidence
-	h.component.handleInput?.("7");
-	h.component.handleInput?.("5");
-	h.component.handleInput?.("\x1b"); // abandon 75% edit, keep 67%
-	assert.equal(h.result, "pending");
-	assert.match(plain(h.component.render(90).join("\n")), /67%/);
-	h.component.focused = false;
-	h.component.handleInput?.("\x13");
-	const result = h.result as unknown as AutomodeSettings;
-	assert.equal(result.approvalTimeoutMs, 45_000);
-	assert.equal(result.reviewSafeThreshold, 0.95);
-	assert.equal(result.reviewConfidenceThreshold, 0.67);
-	const discarded = harness();
-	await editTuningSettings(discarded.ui, discarded.current, "Pending: 0");
-	discarded.component.handleInput?.("\x1b");
-	assert.equal(discarded.result, undefined);
+test("footer hints keep their columns; preview never saves; Enter saves once and Esc restores", async () => {
+	const f = fixture();
+	await f.search("approval wait");
+	assert.match(f.text().replace(/[│\s]+/g, " "), /An unanswered eligible action may run once if safe probability > 50%/);
+	const columns = (line: string) => ["Enter", "←", "→", "Esc"].map((key) => line.indexOf(key));
+	const before = f.text().split("\n").at(-3)!;
+	await f.send(RIGHT);
+	const after = f.text().split("\n").at(-3)!;
+	assert.match(after, /Choose\s+Enter\s+Save/);
+	assert.deepEqual(columns(after), columns(before));
+	await f.send(DOWN, ESC); // 60s → 300s preview, then restore
+	assert.equal(f.state.writes, 0);
+	assert.equal(f.state.settings.approvalTimeoutMs, 60_000);
+	await f.send(RIGHT, DOWN, ENTER);
+	assert.equal(f.state.writes, 1);
+	assert.equal(f.state.settings.approvalTimeoutMs, 300_000);
+	assert.equal((f.state.settings as unknown as { unknownKey: string }).unknownKey, "keep");
 });
 
-test("reset remains a draft and Save preserves models, consent, rules, and enabled state", async () => {
-	const current = { ...DEFAULT_SETTINGS, enabled: true, approvalTimeoutMs: 600_000, reviewConfidenceThreshold: 0.9,
-		decisionModel: { provider: "typesafe", model: "jev" }, disclosureVersion: null, allowlist: [{ text: "git status" }] };
-	const h = harness(current);
-	await editTuningSettings(h.ui, current, "Pending: 0");
-	for (let i = 0; i < 8; i++) h.component.handleInput?.("\x1b[B");
-	h.component.handleInput?.("\r"); // Reset to defaults
-	assert.equal(h.result, "pending");
-	assert.equal(current.approvalTimeoutMs, 600_000);
-	h.component.handleInput?.("\x1b[A"); // Save changes
-	h.component.handleInput?.("\r");
-	const result = h.result as unknown as AutomodeSettings;
-	assert.equal(result.approvalTimeoutMs, 60_000);
-	assert.equal(result.reviewConfidenceThreshold, 0.67);
-	assert.deepEqual(result.decisionModel, current.decisionModel);
-	assert.deepEqual(result.allowlist, current.allowlist);
-	assert.equal(result.disclosureVersion, null);
-	assert.equal(result.enabled, true);
+test("Custom uses parseTuningValue limits and validates before saving", async () => {
+	const current = { ...DEFAULT_SETTINGS, enabled: true, reviewSafeThreshold: 0.9, decisionModel: { provider: "p", model: "m" },
+		disclosureConsent: "approved" as const, allowlist: [{ text: "git status" }] };
+	const f = fixture(current);
+	await f.search("model confidence");
+	await f.send(RIGHT, DOWN, DOWN, ENTER); // 67 → 80 → 90 (preset), save once
+	assert.equal(f.state.writes, 1);
+	assert.equal(f.state.settings.reviewConfidenceThreshold, 0.9);
+	await f.send(RIGHT, UP, UP, UP, UP); // 90% index 3 wraps up to Custom index 4
+	assert.match(f.text(), /Custom/);
+	await f.send(BACKSPACE, BACKSPACE, "4", "9", ENTER);
+	assert.equal(f.state.writes, 1, "49% is below the 50% limit and rejected");
+	assert.match(f.text(), /Enter 50–100%/);
+	await f.send(ESC);
+	await f.send(RIGHT, UP, UP, UP, UP, BACKSPACE, BACKSPACE, "7", "5", ENTER);
+	assert.equal(f.state.writes, 2);
+	assert.equal(f.state.settings.reviewConfidenceThreshold, 0.75);
+	assert.equal(f.state.settings.enabled, true);
+	assert.deepEqual(f.state.settings.decisionModel, { provider: "p", model: "m" });
 });
 
-test("small terminals scroll rows without changing frame size or exceeding terminal columns", async () => {
-	const h = harness();
-	await editTuningSettings(h.ui, h.current, "Pending: 0 managed");
-	for (const [width, height] of [[40, 16], [65, 20], [100, 28], [24, 12]]) {
-		h.terminal.rows = height!;
-		const baseline = h.component.render(width!);
-		assert.ok(baseline.length <= height!);
-		for (let i = 0; i < 10; i++) {
-			const lines = h.component.render(width!);
-			assert.equal(lines.length, baseline.length);
-			assert.ok(lines.every((line) => visibleWidth(line) <= width!));
-			h.component.handleInput?.("\x1b[B");
-		}
-	}
-	h.component.handleInput?.("\x03");
-	assert.equal(h.result, undefined, "Ctrl+C discards changes");
+test("Reset to defaults saves only the seven tunings and preserves other keys", async () => {
+	const f = fixture({ enabled: true, approvalTimeoutMs: 600_000, reviewConfidenceThreshold: 0.9,
+		decisionModel: { provider: "p", model: "m" }, disclosureConsent: "approved", allowlist: [{ text: "git status" }] });
+	await f.search("reset");
+	await f.send(ENTER);
+	assert.equal(f.state.writes, 1);
+	assert.equal(f.state.settings.approvalTimeoutMs, 60_000);
+	assert.equal(f.state.settings.reviewConfidenceThreshold, 0.67);
+	assert.equal(f.state.settings.enabled, true);
+	assert.deepEqual(f.state.settings.decisionModel, { provider: "p", model: "m" });
+	assert.equal(f.state.settings.disclosureConsent, "approved");
+	assert.equal((f.state.settings as unknown as { unknownKey: string }).unknownKey, "keep");
+});
+
+test("stale epoch discards a tuning save; toggle and re-verify run their flows", async () => {
+	const f = fixture();
+	await f.search("approval wait");
+	await f.send(RIGHT);
+	f.state.epoch += 1;
+	await f.send(ENTER);
+	assert.equal(f.state.writes, 0);
+	assert.equal(f.state.settings.approvalTimeoutMs, 60_000);
+	const t = fixture();
+	await t.send(ENTER);
+	assert.equal(t.state.settings.enabled, true);
+	const h = fixture({}, bindings(), true);
+	await h.search("reverify");
+	await h.send(ENTER);
+	assert.equal(h.state.halted, false);
+});
+
+test("remapped arrows move Open and Back to Tab and Shift+Tab; close settles once", async () => {
+	const f = fixture({}, bindings({ "tui.select.up": "left", "tui.select.down": "right" }));
+	await f.search("approval wait");
+	await f.send(TAB);
+	assert.match(f.text(), /Choose[\s\S]*Shift\+Tab\s+Back\s+Tab\s+Edit/);
+	await f.send(ESC, ESC);
+	f.panel.dispose();
+	assert.equal(f.state.closed, 1);
 });
