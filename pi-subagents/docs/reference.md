@@ -46,11 +46,19 @@ itself never creates them), dispatching one batch, and verifying results before
 accepting them. It replaces general "dispatching parallel agents" and "git worktree"
 skills for this package.
 
-## Run deadline
+## Settings and run deadline
 
-Runs default to 30 minutes. Set `minimalSubagents.timeoutMs` in Pi's user or
-trusted project settings to allow up to six hours, then `/reload` before
-launching new runs:
+Run `/subagents settings` (TUI only) to change **Concurrent sub-agents**
+(`maxConcurrent`, 1–4), **Launches per session** (`maxRuns`, 1–256) and
+**Run time limit** (`timeoutMs`, shown in minutes). The panel writes only the
+global `<agentDir>/settings.json` under `minimalSubagents`, preserving every
+other key (including retired `historyLimit`). It follows a symlinked settings
+file, re-reads before an atomic write, refuses invalid JSON, and notes when
+trusted project settings override a value. Changes need `/reload`: the running
+session reads config once when its run host is created.
+
+Runs default to 30 minutes; the accepted range is 1 second–6 hours. You can also
+set it directly:
 
 ```json
 {
@@ -58,9 +66,9 @@ launching new runs:
 }
 ```
 
-The accepted range is 1 second–6 hours. This is a per-run deadline, not detached
-execution: reload, session replacement, or agent exit still cancels live work.
-Changing the setting does not extend a run that has already started.
+This is a per-run deadline, not detached execution: reload, session replacement,
+or agent exit still cancels live work. Changing the setting does not extend a run
+that has already started.
 
 ## Model and thinking selection
 

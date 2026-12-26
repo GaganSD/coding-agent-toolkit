@@ -26,6 +26,7 @@ test("packed package offers one Pi skill and starter, and loads with host peers"
   const skills = skillDirs.flatMap(dir => loadSkillsFromDir({ dir, source: "package" }).skills);
   assert.deepEqual(skills.map(skill => skill.name), ["pi-subagents"]);
   assert(files.includes("skills/pi-subagents/template.md"), "the packaged skill can refer to its template starter");
+  assert(files.includes("src/ui/settings-panel.ts"), "the settings panel ships");
   for (const peer of ["pi-ai", "pi-coding-agent", "pi-tui"]) {
     assert.equal(manifest.peerDependencies[`@earendil-works/${peer}`], "^1.0.0", "Pi minor/patch upgrades must remain installable");
     assert.deepEqual(manifest.peerDependenciesMeta[`@earendil-works/${peer}`], { optional: true });

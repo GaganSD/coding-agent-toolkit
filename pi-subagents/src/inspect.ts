@@ -7,12 +7,16 @@ import { HumanState, stateLabel } from "./presentation.ts";
 import { conversationText, readConversation, type ConversationMessage } from "./conversation.ts";
 
 export type HumanCommand = { action: "list" } | { action: "attach"; id: string } | { action: "stop"; id: string }
-  | { action: "resume"; id: string }
+  | { action: "resume"; id: string } | { action: "settings" }
   | { action: "steer"; id: string; message: string } | { action: "followUp"; id: string; message: string } | { action: "reply"; id: string; message: string };
 export function parseCommand(args: string): HumanCommand {
   const trimmed = args.trim();
   if (!trimmed) return { action: "list" };
   const words = trimmed.split(/\s+/), head = words[0]!;
+  if (head === "settings") {
+    if (words.length !== 1) throw new Error("Usage: /subagents settings");
+    return { action: "settings" };
+  }
   if (head === "stop") {
     if (words.length !== 2) throw new Error("Usage: /subagents stop <id>");
     return { action: "stop", id: words[1]! };
@@ -27,7 +31,7 @@ export function parseCommand(args: string): HumanCommand {
     return { action: head, id: rest.slice(0, split), message: rest.slice(split).trim() };
   }
   if (words.length === 1 && /^[a-f0-9-]{8,36}$/i.test(head)) return { action: "attach", id: head };
-  throw new Error("Usage: /subagents [id | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]");
+  throw new Error("Usage: /subagents [id | settings | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]");
 }
 export function resolveRun(runs: RunRecord[], ref: string): RunRecord {
   const exact = runs.find(run => run.id === ref);

@@ -12,8 +12,9 @@ import { RunManager } from "./src/runs.ts";
 import { prepareNative } from "./src/session.ts";
 import { ProviderBridge } from "./src/models.ts";
 import { attach, parseCommand, resolveRun, type InspectActions } from "./src/inspect.ts";
+import { openSubagentSettings } from "./src/ui/settings-panel.ts";
 import { DESCRIPTION, OutputSchema, Parameters, parseRequest, presentLaunch, presentWake, presentRun, presentSummary, resultPreview } from "./src/tool.ts";
-import { errorText, isLive, type PreparedTask, type Profile } from "./src/types.ts";
+import { errorText, isLive, type Config, type PreparedTask, type Profile } from "./src/types.ts";
 import { Text } from "@earendil-works/pi-tui";
 import { BoundaryEditor } from "./src/navigation.ts";
 import { batchSummary, HumanState, stateLabel } from "./src/presentation.ts";
@@ -42,6 +43,12 @@ const ADMISSIONS = "minimal-subagents-admissions";
 function modelLabel(ctx: ExtensionContext): string | undefined {
   return ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
 }
+function readConfig(ctx: ExtensionContext, agentDir: string): Config {
+  const settings = SettingsManager.create(ctx.cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
+  const errors = settings.drainErrors();
+  if (errors.length) throw new Error(`Invalid Pi settings: ${errors.map(error => error.error.message).join("; ")}`);
+  return parseConfig((settings.getSettings() as unknown as Record<string, unknown>).minimalSubagents);
+}
 /** Cumulative launches recorded by this owner survive reload and /tree; restore the high-water mark. */
 function admittedCount(ctx: ExtensionContext, owner: string): number {
   let admitted = 0;
@@ -54,7 +61,8 @@ function admittedCount(ctx: ExtensionContext, owner: string): number {
 }
 
 export default function subagents(pi: ExtensionAPI): void {
-  let host: { owner: string; ctx: ExtensionContext; manager: RunManager; widget: WidgetSlot; unsubInput?: () => void; inspecting?: boolean; closeThread?: () => void } | undefined;
+  let host: { owner: string; ctx: ExtensionContext; manager: RunManager; config: Config; widget: WidgetSlot; unsubInput?: () => void; inspecting?: boolean; closeThread?: () => void } | undefined;
+  let pinned: Config | undefined;
   let closing: Promise<void> | undefined;
   let models: Promise<ProviderBridge> | undefined;
   let refresh: ReturnType<typeof setTimeout> | undefined;
@@ -114,10 +122,7 @@ export default function subagents(pi: ExtensionAPI): void {
     const owner = ctx.sessionManager.getSessionId();
     if (host && host.owner !== owner) throw new Error("Agent session changed without shutdown; refuse to transfer run ownership");
     if (host) { host.ctx = ctx; bindKeys(ctx); return host; }
-    const settings = SettingsManager.create(ctx.cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
-    const errors = settings.drainErrors();
-    if (errors.length) throw new Error(`Invalid Pi settings: ${errors.map(error => error.error.message).join("; ")}`);
-    const config = parseConfig((settings.getSettings() as unknown as Record<string, unknown>).minimalSubagents);
+    const config = pinned ?? readConfig(ctx, agentDir);
     const admitted = admittedCount(ctx, owner);
     const ownerHash = createHash("sha256").update(owner).digest("hex").slice(0, 20);
     // Stable per-owner evidence root: reports for runs admitted before a reload or
@@ -137,7 +142,7 @@ export default function subagents(pi: ExtensionAPI): void {
         pi.sendMessage({ customType: "minimal-subagent", content, display: true, details: { id: record.id, kind, title: host.widget.state!.title(record), state: stateLabel(record), summary: batchSummary(finished, kind === "question") } }, { triggerTurn: true, deliverAs: "followUp" });
       },
     });
-    host = { owner, ctx, manager, widget: { state: new HumanState() } };
+    host = { owner, ctx, manager, config, widget: { state: new HumanState() } };
     dashboardKey = "";
     unsubDashboard = pi.events?.on?.("pi:background-tasks:request", data => {
       const request = data as { version?: unknown; sessionId?: unknown } | null;
@@ -327,12 +332,21 @@ export default function subagents(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("subagents", {
-    description: "Inspect or take control: /subagents [id | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]",
+    description: "Inspect or take control: /subagents [id | settings | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]",
     async handler(args, ctx) {
       try {
+        const request = parseCommand(args);
+        if (request.action === "settings") {
+          if (ctx.mode !== "tui" || !ctx.hasUI) { ctx.ui.notify("/subagents settings needs interactive mode.", "info"); return; }
+          if (!pinned) {
+            if (host) pinned = host.config;
+            else { try { pinned = readConfig(ctx, agentDir); } catch { /* Invalid settings must not block the panel. */ } }
+          }
+          await openSubagentSettings(ctx, agentDir);
+          return;
+        }
         const state = await current(ctx);
         const manager = state.manager;
-        const request = parseCommand(args);
         if (request.action === "list") {
           const runs = manager.list();
           if (!runs.length) {

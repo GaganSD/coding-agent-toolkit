@@ -73,6 +73,8 @@ test("extension registers one tool/command; rejects unknown/headless/untrusted/f
   assert.deepEqual(notifications, ["No runs in this agent runtime."]);
   await commands.get("subagents")!.handler("", { ...ctx, mode: "rpc" } as unknown as ExtensionCommandContext);
   assert.match(notifications[1]!, /interactive npm Pi/);
+  await commands.get("subagents")!.handler("settings", { ...ctx, mode: "rpc", hasUI: false } as unknown as ExtensionCommandContext);
+  assert.match(notifications[2]!, /needs interactive mode/);
   await hooks.get("session_shutdown")!();
 });
 
