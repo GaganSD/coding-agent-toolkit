@@ -203,7 +203,7 @@ test("saving refuses invalid existing configs unless reset overwrites them", asy
 		await assert.rejects(store.save(DEFAULT_ASK_CONFIG));
 		assert.equal(await readFile(path, "utf-8"), content);
 
-		await store.save(DEFAULT_ASK_CONFIG, { overwriteInvalid: true });
+		await store.save(DEFAULT_ASK_CONFIG, true);
 		assert.deepEqual(
 			JSON.parse(await readFile(path, "utf-8")),
 			expectedConfigFile()

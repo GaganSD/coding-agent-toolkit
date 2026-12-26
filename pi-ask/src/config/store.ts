@@ -8,6 +8,7 @@ import {
 	DEFAULT_ASK_CONFIG,
 	normalizeAskConfig,
 } from "./defaults.ts";
+import { isRecord } from "../journal/entries.ts";
 import { type AskConfig, validateAskConfigFile } from "./schema.ts";
 
 const INVALID_CONFIG_NOTICE =
@@ -25,11 +26,6 @@ interface AskConfigLoadResult {
 
 interface AskConfigStoreDeps {
 	rename?: typeof rename;
-}
-
-export interface AskConfigSaveOptions {
-	/** The explicit reset action may replace an invalid or unreadable config file. */
-	overwriteInvalid?: boolean;
 }
 
 export class AskConfigStore {
@@ -93,15 +89,12 @@ export class AskConfigStore {
 
 	async save(
 		config: AskConfig | Partial<AskConfig>,
-		options: AskConfigSaveOptions = {}
+		overwriteInvalid = false
 	): Promise<AskConfig> {
 		const normalized = normalizeAskConfig(config);
 		try {
-			const existing = await readExistingConfig(
-				this.configPath,
-				options.overwriteInvalid === true
-			);
-			const merged = mergeUnknownFields(existing, { ...normalized }) as Record<string, unknown>;
+			const existing = await readExistingConfig(this.configPath, overwriteInvalid);
+			const merged = mergeUnknownFields(existing, normalized) as Record<string, unknown>;
 			const content = `${JSON.stringify({ ...merged, schemaVersion: 1 }, null, 2)}\n`;
 			await mkdir(dirname(this.configPath), { recursive: true });
 			await writeConfigAtomically(this.configPath, content, this.deps);
@@ -214,10 +207,6 @@ function createConfigSaveError(path: string, error: unknown): Error {
 	return new Error(
 		`Unable to save ask config at ${path}. The file may be read-only or managed outside pi-ask; edit it manually and run /reload. ${detail}`
 	);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 /** Keep unknown keys already in the file, at every level, when known settings are saved. */

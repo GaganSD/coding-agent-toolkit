@@ -20,7 +20,7 @@ export async function showAskSettings(
 				onClose: () => {
 					done();
 				},
-				onSave: (nextConfig, options) => store.save(nextConfig, options),
+				onSave: (nextConfig, overwriteInvalid) => store.save(nextConfig, overwriteInvalid),
 				savedConfig: config,
 				tui,
 			}),

@@ -3,7 +3,7 @@ import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import type { AskConfig } from "../src/config/schema.ts";
-import type { AskConfigNotice, AskConfigSaveOptions } from "../src/config/store.ts";
+import type { AskConfigNotice } from "../src/config/store.ts";
 import { AskSettingsList } from "../src/ui/settings-list.ts";
 
 const DOWN = "\x1b[B", UP = "\x1b[A", ESC = "\x1b", ENTER = "\r";
@@ -16,7 +16,7 @@ function plainTheme() {
 function createList(options: {
 	notice?: AskConfigNotice;
 	onClose?: () => void;
-	onSave?: (config: AskConfig, saveOptions?: AskConfigSaveOptions) => Promise<AskConfig>;
+	onSave?: (config: AskConfig, overwriteInvalid?: boolean) => Promise<AskConfig>;
 	rows?: number;
 	savedConfig?: AskConfig;
 } = {}) {
@@ -113,13 +113,13 @@ test("configured settingsModal navigation, toggle and close keys work", async ()
 
 test("reset asks for confirmation and then saves defaults", async () => {
 	const saves: AskConfig[] = [];
-	const saveOptions: Array<AskConfigSaveOptions | undefined> = [];
+	const saveOptions: Array<boolean | undefined> = [];
 	const config = structuredClone(DEFAULT_ASK_CONFIG);
 	config.behaviour.autoSubmitWhenAnsweredWithoutNotes = true;
 	config.behaviour.showFooterHints = false;
 	config.notifications.enabled = false;
 	const list = createList({
-		onSave: async (next, options) => { saves.push(next); saveOptions.push(options); return next; },
+		onSave: async (next, overwriteInvalid) => { saves.push(next); saveOptions.push(overwriteInvalid); return next; },
 		savedConfig: config,
 	});
 	list.handleInput(UP);
@@ -130,7 +130,7 @@ test("reset asks for confirmation and then saves defaults", async () => {
 	await tick();
 	assert.equal(saves.length, 1);
 	assert.deepEqual(saves[0], DEFAULT_ASK_CONFIG);
-	assert.deepEqual(saveOptions, [{ overwriteInvalid: true }]);
+	assert.deepEqual(saveOptions, [true]);
 });
 
 test("expiry minimum uses presets and a Custom seconds field", async () => {
