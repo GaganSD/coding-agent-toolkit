@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionToolContext, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
+import register from "../index.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { parseCommand } from "../src/inspect.ts";
+import { RunManager } from "../src/runs.ts";
+import type { Config } from "../src/types.ts";
 import { loadSubagentSettings, saveGlobalSetting, type SettingKey, type SettingsState } from "../src/settings.ts";
 import { SubagentSettingsPanel, buildSettingsRows } from "../src/ui/settings-panel.ts";
 import { temp } from "./helpers.ts";
@@ -176,4 +179,65 @@ test("timeout custom input accepts plain decimal numbers only", async t => {
   f.send(BACKSPACE, BACKSPACE, BACKSPACE, BACKSPACE, "1", ".", "5", ENTER);
   assert.equal(state.values.timeoutMs, 90000);
   assert.equal(JSON.parse(await readFile(file, "utf8")).minimalSubagents.timeoutMs, 90000);
+});
+
+test("settings edits stay pinned to the pre-edit config until reload", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), cwd = path.join(root, "repo");
+  await mkdir(agent, { recursive: true }); await mkdir(cwd, { recursive: true });
+  const settingsFile = path.join(agent, "settings.json");
+  await writeFile(settingsFile, JSON.stringify({ minimalSubagents: { maxConcurrent: 1 } }));
+  const before = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agent;
+  t.after(() => { if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before; });
+  let captured: Config | undefined;
+  const originalList = RunManager.prototype.list;
+  t.mock.method(RunManager.prototype, "list", function (this: RunManager) {
+    captured = (this as unknown as { options: { config: Config } }).options.config;
+    return originalList.call(this);
+  });
+  const makeExtension = () => {
+    const tools: ToolDefinition[] = [], commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
+    const hooks = new Map<string, () => Promise<void>>();
+    register({
+      registerTool: (tool: ToolDefinition) => tools.push(tool),
+      registerCommand: (name: string, command: Parameters<ExtensionAPI["registerCommand"]>[1]) => commands.set(name, command),
+      on: (name: string, handler: () => Promise<void>) => { hooks.set(name, handler); return () => {}; },
+      getThinkingLevel: () => "off", appendEntry() {}, sendMessage() {},
+    } as unknown as ExtensionAPI);
+    return { tool: tools[0]!, command: commands.get("subagents")!, hooks };
+  };
+  const ctx = {
+    mode: "tui", hasUI: true, cwd, isProjectTrusted: () => false,
+    sessionManager: SessionManager.inMemory(cwd),
+    ui: {
+      setWidget() {}, notify() {},
+      custom: (factory: any) => new Promise<void>(resolve => {
+        const panel = factory({ terminal: { rows: 30 }, requestRender() {} }, th, new KeybindingsManager(TUI_KEYBINDINGS), () => resolve());
+        for (const key of [RIGHT, DOWN, ENTER, ESC]) panel.handleInput(key);
+      }),
+    },
+  } as unknown as ExtensionToolContext;
+  const runSettings = (extension: ReturnType<typeof makeExtension>) => extension.command.handler("settings", ctx as unknown as ExtensionCommandContext);
+  const runStatus = async (extension: ReturnType<typeof makeExtension>) => {
+    captured = undefined;
+    await extension.tool.execute("call", { action: "status" }, undefined, undefined, ctx);
+    return (captured as Config | undefined)?.maxConcurrent;
+  };
+  const first = makeExtension();
+  await runSettings(first);
+  assert.equal(JSON.parse(await readFile(settingsFile, "utf8")).minimalSubagents.maxConcurrent, 2);
+  assert.equal(await runStatus(first), 1, "first host after saving keeps the pre-edit config");
+  await first.hooks.get("session_shutdown")!();
+  assert.equal(await runStatus(first), 1, "a recreated host in the same extension instance stays pinned");
+  await first.hooks.get("session_shutdown")!();
+  const second = makeExtension();
+  assert.equal(await runStatus(second), 2, "a new extension instance uses the saved config");
+  await runSettings(second);
+  assert.equal(JSON.parse(await readFile(settingsFile, "utf8")).minimalSubagents.maxConcurrent, 4);
+  await second.hooks.get("session_shutdown")!();
+  assert.equal(await runStatus(second), 2, "a host created before the edit pins its config too");
+  await second.hooks.get("session_shutdown")!();
+  const third = makeExtension();
+  assert.equal(await runStatus(third), 4, "a new extension instance reads the latest saved config");
+  await third.hooks.get("session_shutdown")!();
 });
