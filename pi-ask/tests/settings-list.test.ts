@@ -6,11 +6,20 @@ import type { AskConfig } from "../src/config/schema.ts";
 import type { AskConfigNotice } from "../src/config/store.ts";
 import { AskSettingsList } from "../src/ui/settings-list.ts";
 
-const DOWN = "\x1b[B", UP = "\x1b[A", ESC = "\x1b", ENTER = "\r";
+const DOWN = "\x1b[B", UP = "\x1b[A", LEFT = "\x1b[D", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r";
 const LABELS = ["Auto-submit", "Confirm dismiss", "Double-press shortcuts", "Footer hints", "Notifications", "Background questions", "Question expiry", "Expiry minimum", "Reset config to defaults"];
 
 function plainTheme() {
 	return { bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
+}
+
+function colorTheme() {
+	return {
+		bg: (_: string, text: string) => text,
+		fg: (color: string, text: string) => color === "dim" ? `\x1b[2m${text}\x1b[22m` : color === "muted" ? `\x1b[1m${text}\x1b[22m` : text,
+		bold: (text: string) => text,
+		style: (text: string) => text,
+	};
 }
 
 function createList(options: {
@@ -19,8 +28,9 @@ function createList(options: {
 	onSave?: (config: AskConfig, overwriteInvalid?: boolean) => Promise<AskConfig>;
 	rows?: number;
 	savedConfig?: AskConfig;
+	theme?: object;
 } = {}) {
-	return new AskSettingsList(plainTheme() as never, {
+	return new AskSettingsList((options.theme ?? plainTheme()) as never, {
 		configPath: "/tmp/pi-ask.json",
 		notice: options.notice,
 		onClose: options.onClose ?? (() => {}),
@@ -247,6 +257,80 @@ test("latest save failure shows the error and reverts to the last saved state", 
 	const text = list.render(88).join("\n");
 	assert.ok(text.includes("disk nope"));
 	assert.match(text, /● On/);
+});
+
+test("arrows move text cursors and Back dims while a Custom input is active", () => {
+	const list = createList();
+	list.handleInput("a");
+	list.handleInput(LEFT);
+	list.handleInput(RIGHT);
+	assert.doesNotMatch(list.render(88).join("\n"), /Choose/);
+	list.handleInput(RIGHT);
+	assert.match(list.render(88).join("\n"), /Choose/);
+
+	const custom = createList({ theme: colorTheme() });
+	for (let index = 0; index < 7; index++) custom.handleInput(DOWN);
+	custom.handleInput(ENTER);
+	custom.handleInput(UP);
+	const footer = custom.render(88).join("\n").split("\n").find(line => line.includes("Esc") && line.includes("Close")) ?? "";
+	assert.match(footer, /\x1b\[2mBack/);
+	const columns = footer.replace(/\x1b\[[0-9;]*m/g, "").indexOf("Back");
+	custom.handleInput(LEFT);
+	assert.match(custom.render(88).join("\n"), /Save/);
+	const shown = () => custom.render(88).join("\n").replace(/\x1b_pi:[^\x07]*\x07/g, "");
+	custom.handleInput("9");
+	assert.match(shown(), /495/);
+	custom.handleInput(RIGHT);
+	custom.handleInput("8");
+	assert.match(shown(), /4958/);
+	const after = custom.render(88).join("\n").split("\n").find(line => line.includes("Esc") && line.includes("Close")) ?? "";
+	assert.equal(after.replace(/\x1b\[[0-9;]*m/g, "").indexOf("Back"), columns);
+});
+
+test("Space-only confirm saves the Custom input", async () => {
+	const saves: AskConfig[] = [];
+	const config = structuredClone(DEFAULT_ASK_CONFIG);
+	config.keymaps.settingsModal = { ...config.keymaps.settingsModal, toggle: ["space"] };
+	const list = createList({ savedConfig: config, onSave: async (next) => { saves.push(next); return next; } });
+	for (let index = 0; index < 7; index++) list.handleInput(DOWN);
+	list.handleInput(" ");
+	list.handleInput(UP);
+	list.handleInput("\x7f");
+	list.handleInput("\x7f");
+	list.handleInput("9");
+	list.handleInput("0");
+	assert.match(list.render(88).join("\n"), /Space\s+Save/);
+	list.handleInput(" ");
+	await tick();
+	assert.equal(saves.length, 1);
+	assert.equal(saves[0]?.expiry.minSeconds, 90);
+});
+
+test("saved custom value stays visible while editing a preset", () => {
+	const config = structuredClone(DEFAULT_ASK_CONFIG);
+	config.expiry.minSeconds = 90;
+	const list = createList({ savedConfig: config });
+	for (let index = 0; index < 7; index++) list.handleInput(DOWN);
+	list.handleInput(ENTER);
+	list.handleInput(UP);
+	const text = list.render(88).join("\n");
+	assert.match(text, /Custom\s+\[\s*90\s*\]s/);
+	assert.match(text, /saved/);
+});
+
+test("reset confirmation stays visible at small sizes", async () => {
+	for (const [width, rows] of [[60, 14], [28, 22], [28, 16]] as const) {
+		const saves: AskConfig[] = [];
+		const list = createList({ rows, onSave: async (next) => { saves.push(next); return next; } });
+		list.handleInput(UP);
+		list.handleInput(ENTER);
+		const text = list.render(width).join("\n").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+		assert.match(text, /Press again to confirm reset to defaults\./, `${width}x${rows}`);
+		assert.equal(saves.length, 0);
+		list.handleInput(ENTER);
+		await tick();
+		assert.equal(saves.length, 1);
+	}
 });
 
 test("each advertised dismiss key closes the panel only once", () => {

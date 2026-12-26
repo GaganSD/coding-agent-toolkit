@@ -30,6 +30,7 @@ export interface AskSettingsListOptions {
 const LIVE_SECTION = "Live settings";
 const RELOAD_SECTION = "Agent tool · requires /reload";
 const ACTIONS_SECTION = "Actions";
+const RESET_CONFIRM = "Press again to confirm reset to defaults.";
 
 /** Feed pi-ask's own settingsModal keymaps into the template's selection controls. */
 function settingsKeys(config: AskConfig): PanelKeys {
@@ -164,6 +165,11 @@ export class AskSettingsList implements Component {
 		return keys.length === 1 && keys[0] === "space";
 	}
 
+	private get searchAtEnd(): boolean {
+		const value = this.search.getValue();
+		return value.length === 0 || (this.search as unknown as { cursor: number }).cursor >= value.length;
+	}
+
 	get focused(): boolean { return this.focusedPanel; }
 	set focused(value: boolean) {
 		this.focusedPanel = value;
@@ -183,8 +189,9 @@ export class AskSettingsList implements Component {
 	private actions() {
 		const row = this.matches[this.selected];
 		const edit = this.edit;
-		const blockSpace = !!edit?.input || (!edit && !this.spaceOnlyConfirm);
+		const blockSpace = !this.spaceOnlyConfirm && (!edit || !!edit.input);
 		const typed = (data: string) => matchesKey(data, "space") && blockSpace;
+		const rightBlocked = !edit && this.controls.openLabel === "→" && !this.searchAtEnd;
 		const move = moveAction(this.controls, 0, step => {
 			if (edit) edit.move(step);
 			else if (this.matches.length) {
@@ -209,8 +216,8 @@ export class AskSettingsList implements Component {
 		return {
 			move: hint(move, edit ? true : this.matches.length > 1),
 			confirm: hint(confirm, !!row),
-			back: hint(back, !!edit),
-			open: hint(open, !edit && !!row),
+			back: hint(back, !!edit && !edit.input),
+			open: hint(open, !edit && !!row && !rightBlocked),
 			close,
 		};
 	}
@@ -258,6 +265,12 @@ export class AskSettingsList implements Component {
 		const home = homedir();
 		const shownPath = this.configPath === home ? "~" : this.configPath.startsWith(`${home}${sep}`) ? `~${this.configPath.slice(home.length)}` : this.configPath;
 		const bottom = [...status, ...wrapTextWithAnsi(th.fg("dim", shownPath), columns)];
+		const layout = (top: string[], foot: string[]): string[] | undefined => {
+			if (top.length + foot.length > rows) return;
+			return rows - top.length - foot.length >= 1
+				? bottomAligned(top, foot, columns, rows)
+				: compactPicker([...top, ...foot], columns, rows);
+		};
 		if (row.setting && this.edit) {
 			const edit = this.edit;
 			const values = valueRows(th, row.setting, columns, edit);
@@ -271,21 +284,24 @@ export class AskSettingsList implements Component {
 			const withDetail = [title, ...detailLines, "", ...values, ...errorLines];
 			const noDetail = [title, ...values, ...errorLines];
 			const selected = values.slice(edit.index, edit.index + 1).concat(errorLines);
-			const layout = (top: string[], foot: string[]): string[] | undefined => {
-				if (top.length + foot.length > rows) return;
-				return rows - top.length - foot.length >= 1
-					? bottomAligned(top, foot, columns, rows)
-					: compactPicker([...top, ...foot], columns, rows);
-			};
 			return layout(withDetail, bottom)
 				?? layout(noDetail, bottom)
 				?? layout(noDetail, [])
 				?? layout([title, ...selected], [])
 				?? compactPicker(selected.slice(0, rows), columns, rows);
 		}
+		if (row.open && this.resetArmed) {
+			const warning = wrapTextWithAnsi(th.fg("warning", RESET_CONFIRM), columns);
+			const withDetail = [title, ...detailLines, "", ...warning];
+			const noDetail = [title, ...warning];
+			return layout(withDetail, bottom)
+				?? layout(noDetail, bottom)
+				?? layout(noDetail, [])
+				?? layout(warning, [])
+				?? compactPicker(warning.slice(0, rows), columns, rows);
+		}
 		const lines = [title, ...detailLines, ""];
 		if (row.setting) lines.push(...valueRows(th, row.setting, columns, this.edit));
-		if (row.open && this.resetArmed) lines.push("", th.fg("warning", "Press again to confirm reset to defaults."));
 		if (rows - lines.length - bottom.length >= 1) return bottomAligned(lines, bottom, columns, rows);
 		if (lines.length + bottom.length <= rows) return compactPicker([...lines, ...bottom], columns, rows);
 		return compactPicker([...lines.slice(0, Math.max(0, rows - bottom.length)), ...bottom.slice(0, rows)], columns, rows);
@@ -295,8 +311,16 @@ export class AskSettingsList implements Component {
 		const { height, tiny, inner, bodyHeight } = pickerGeometry(width, this.tui.terminal.rows);
 		const row = this.matches[this.selected];
 		const title = "Ask settings";
-		if (tiny) return compactPicker(this.edit ? this.details(th, row, width, height)
-			: [this.searchLine(th, width), row?.label ?? "No matching settings", title], width, height);
+		if (tiny) {
+			if (this.edit) return compactPicker(this.details(th, row, width, height), width, height);
+			const base = [this.searchLine(th, width), row?.label ?? "No matching settings", title];
+			if (row?.open && this.resetArmed) {
+				const warning = wrapTextWithAnsi(th.fg("warning", RESET_CONFIRM), width);
+				const lines = height >= base.length + warning.length ? [...base, ...warning] : [...warning, ...base];
+				return compactPicker(lines, width, height);
+			}
+			return compactPicker(base, width, height);
+		}
 		const list = (columns: number, rows: number) => {
 			const entries: (string | number)[] = [];
 			this.matches.forEach((item, index) => {

@@ -131,7 +131,7 @@ export type ValueSetting = {
   label: string; detail: string; labels: readonly string[];
   current: () => number; edit: () => ValueEdit;
   /** The saved custom value, always visible as `Custom  [ 15  ]%`. */
-  custom?: { text: () => string; unit: string };
+  custom?: { text: (edit?: ValueEdit) => string; unit: string };
 };
 
 /**
@@ -150,7 +150,7 @@ export function valueSetting<T>(label: string, detail: string, options: readonly
   };
   return {
     label, detail, labels, current: () => indexOf(read()),
-    custom: custom && { unit: custom.unit ?? "", text: () => indexOf(read()) === customIndex ? custom.format(read()) : custom.initial },
+    custom: custom && { unit: custom.unit ?? "", text: (edit?: ValueEdit) => edit?.savedCustom ?? (indexOf(read()) === customIndex ? custom.format(read()) : custom.initial) },
     edit: () => {
       const original = read();
       const start = indexOf(original);
@@ -160,8 +160,10 @@ export function valueSetting<T>(label: string, detail: string, options: readonly
         const parsed = input !== undefined ? custom?.parse(input) : undefined;
         return parsed ? apply(parsed.value, preview) : undefined;
       };
-      return new ValueEdit(start, labels.length, write, () => { if (read() !== original) apply(original, true); },
+      const edit = new ValueEdit(start, labels.length, write, () => { if (read() !== original) apply(original, true); },
         custom && { index: customIndex, initial: start === customIndex ? custom.format(original) : custom.initial, error: custom.error, unit: custom.unit });
+      if (custom && start === customIndex) edit.savedCustom = custom.format(original);
+      return edit;
     },
   };
 }
@@ -170,6 +172,7 @@ export class ValueEdit {
   index: number;
   input?: Input;
   error = "";
+  savedCustom?: string;
   readonly start: number;
   readonly restore: () => void;
   private count: number;
@@ -208,7 +211,7 @@ export class ValueEdit {
 export function valueRows(th: Theme, setting: ValueSetting, columns: number, edit?: ValueEdit): string[] {
   const customIndex = setting.custom ? setting.labels.length - 1 : -1;
   return setting.labels.map((name, index) => {
-    const label = index === customIndex ? `${name}  [ ${setting.custom!.text().padEnd(3)} ]${setting.custom!.unit}` : name;
+    const label = index === customIndex ? `${name}  [ ${setting.custom!.text(edit).padEnd(3)} ]${setting.custom!.unit}` : name;
     const current = setting.current() === index;
     if (edit) {
       const text = index === edit.start && index !== edit.index && columns >= 20 ? aligned(label, th.fg("dim", "saved"), columns - 2, 2, 5) : label;
