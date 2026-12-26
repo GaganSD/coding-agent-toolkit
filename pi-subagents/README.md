@@ -56,10 +56,11 @@ Templates live in `~/.pi/agent/subagent-templates/` or `<project>/.pi/subagent-t
 | Open a sub-agent | Press Down at the editor edge, then Enter. Or run `/subagents`. |
 | Steer, reply, follow up, stop | From the sub-agent thread or `/subagents` |
 | See model, usage and file paths | **Details** in the thread |
+| Change limits | Run `/subagents settings` for **Concurrent sub-agents**, **Launches per session** and **Run time limit** |
 
 ## Limits
 
-- A run stops after 30 minutes by default. Set `minimalSubagents.timeoutMs` to allow up to 6 hours.
+- Run `/subagents settings` (TUI only) to change **Concurrent sub-agents**, **Launches per session** and **Run time limit** (shown in minutes). It writes global `<agentDir>/settings.json`; changes need `/reload`. The default run limit is 30 minutes, up to 6 hours.
 - Reload, session replacement and agent exit cancel live sub-agents.
 - Two tasks that edit cannot share a workspace. Use separate clones or worktrees.
 - Edit mode has your OS permissions. It is not a sandbox.

@@ -12,6 +12,7 @@ import { RunManager } from "./src/runs.ts";
 import { prepareNative } from "./src/session.ts";
 import { ProviderBridge } from "./src/models.ts";
 import { attach, parseCommand, resolveRun, type InspectActions } from "./src/inspect.ts";
+import { openSubagentSettings } from "./src/ui/settings-panel.ts";
 import { DESCRIPTION, OutputSchema, Parameters, parseRequest, presentLaunch, presentWake, presentRun, presentSummary, resultPreview } from "./src/tool.ts";
 import { errorText, isLive, type PreparedTask, type Profile } from "./src/types.ts";
 import { Text } from "@earendil-works/pi-tui";
@@ -327,12 +328,17 @@ export default function subagents(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("subagents", {
-    description: "Inspect or take control: /subagents [id | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]",
+    description: "Inspect or take control: /subagents [id | settings | resume <id> | stop <id> | steer <id> <text> | followUp <id> <text> | reply <id> <text>]",
     async handler(args, ctx) {
       try {
+        const request = parseCommand(args);
+        if (request.action === "settings") {
+          if (ctx.mode !== "tui" || !ctx.hasUI) { ctx.ui.notify("/subagents settings needs interactive mode.", "info"); return; }
+          await openSubagentSettings(ctx, agentDir);
+          return;
+        }
         const state = await current(ctx);
         const manager = state.manager;
-        const request = parseCommand(args);
         if (request.action === "list") {
           const runs = manager.list();
           if (!runs.length) {
