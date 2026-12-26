@@ -298,12 +298,6 @@ async function saveTuningPatch(
 	return true;
 }
 
-function defaultTuningPatch(): Partial<AutomodeSettings> {
-	const patch: Partial<AutomodeSettings> = {};
-	for (const field of TUNING_FIELDS) patch[field.key] = DEFAULT_SETTINGS[field.key];
-	return patch;
-}
-
 async function showAutomodePanel(deps: UiDeps, ctx: CommandCtx): Promise<void> {
 	let panel: AutomodePanel | undefined;
 	let overlay: { setHidden(hidden: boolean): void } | undefined;
@@ -350,7 +344,9 @@ async function showAutomodePanel(deps: UiDeps, ctx: CommandCtx): Promise<void> {
 					"Reset to defaults",
 				);
 				if (!confirmed) return false;
-				return saveTuningPatch(deps, ctx, defaultTuningPatch(), expectedEpoch);
+				const patch: Partial<AutomodeSettings> = {};
+				for (const field of TUNING_FIELDS) patch[field.key] = DEFAULT_SETTINGS[field.key];
+				return saveTuningPatch(deps, ctx, patch, expectedEpoch);
 			});
 		},
 	};

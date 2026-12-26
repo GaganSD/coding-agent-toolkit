@@ -30,7 +30,7 @@ export interface AutomodePanelHost {
 	resetTuning: (epoch: number) => boolean | Promise<boolean>;
 }
 
-export type Row = {
+type Row = {
 	section?: string;
 	label: string;
 	detail: string;
@@ -134,7 +134,7 @@ export class AutomodePanel implements Component {
 			status.shellCustomized ? " Shell customization detected: bash is blocked while on." : ""}${
 			status.error && status.state !== "halted" ? ` Config error: ${escapeOneLine(status.error, 120)}.` : ""}`;
 		const halt = status.haltReason ?? status.error ?? "configuration needs verification";
-		const rows: Row[] = [
+		return [
 			...(status.state === "halted" ? [{
 				label: "Re-verify configuration",
 				detail: `Halted: ${escapeOneLine(halt, 160)}. Review the current automode.json on disk.`,
@@ -155,15 +155,16 @@ export class AutomodePanel implements Component {
 			{ section: "Tuning", label: "Reset to defaults", detail: "Reset these seven tuning values to their defaults.",
 				aliases: "restore tuning defaults", open: () => this.run(() => this.host.resetTuning(this.epoch)) },
 		];
-		return rows;
+	}
+
+	private matchesQuery(row: Row, query: string): boolean {
+		return [row.label, row.detail, row.aliases].some(text => text?.toLowerCase().includes(query));
 	}
 
 	private refreshRows(): void {
 		this.rows = this.buildRows();
 		const query = this.search.getValue().trim().toLowerCase();
-		this.matches = query
-			? this.rows.filter(row => [row.label, row.detail, row.aliases].some(text => text?.toLowerCase().includes(query)))
-			: this.rows;
+		this.matches = query ? this.rows.filter(row => this.matchesQuery(row, query)) : this.rows;
 		if (this.selected >= this.matches.length) this.selected = Math.max(0, this.matches.length - 1);
 		this.epoch = this.host.epoch();
 	}
@@ -210,7 +211,7 @@ export class AutomodePanel implements Component {
 			this.search.handleInput(data);
 			const query = this.search.getValue().trim().toLowerCase();
 			if (before !== this.search.getValue()) {
-				this.matches = this.rows.filter(row => [row.label, row.detail, row.aliases].some(text => text?.toLowerCase().includes(query)));
+				this.matches = this.rows.filter(row => this.matchesQuery(row, query));
 				this.selected = 0;
 			}
 		}
