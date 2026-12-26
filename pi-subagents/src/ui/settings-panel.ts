@@ -86,6 +86,7 @@ export class SubagentSettingsPanel implements Component {
   private error?: string;
   private matches: SettingsRow[];
   private controls: ReturnType<typeof selectionKeys>;
+  private spaceOnlyConfirm: boolean;
   private title: string;
   private rows: SettingsRow[];
   private tui: Pick<TUI, "terminal" | "requestRender">;
@@ -96,6 +97,14 @@ export class SubagentSettingsPanel implements Component {
   constructor(title: string, rows: SettingsRow[], tui: SubagentSettingsPanel["tui"], theme: () => Theme, keys: PanelKeys, close: () => void) {
     this.title = title; this.rows = this.matches = rows; this.tui = tui; this.theme = theme; this.close = close;
     this.controls = selectionKeys(keys);
+    const confirm = keys.getKeys("tui.select.confirm");
+    this.spaceOnlyConfirm = confirm.length > 0 && confirm.every(key => key.toLowerCase() === "space");
+  }
+
+  private searchAtEnd(): boolean {
+    const input = this.search as unknown as { cursor?: number };
+    const length = this.search.getValue().length;
+    return length === 0 || (input.cursor ?? length) >= length;
   }
 
   get focused(): boolean { return this.focusedPanel; }
@@ -124,8 +133,9 @@ export class SubagentSettingsPanel implements Component {
       if (edit) edit.move(step); else if (this.matches.length) this.selected = cycle(this.selected, step, this.matches.length);
     }, edit ? "Choose" : "Move");
     const activate = () => { this.error = undefined; if (row) this.edit = row.setting.edit(); };
+    const openReady = !edit && !!row && (this.controls.openLabel !== "→" || this.searchAtEnd());
     const confirm = panelAction(this.controls.confirm, edit ? "Save" : "Change", 1,
-      data => this.controls.confirms(data) && !typed(data), () => {
+      data => this.controls.confirms(data) && (!typed(data) || !!edit), () => {
         if (!edit) activate();
         else {
           this.error = undefined;
@@ -134,11 +144,11 @@ export class SubagentSettingsPanel implements Component {
         }
       });
     const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => { this.error = undefined; edit?.restore(); this.edit = undefined; });
-    const open = panelAction(this.controls.openLabel, "Edit", 3, data => this.controls.open(data) && !typed(data), activate);
+    const open = panelAction(this.controls.openLabel, "Edit", 3, data => openReady && this.controls.open(data) && !typed(data), activate);
     const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel, () => { if (edit) back.run(""); else this.dispose(); });
     return {
-      move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row),
-      back: hint(back, !!edit), open: hint(open, !edit && !!row), close,
+      move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row && (!!edit || !this.spaceOnlyConfirm)),
+      back: hint(back, !!edit && !edit.input), open: hint(open, openReady), close,
     };
   }
 

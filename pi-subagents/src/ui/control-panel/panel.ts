@@ -161,7 +161,8 @@ export function valueSetting<T>(label: string, detail: string, options: readonly
         return parsed ? apply(parsed.value, preview) : undefined;
       };
       return new ValueEdit(start, labels.length, write, () => { if (read() !== original) apply(original, true); },
-        custom && { index: customIndex, initial: start === customIndex ? custom.format(original) : custom.initial, error: custom.error, unit: custom.unit });
+        custom && { index: customIndex, initial: start === customIndex ? custom.format(original) : custom.initial, error: custom.error, unit: custom.unit,
+          saved: indexOf(original) === customIndex ? custom.format(original) : undefined });
     },
   };
 }
@@ -172,13 +173,14 @@ export class ValueEdit {
   error = "";
   readonly start: number;
   readonly restore: () => void;
+  readonly savedCustom?: string;
   private count: number;
   private write: (index: number, preview: boolean, input?: string) => boolean | undefined;
-  private custom?: { index: number; initial: string; error: string; unit?: string };
+  private custom?: { index: number; initial: string; error: string; unit?: string; saved?: string };
   get unit(): string { return this.custom?.unit ?? ""; }
   constructor(start: number, count: number, write: ValueEdit["write"], restore: () => void, custom: ValueEdit["custom"]) {
     this.start = this.index = start;
-    this.count = count; this.write = write; this.restore = restore; this.custom = custom;
+    this.count = count; this.write = write; this.restore = restore; this.custom = custom; this.savedCustom = custom?.saved;
     if (custom && start === custom.index) this.openInput();
   }
   private openInput(): void { this.input = new Input({ prompt: "" }); this.input.setValue(this.custom!.initial); }
@@ -207,8 +209,9 @@ export class ValueEdit {
 /** Option rows: `● saved` / `○ other` at rest; a moving cursor with a dim `saved` tag while editing. */
 export function valueRows(th: Theme, setting: ValueSetting, columns: number, edit?: ValueEdit): string[] {
   const customIndex = setting.custom ? setting.labels.length - 1 : -1;
+  const customText = edit?.savedCustom ?? setting.custom?.text() ?? "";
   return setting.labels.map((name, index) => {
-    const label = index === customIndex ? `${name}  [ ${setting.custom!.text().padEnd(3)} ]${setting.custom!.unit}` : name;
+    const label = index === customIndex ? `${name}  [ ${customText.padEnd(3)} ]${setting.custom!.unit}` : name;
     const current = setting.current() === index;
     if (edit) {
       const text = index === edit.start && index !== edit.index && columns >= 20 ? aligned(label, th.fg("dim", "saved"), columns - 2, 2, 5) : label;

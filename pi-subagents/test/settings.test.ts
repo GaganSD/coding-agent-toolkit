@@ -15,15 +15,18 @@ import { SubagentSettingsPanel, buildSettingsRows } from "../src/ui/settings-pan
 import { temp } from "./helpers.ts";
 
 const th = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as unknown as Theme;
+const dimTh = { fg: (color: string, text: string) => color === "dim" ? `\x1b[2m${text}\x1b[22m` : text, bold: (text: string) => text, style: (text: string) => text } as unknown as Theme;
 const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", LEFT = "\x1b[D", ESC = "\x1b", ENTER = "\r", BACKSPACE = "\x7f";
 
-function panelFor(state: SettingsState, agentDir: string, terminalRows = 30) {
+function panelFor(state: SettingsState, agentDir: string, terminalRows = 30,
+  keys = new KeybindingsManager(TUI_KEYBINDINGS), theme: Theme = th) {
   const closed = { count: 0 };
   const panel = new SubagentSettingsPanel("Subagents settings", buildSettingsRows(state, agentDir),
-    { terminal: { rows: terminalRows } as never, requestRender() {} }, () => th, new KeybindingsManager(TUI_KEYBINDINGS), () => closed.count++);
+    { terminal: { rows: terminalRows } as never, requestRender() {} }, () => theme, keys, () => closed.count++);
   const text = (width = 88) => stripVTControlCharacters(panel.render(width).join("\n"));
+  const footer = () => panel.render(88).join("\n").split("\n").at(-3)!;
   const send = (...keys: string[]) => keys.forEach(key => panel.handleInput(key));
-  return { panel, closed, text, send };
+  return { panel, closed, text, footer, send };
 }
 
 test("settings command parses only as its own subcommand", () => {
@@ -240,4 +243,50 @@ test("settings edits stay pinned to the pre-edit config until reload", async t =
   const third = makeExtension();
   assert.equal(await runStatus(third), 4, "a new extension instance reads the latest saved config");
   await third.hooks.get("session_shutdown")!();
+});
+
+test("search arrows move before Right opens and footer dims Back in the Custom input", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true }); await writeFile(file, "{}");
+  const state = loadSubagentSettings(root, agent, false);
+  const f = panelFor(state, agent, 30, new KeybindingsManager(TUI_KEYBINDINGS), dimTh);
+  const footerText = () => stripVTControlCharacters(f.footer());
+  const columns = (line: string) => ["Enter", "←", "→", "Esc"].map(key => line.indexOf(key));
+  const listColumns = columns(footerText());
+  f.send("t", "i", "m", "e", LEFT, RIGHT);
+  assert.match(footerText(), /Enter\s+Change/);
+  assert.doesNotMatch(footerText(), /Enter\s+Save/);
+  f.send(RIGHT);
+  assert.match(footerText(), /Enter\s+Save/);
+  const presetFooter = f.footer();
+  assert.doesNotMatch(presetFooter, /\x1b\[2mBack/);
+  f.send(DOWN, DOWN);
+  assert.match(f.footer(), /\x1b\[2mBack/);
+  assert.deepEqual(columns(footerText()), listColumns);
+});
+
+test("space-only confirm saves the Custom input and is not advertised on the list", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true }); await writeFile(file, "{}");
+  const state = loadSubagentSettings(root, agent, false);
+  const f = panelFor(state, agent, 30, new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": "space" }), dimTh);
+  assert.match(f.footer(), /\x1b\[2mChange/);
+  f.send(DOWN, DOWN, RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "4", "5");
+  assert.doesNotMatch(f.footer(), /\x1b\[2mSave/);
+  f.send(" ");
+  assert.equal(state.values.timeoutMs, 45 * 60000);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).minimalSubagents.timeoutMs, 45 * 60000);
+});
+
+test("saved custom value stays visible while editing previews a preset", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true });
+  await writeFile(file, JSON.stringify({ minimalSubagents: { timeoutMs: 90 * 60000 } }));
+  const state = loadSubagentSettings(root, agent, false);
+  const f = panelFor(state, agent);
+  f.send(DOWN, DOWN, RIGHT, UP);
+  assert.equal(state.values.timeoutMs, 60 * 60000);
+  assert.match(f.text(), /Custom\s+\[\s*90\s*\]\s*min/);
+  assert.doesNotMatch(f.text(), /Custom\s+\[\s*30\s*\]/);
+  assert.match(f.text(), /saved/);
 });
