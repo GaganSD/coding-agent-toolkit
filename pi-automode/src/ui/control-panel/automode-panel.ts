@@ -225,23 +225,41 @@ export class AutomodePanel implements Component {
 		return th.fg(this.edit ? "muted" : "accent", label) + th.style(fit(text, size), { bg: "userMessageBg" });
 	}
 
-	/** Right pane: accent title, one-line detail, then options for a value row. */
+	/** Right pane: accent title, wrapped detail, then options for a value row. */
 	private details(th: Theme, row: Row | undefined, columns: number, rows: number): string[] {
 		if (!row) return compactPicker(["Try another search."], columns, rows);
-		const lines = [th.style(row.label, { fg: "accent", bold: true }), ...wrapTextWithAnsi(row.detail, columns), ""];
-		if (row.setting) {
-			const values = valueRows(th, row.setting, columns, this.edit);
-			const edit = this.edit;
-			if (edit?.input) {
-				const value = edit.input.getValue();
-				const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
-				const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
-				values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
-				if (edit.error) values.splice(edit.index + 1, 0, th.fg("error", `  ${edit.error}`));
+		const title = th.style(row.label, { fg: "accent", bold: true });
+		const help = wrapTextWithAnsi(row.detail, columns);
+		if (!row.setting) return compactPicker([title, ...help, ""], columns, rows);
+		const edit = this.edit;
+		const values = valueRows(th, row.setting, columns, edit);
+		let errorLines: string[] = [];
+		if (edit?.input) {
+			const value = edit.input.getValue();
+			const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
+			const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
+			values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
+			if (edit.error) {
+				errorLines = wrapTextWithAnsi(edit.error, Math.max(1, columns - 2))
+					.map(line => th.fg("error", `  ${line}`));
+				values.splice(edit.index + 1, 0, ...errorLines);
 			}
-			lines.push(...values);
 		}
-		return compactPicker(lines, columns, rows);
+		const full = [title, ...help, "", ...values];
+		if (full.length <= rows) return compactPicker(full, columns, rows);
+		const noBlank = [title, ...help, ...values];
+		if (noBlank.length <= rows) return compactPicker(noBlank, columns, rows);
+		const noHelp = [title, ...values];
+		if (noHelp.length <= rows) return compactPicker(noHelp, columns, rows);
+		const block = errorLines.length + 1;
+		const caption = rows > block ? [title] : [];
+		const slots = Math.max(1, rows - caption.length);
+		const active = edit?.input ? edit.index : row.setting.current();
+		const maxStart = Math.max(0, values.length - slots);
+		const start = slots >= block
+			? Math.max(0, Math.min(maxStart, active - slots + block))
+			: Math.max(0, Math.min(maxStart, active));
+		return compactPicker([...caption, ...values.slice(start)], columns, rows);
 	}
 
 	render(width: number): readonly string[] {

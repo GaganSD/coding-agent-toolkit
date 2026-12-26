@@ -11,7 +11,7 @@ const th = { fg: (_: string, text: string) => text, bold: (text: string) => text
 const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r", TAB = "\t", BACKSPACE = "\x7f";
 const bindings = (user: KeybindingsConfig = {}) => new KeybindingsManager(TUI_KEYBINDINGS, user);
 
-function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), halted = false, shellCustomized = false) {
+function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), halted = false, shellCustomized = false, terminalRows = 30) {
 	const state = {
 		settings: { ...DEFAULT_SETTINGS, unknownKey: "keep", ...initial } as AutomodeSettings,
 		epoch: 5, writes: 0, closed: 0, halted, shellCustomized,
@@ -39,7 +39,7 @@ function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), hal
 			return true;
 		},
 	};
-	const panel = new AutomodePanel(host, { terminal: { rows: 30 } as never, requestRender() {} }, () => th, keys, () => state.closed++);
+	const panel = new AutomodePanel(host, { terminal: { rows: terminalRows } as never, requestRender() {} }, () => th, keys, () => state.closed++);
 	const text = () => stripVTControlCharacters(panel.render(88).join("\n"));
 	const send = async (...items: string[]) => { for (const item of items) await panel.handleInput(item); };
 	const search = async (query: string) => { await send(...query); };
@@ -159,4 +159,33 @@ test("remapped arrows move Open and Back to Tab and Shift+Tab; close settles onc
 	await f.send(ESC, ESC);
 	f.panel.dispose();
 	assert.equal(f.state.closed, 1);
+});
+
+test("stacked editing keeps the selected option and error visible at 67x24", async () => {
+	for (const [query, range, presets, downs] of [
+		["approval wait", "Enter 5–3600s; whole persisted units only.", ["30s", "60s", "300s"], 2],
+		["model review timeout", "Enter 0.25–60s; whole persisted units only.", ["1s", "2s", "5s", "10s"], 3],
+	] as const) {
+		const f = fixture({}, bindings(), false, false, 24);
+		await f.search(query);
+		await f.send(RIGHT, ...Array(downs).fill(DOWN), BACKSPACE, BACKSPACE, "0", ENTER);
+		const screen = stripVTControlCharacters(f.panel.render(67).join("\n"));
+		for (const preset of presets) assert.match(screen, new RegExp(preset));
+		assert.match(screen, /› Custom/);
+		assert.match(screen, new RegExp(range.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+	}
+});
+
+test("validation error wraps to the column width with indent at 68x24", async () => {
+	const f = fixture({}, bindings(), false, false, 24);
+	await f.search("approval wait");
+	await f.send(RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "0", ENTER);
+	const right = f.panel.render(68).map((line) => {
+		const parts = stripVTControlCharacters(line).split("│");
+		return parts.length >= 4 ? parts[2]!.slice(1, -1).trimEnd() : "";
+	});
+	const error = right.filter((line) => /Enter 5–3600s|persisted|units|only\./.test(line));
+	assert.ok(error.length >= 2, "error wraps across lines");
+	assert.ok(error.every((line) => line.startsWith("  ")), "continuation keeps indent");
+	assert.equal(error.map((line) => line.trim()).join(" "), "Enter 5–3600s; whole persisted units only.");
 });
