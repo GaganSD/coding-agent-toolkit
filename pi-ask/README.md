@@ -59,7 +59,7 @@ Output:
 | `/ask-settings` | Open the settings panel |
 | `/ask-panel` | Show waiting questions and move the keyboard to them |
 
-The `/ask-settings` panel lists Auto-submit, Confirm dismiss, Double-press shortcuts, Footer hints, Notifications, Background questions, Question expiry, Expiry minimum and Reset config to defaults. Background questions, Question expiry and Expiry minimum sit under `Agent tool · requires /reload`; Expiry minimum has presets and a Custom seconds field.
+The `/ask-settings` panel lists Auto-submit, Confirm dismiss, Double-press shortcuts, Notifications, Footer hints, Background questions, Question expiry, Expiry minimum and Reset config to defaults. Background questions, Question expiry and Expiry minimum sit under `Agent tool · requires /reload`; Expiry minimum has presets and a Custom seconds field.
 
 Settings live in `~/.pi/agent/extensions/pi-ask.json`.
 

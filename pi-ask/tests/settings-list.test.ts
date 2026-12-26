@@ -3,7 +3,7 @@ import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_ASK_CONFIG } from "../src/config/defaults.ts";
 import type { AskConfig } from "../src/config/schema.ts";
-import type { AskConfigNotice } from "../src/config/store.ts";
+import type { AskConfigNotice, AskConfigSaveOptions } from "../src/config/store.ts";
 import { AskSettingsList } from "../src/ui/settings-list.ts";
 
 const DOWN = "\x1b[B", UP = "\x1b[A", ESC = "\x1b", ENTER = "\r";
@@ -16,7 +16,8 @@ function plainTheme() {
 function createList(options: {
 	notice?: AskConfigNotice;
 	onClose?: () => void;
-	onSave?: (config: AskConfig) => Promise<AskConfig>;
+	onSave?: (config: AskConfig, saveOptions?: AskConfigSaveOptions) => Promise<AskConfig>;
+	rows?: number;
 	savedConfig?: AskConfig;
 } = {}) {
 	return new AskSettingsList(plainTheme() as never, {
@@ -25,7 +26,7 @@ function createList(options: {
 		onClose: options.onClose ?? (() => {}),
 		onSave: options.onSave ?? ((config) => Promise.resolve(config)),
 		savedConfig: options.savedConfig ?? structuredClone(DEFAULT_ASK_CONFIG),
-		tui: { terminal: { rows: 30 } as never, requestRender() {} },
+		tui: { terminal: { rows: options.rows ?? 30 } as never, requestRender() {} },
 	});
 }
 
@@ -112,11 +113,15 @@ test("configured settingsModal navigation, toggle and close keys work", async ()
 
 test("reset asks for confirmation and then saves defaults", async () => {
 	const saves: AskConfig[] = [];
+	const saveOptions: Array<AskConfigSaveOptions | undefined> = [];
 	const config = structuredClone(DEFAULT_ASK_CONFIG);
 	config.behaviour.autoSubmitWhenAnsweredWithoutNotes = true;
 	config.behaviour.showFooterHints = false;
 	config.notifications.enabled = false;
-	const list = createList({ onSave: async (next) => { saves.push(next); return next; }, savedConfig: config });
+	const list = createList({
+		onSave: async (next, options) => { saves.push(next); saveOptions.push(options); return next; },
+		savedConfig: config,
+	});
 	list.handleInput(UP);
 	list.handleInput(ENTER);
 	assert.equal(saves.length, 0);
@@ -125,6 +130,7 @@ test("reset asks for confirmation and then saves defaults", async () => {
 	await tick();
 	assert.equal(saves.length, 1);
 	assert.deepEqual(saves[0], DEFAULT_ASK_CONFIG);
+	assert.deepEqual(saveOptions, [{ overwriteInvalid: true }]);
 });
 
 test("expiry minimum uses presets and a Custom seconds field", async () => {
@@ -147,6 +153,100 @@ test("expiry minimum uses presets and a Custom seconds field", async () => {
 	await tick();
 	assert.equal(saves.at(-1)?.expiry.minSeconds, 90);
 	assert.match(list.render(88).join("\n"), /Custom\s+\[\s*90\s*\]s/);
+});
+
+
+test("Space confirms as the sole toggle binding or in edit mode without text input", async () => {
+	const saves: AskConfig[] = [];
+	const config = structuredClone(DEFAULT_ASK_CONFIG);
+	config.keymaps.settingsModal = { ...config.keymaps.settingsModal, toggle: ["space"] };
+	const list = createList({ savedConfig: config, onSave: async (next) => { saves.push(next); return next; } });
+	assert.match(list.render(88).join("\n"), /Space\s+Change/);
+	list.handleInput(" ");
+	assert.match(list.render(88).join("\n"), /Choose/);
+	list.handleInput(DOWN);
+	list.handleInput(" ");
+	await tick();
+	assert.equal(saves[0]?.behaviour.autoSubmitWhenAnsweredWithoutNotes, true);
+
+	const defaultSaves: AskConfig[] = [];
+	const normal = createList({ onSave: async (next) => { defaultSaves.push(next); return next; } });
+	const text = normal.render(88).join("\n");
+	assert.match(text, /Enter\s+Change/);
+	assert.doesNotMatch(text, /Space\s+Change/);
+	normal.handleInput(" ");
+	assert.doesNotMatch(normal.render(88).join("\n"), /Choose/);
+	normal.handleInput("\x7f");
+	normal.handleInput(ENTER);
+	normal.handleInput(DOWN);
+	normal.handleInput(" ");
+	await tick();
+	assert.equal(defaultSaves[0]?.behaviour.autoSubmitWhenAnsweredWithoutNotes, true);
+});
+
+test("editing keeps the selected option and wrapped validation error visible", () => {
+	const notice: AskConfigNotice = {
+		kind: "error",
+		text: "Config was invalid or unsupported. Loaded defaults for this session and left the config file unchanged. Edit the config file or run /reload after fixing it.",
+	};
+	for (const [width, rows, shownNotice] of [[88, 22, notice], [67, 22, undefined], [28, 22, undefined]] as const) {
+		const list = createList({ notice: shownNotice, rows });
+		for (let index = 0; index < 7; index++) list.handleInput(DOWN);
+		list.handleInput(ENTER);
+		list.handleInput(UP);
+		list.handleInput("\x7f");
+		list.handleInput("\x7f");
+		list.handleInput("x");
+		list.handleInput(ENTER);
+		const text = list.render(width).join("\n").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+		assert.match(text, /› Custom/, `${width}: selected option`);
+		assert.match(text, /Enter seconds greater than 0\./, `${width}: wrapped validation error`);
+	}
+});
+
+test("overlapping saves ignore an older settle and keep the latest state", async () => {
+	for (const settle of ["resolve", "reject"] as const) {
+		const pending: Array<{ config: AskConfig; resolve: (config: AskConfig) => void; reject: (error: Error) => void }> = [];
+		const list = createList({
+			onSave: config => new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
+		});
+		list.handleInput(ENTER);
+		list.handleInput(DOWN);
+		list.handleInput(ENTER);
+		list.handleInput(DOWN);
+		list.handleInput(ENTER);
+		list.handleInput(DOWN);
+		list.handleInput(ENTER);
+		assert.equal(pending.length, 2);
+		pending[1]!.resolve(pending[1]!.config);
+		await tick();
+		assert.match(list.render(88).join("\n"), /● Off/);
+		if (settle === "resolve") pending[0]!.resolve(pending[0]!.config);
+		else pending[0]!.reject(new Error("stale failure"));
+		await tick();
+		const text = list.render(88).join("\n");
+		assert.match(text, /● Off/);
+		assert.doesNotMatch(text, /stale failure/);
+	}
+});
+
+test("latest save failure shows the error and reverts to the last saved state", async () => {
+	let calls = 0;
+	const list = createList({
+		onSave: config => ++calls === 1 ? Promise.resolve(config) : Promise.reject(new Error("disk nope")),
+	});
+	list.handleInput(ENTER);
+	list.handleInput(DOWN);
+	list.handleInput(ENTER);
+	await tick();
+	list.handleInput(DOWN);
+	list.handleInput(ENTER);
+	list.handleInput(DOWN);
+	list.handleInput(ENTER);
+	await tick();
+	const text = list.render(88).join("\n");
+	assert.ok(text.includes("disk nope"));
+	assert.match(text, /● On/);
 });
 
 test("each advertised dismiss key closes the panel only once", () => {

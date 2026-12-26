@@ -4,7 +4,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, isKeyRelease, isKeyRepeat, matchesKey, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig } from "../config/defaults.ts";
 import type { AskConfig } from "../config/schema.ts";
-import type { AskConfigNotice } from "../config/store.ts";
+import type { AskConfigNotice, AskConfigSaveOptions } from "../config/store.ts";
 import { getAskContextBindings, matchesBinding } from "../constants/keymaps.ts";
 import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./control-panel/frame.ts";
 import { cycle, focusRow, hint, moveAction, panelAction, selectionKeys, settingsHints, valueRows, valueSetting, type PanelKeys, type ValueEdit, type ValueSetting } from "./control-panel/panel.ts";
@@ -23,7 +23,7 @@ export interface AskSettingsListOptions {
 	configPath: string;
 	notice?: AskConfigNotice;
 	onClose: () => void;
-	onSave: (config: AskConfig) => Promise<AskConfig>;
+	onSave: (config: AskConfig, options?: AskConfigSaveOptions) => Promise<AskConfig>;
 	savedConfig: AskConfig;
 	tui: Pick<TUI, "terminal" | "requestRender">;
 }
@@ -42,7 +42,11 @@ function settingsKeys(config: AskConfig): PanelKeys {
 		if (id === "tui.select.cancel") return bindings.close;
 		return undefined;
 	};
-	const getKeys = ((id: string) => [...(binding(id)?.keys ?? [])]) as PanelKeys["getKeys"];
+	const getKeys = ((id: string) => {
+		const keys = [...(binding(id)?.keys ?? [])];
+		// Advertise a usable confirm key; space is only for the list when it is the sole binding.
+		return id === "tui.select.confirm" ? [...keys.filter(key => key !== "space"), ...keys.filter(key => key === "space")] : keys;
+	}) as PanelKeys["getKeys"];
 	const matches: PanelKeys["matches"] = (data, id) => {
 		const found = binding(id);
 		return found ? matchesBinding(data, found) : false;
@@ -57,6 +61,7 @@ export class AskSettingsList implements Component {
 	private closed = false;
 	private edit?: ValueEdit;
 	private resetArmed = false;
+	private saveId = 0;
 	private config: AskConfig;
 	private savedConfig: AskConfig;
 	private error?: string;
@@ -66,7 +71,7 @@ export class AskSettingsList implements Component {
 	private matches: Row[];
 	private readonly configPath: string;
 	private readonly onClose: () => void;
-	private readonly onSave: (config: AskConfig) => Promise<AskConfig>;
+	private readonly onSave: AskSettingsListOptions["onSave"];
 	private readonly theme: () => Theme;
 	private readonly tui: AskSettingsListOptions["tui"];
 
@@ -153,6 +158,11 @@ export class AskSettingsList implements Component {
 		];
 	}
 
+	private get spaceOnlyConfirm(): boolean {
+		const keys = this.config.keymaps.settingsModal.toggle;
+		return keys.length === 1 && keys[0] === "space";
+	}
+
 	get focused(): boolean { return this.focusedPanel; }
 	set focused(value: boolean) {
 		this.focusedPanel = value;
@@ -172,7 +182,8 @@ export class AskSettingsList implements Component {
 	private actions() {
 		const row = this.matches[this.selected];
 		const edit = this.edit;
-		const typed = (data: string) => matchesKey(data, "space");
+		const blockSpace = !!edit?.input || (!edit && !this.spaceOnlyConfirm);
+		const typed = (data: string) => matchesKey(data, "space") && blockSpace;
 		const move = moveAction(this.controls, 0, step => {
 			if (edit) edit.move(step);
 			else if (this.matches.length) {
@@ -235,20 +246,8 @@ export class AskSettingsList implements Component {
 
 	private details(th: Theme, row: Row | undefined, columns: number, rows: number): string[] {
 		if (!row) return compactPicker(["Try another search."], columns, rows);
-		const lines = [th.style(row.label, { fg: "accent", bold: true }), ...wrapTextWithAnsi(row.detail, columns), ""];
-		if (row.setting) {
-			const values = valueRows(th, row.setting, columns, this.edit);
-			const edit = this.edit;
-			if (edit?.input) {
-				const value = edit.input.getValue();
-				const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
-				const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
-				values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
-				if (edit.error) values.splice(edit.index + 1, 0, th.fg("error", `  ${edit.error}`));
-			}
-			lines.push(...values);
-		}
-		if (row.action && this.resetArmed) lines.push("", th.fg("warning", "Press again to confirm reset to defaults."));
+		const title = th.style(row.label, { fg: "accent", bold: true });
+		const detailLines = wrapTextWithAnsi(row.detail, columns);
 		const status: string[] = [];
 		if (this.notice) {
 			const tone = this.notice.kind === "success" ? "accent" : this.notice.kind === "error" ? "error" : "warning";
@@ -258,10 +257,38 @@ export class AskSettingsList implements Component {
 		const home = homedir();
 		const shownPath = this.configPath === home ? "~" : this.configPath.startsWith(`${home}${sep}`) ? `~${this.configPath.slice(home.length)}` : this.configPath;
 		const bottom = [...status, ...wrapTextWithAnsi(th.fg("dim", shownPath), columns)];
+		if (row.setting && this.edit) {
+			const edit = this.edit;
+			const values = valueRows(th, row.setting, columns, edit);
+			if (edit.input) {
+				const value = edit.input.getValue();
+				const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
+				const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
+				values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
+			}
+			const errorLines = edit.error ? wrapTextWithAnsi(th.fg("error", `  ${edit.error}`), columns) : [];
+			const withDetail = [title, ...detailLines, "", ...values, ...errorLines];
+			const noDetail = [title, ...values, ...errorLines];
+			const selected = values.slice(edit.index, edit.index + 1).concat(errorLines);
+			const layout = (top: string[], foot: string[]): string[] | undefined => {
+				if (top.length + foot.length > rows) return;
+				return rows - top.length - foot.length >= 1
+					? bottomAligned(top, foot, columns, rows)
+					: compactPicker([...top, ...foot], columns, rows);
+			};
+			return layout(withDetail, bottom)
+				?? layout(noDetail, bottom)
+				?? layout(noDetail, [])
+				?? layout([title, ...selected], [])
+				?? compactPicker(selected.slice(0, rows), columns, rows);
+		}
+		const lines = [title, ...detailLines, ""];
+		if (row.setting) lines.push(...valueRows(th, row.setting, columns, this.edit));
+		if (row.action && this.resetArmed) lines.push("", th.fg("warning", "Press again to confirm reset to defaults."));
 		if (rows - lines.length - bottom.length >= 1) return bottomAligned(lines, bottom, columns, rows);
+		if (lines.length + bottom.length <= rows) return compactPicker([...lines, ...bottom], columns, rows);
 		return compactPicker([...lines.slice(0, Math.max(0, rows - bottom.length)), ...bottom.slice(0, rows)], columns, rows);
 	}
-
 	render(width: number): readonly string[] {
 		const th = this.theme();
 		const { height, tiny, inner, bodyHeight } = pickerGeometry(width, this.tui.terminal.rows);
@@ -292,17 +319,18 @@ export class AskSettingsList implements Component {
 		return framedPicker(th, width, title, [this.searchLine(th, inner), ...body], ["", settingsHints(th, inner, move, confirm, back, open, close), ""]);
 	}
 
-	private applyConfig(next: AskConfig, preview: boolean): boolean {
+	private applyConfig(next: AskConfig, preview: boolean, overwriteInvalid = false): boolean {
 		if (preview) {
 			this.config = next;
 			return true;
 		}
-		const before = this.savedConfig;
+		const saveId = ++this.saveId;
 		this.error = undefined;
 		this.config = next;
 		this.controls = selectionKeys(settingsKeys(this.config));
-		void this.onSave(next)
+		void this.onSave(next, overwriteInvalid ? { overwriteInvalid: true } : undefined)
 			.then(saved => {
+				if (saveId !== this.saveId) return;
 				this.savedConfig = saved;
 				this.config = saved;
 				this.notice = undefined;
@@ -311,7 +339,8 @@ export class AskSettingsList implements Component {
 				if (!this.closed) this.tui.requestRender();
 			})
 			.catch((error: unknown) => {
-				this.config = before;
+				if (saveId !== this.saveId) return;
+				this.config = this.savedConfig;
 				this.error = error instanceof Error ? error.message : String(error);
 				this.controls = selectionKeys(settingsKeys(this.config));
 				if (!this.closed) this.tui.requestRender();
@@ -326,6 +355,6 @@ export class AskSettingsList implements Component {
 			return;
 		}
 		this.resetArmed = false;
-		this.applyConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG), false);
+		this.applyConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG), false, true);
 	}
 }

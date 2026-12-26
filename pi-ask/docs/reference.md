@@ -83,7 +83,7 @@ The clock is built to be hard to trip:
 | `/ask-settings` | Settings panel. `?` inside a form opens the same panel |
 | `/ask-panel` | Show the waiting questions, and any timed-out ones you can still answer, and move the keyboard to them |
 
-The `/ask-settings` panel lists Auto-submit, Confirm dismiss, Double-press shortcuts, Footer hints, Notifications, Background questions, Question expiry, Expiry minimum and Reset config to defaults. Background questions, Question expiry and Expiry minimum sit under `Agent tool · requires /reload`; Expiry minimum has presets and a Custom seconds field. Configured `keymaps.settingsModal` close, previous, next and toggle bindings still work.
+The `/ask-settings` panel lists Auto-submit, Confirm dismiss, Double-press shortcuts, Notifications, Footer hints, Background questions, Question expiry, Expiry minimum and Reset config to defaults. Background questions, Question expiry and Expiry minimum sit under `Agent tool · requires /reload`; Expiry minimum has presets and a Custom seconds field. Configured `keymaps.settingsModal` close, previous, next and toggle bindings still work.
 
 Hosts without the custom TUI (RPC subagents, ACP clients) get the same interview as sequential select/input cards with back navigation and a review card; a background call blocks there, and there is no "answer later". Callers with no dialog UI at all get `status: "unavailable"`.
 

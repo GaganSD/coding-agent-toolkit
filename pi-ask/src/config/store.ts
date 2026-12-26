@@ -27,6 +27,11 @@ interface AskConfigStoreDeps {
 	rename?: typeof rename;
 }
 
+export interface AskConfigSaveOptions {
+	/** The explicit reset action may replace an invalid or unreadable config file. */
+	overwriteInvalid?: boolean;
+}
+
 export class AskConfigStore {
 	private config?: AskConfig;
 	private loadPromise?: Promise<AskConfigLoadResult>;
@@ -86,12 +91,18 @@ export class AskConfigStore {
 		return normalizeAskConfig(DEFAULT_ASK_CONFIG);
 	}
 
-	async save(config: AskConfig | Partial<AskConfig>): Promise<AskConfig> {
+	async save(
+		config: AskConfig | Partial<AskConfig>,
+		options: AskConfigSaveOptions = {}
+	): Promise<AskConfig> {
 		const normalized = normalizeAskConfig(config);
-		const existing = await readExistingConfig(this.configPath);
-		const merged = mergeUnknownFields(existing, { ...normalized }) as Record<string, unknown>;
-		const content = `${JSON.stringify({ ...merged, schemaVersion: 1 }, null, 2)}\n`;
 		try {
+			const existing = await readExistingConfig(
+				this.configPath,
+				options.overwriteInvalid === true
+			);
+			const merged = mergeUnknownFields(existing, { ...normalized }) as Record<string, unknown>;
+			const content = `${JSON.stringify({ ...merged, schemaVersion: 1 }, null, 2)}\n`;
 			await mkdir(dirname(this.configPath), { recursive: true });
 			await writeConfigAtomically(this.configPath, content, this.deps);
 		} catch (error) {
@@ -221,14 +232,23 @@ function mergeUnknownFields(base: unknown, next: unknown): unknown {
 	return merged;
 }
 
-async function readExistingConfig(path: string): Promise<unknown> {
+async function readExistingConfig(
+	path: string,
+	allowInvalid: boolean
+): Promise<unknown> {
 	try {
 		const content = await readConfigFileIfPresent(path);
 		if (content === undefined) return;
 		const parsed = parseJson(content);
-		return parsed.ok ? parsed.value : undefined;
-	} catch {
-		return;
+		if (!parsed.ok) throw new Error("The config file is not valid JSON.");
+		if (!isRecord(parsed.value)) throw new Error("The config file must be a JSON object.");
+		if (!allowInvalid && !validateAskConfigFile.Check(parsed.value)) {
+			throw new Error("The config file is invalid or unsupported.");
+		}
+		return parsed.value;
+	} catch (error) {
+		if (allowInvalid) return;
+		throw error;
 	}
 }
 
