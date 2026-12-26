@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 
 import { createCommandHandler, refreshStatus, statusText, type CommandCtx, type UiDeps } from "../src/ui.js";
 import { DEFAULT_SETTINGS, type AutomodeSettings, type DecisionLog } from "../src/types.js";
 import type { AutomodeHealth } from "../src/runtime/health.js";
+import { ApprovalManager } from "../src/approval.js";
+import { EpochController } from "../src/runtime/epoch.js";
 
 /**
  * UI tests drive the command handler with scripted dialogs and fake stores.
@@ -869,4 +872,68 @@ test("Settings refuses invalid values, cancelled input, stale saves, RPC and UI 
 	await createCommandHandler(failed.deps)("", failed.makeCtx(["Settings", chooseSetting("Approval wait"), "30",
 		() => { throw new Error("terminal closed"); }, "Close"]));
 	assert.equal(failed.settings.updates.length, 0);
+});
+
+test("approval prompt fully closes the panel, including while hidden for a sub-flow", async () => {
+	const h = makeHarness({ enabled: true });
+	const approval = new ApprovalManager({ settings: h.deps.settings, epochs: new EpochController() });
+	h.deps.approval = approval;
+	const events: string[] = [];
+	let panel: { handleInput(data: string): Promise<void> } | undefined;
+	const ctx = h.makeCtx([], "tui", true, STUB_THEME);
+	ctx.ui.custom = ((factory: any, options?: any) => {
+		if (!options?.overlay) { events.push("approval-dialog"); return Promise.resolve(undefined); }
+		return new Promise<void>((resolve) => {
+			let closed = false;
+			const done = () => { if (closed) return; closed = true; events.push("panel-closed"); resolve(); };
+			panel = factory({ terminal: { rows: 30 }, requestRender() {} }, STUB_THEME,
+				new KeybindingsManager(TUI_KEYBINDINGS, {}), done);
+			options.onHandle?.({ setHidden: (hidden: boolean) => events.push(hidden ? "panel-hidden" : "panel-shown") });
+		});
+	}) as never;
+	ctx.ui.select = async () => {
+		events.push("rules-dialog");
+		await approval.request({ mode: "tui", hasUI: true, ui: ctx.ui as never }, {
+			fingerprint: "fp-panel", summary: "$ test", detail: "tool: bash", evidence: { fingerprint: "fp-panel" } as never,
+			decision: { outcome: "ask", source: "policy", reason: "needs approval" } as never,
+		});
+		return "Done";
+	};
+	const run = createCommandHandler(h.deps)("", ctx);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.ok(panel, "panel opened");
+	for (const ch of "rules") await panel!.handleInput(ch);
+	const enterRun = panel!.handleInput("\r");
+	await enterRun;
+	await run;
+	assert.ok(events.includes("panel-hidden"));
+	assert.ok(events.indexOf("panel-hidden") < events.indexOf("panel-closed"));
+	assert.ok(events.indexOf("panel-closed") < events.indexOf("approval-dialog"));
+	assert.ok(!events.includes("panel-shown"), "closed panel must not reappear over the prompt");
+});
+
+test("panel Reset to defaults requires confirmation and discards a stale epoch", async () => {
+	const h = makeHarness({ enabled: true, approvalTimeoutMs: 600_000, reviewConfidenceThreshold: 0.9 });
+	let panel: { handleInput(data: string): Promise<void> } | undefined;
+	let hidden = 0;
+	const ctx = h.makeCtx([
+		(_title, options) => { assert.deepEqual(options, ["Cancel", "Reset to defaults"]); return "Cancel"; },
+		(_title, options) => { h.settings.epoch += 1; return options[1]; },
+	]);
+	ctx.ui.custom = ((factory: any, options?: any) => new Promise<void>((resolve) => {
+		if (!options?.overlay) { resolve(); return; }
+		panel = factory({ terminal: { rows: 30 }, requestRender() {} }, STUB_THEME, new KeybindingsManager(TUI_KEYBINDINGS, {}), resolve);
+		options.onHandle?.({ setHidden: (value: boolean) => { if (value) hidden += 1; } });
+	})) as never;
+	const run = createCommandHandler(h.deps)("", ctx);
+	await new Promise((resolve) => setImmediate(resolve));
+	for (const ch of "reset") await panel!.handleInput(ch);
+	await panel!.handleInput("\r");
+	assert.equal(h.settings.updates.length, 0, "Cancel keeps settings");
+	assert.equal(hidden, 1, "panel hidden during confirmation");
+	await panel!.handleInput("\r");
+	assert.equal(h.settings.updates.length, 0, "stale confirmation discarded");
+	assert.match(ctx.notifications.at(-1)?.message ?? "", /changed while you were deciding/);
+	await panel!.handleInput("\x1b");
+	await run;
 });

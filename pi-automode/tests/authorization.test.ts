@@ -151,6 +151,17 @@ test("Always Allow cancellation, no suitable pattern, and stale confirmation nev
   await assert.rejects(stale.call(), /session changed/);
   assert.equal(stale.settings.current.allowlist.length, 0);
 });
+test("reusable permission confirmation runs the before-prompt hook before its select", async () => {
+  const events: string[] = [];
+  using h = await harness({ result: receipt("unsafe"), answers: ["Always Allow", "Save and allow"],
+    onSelect: (title) => {
+      if (title.startsWith("Needs your permission")) events.length = 0;
+      else if (title.startsWith("Save reusable")) events.push("select");
+    } });
+  h.approval.setBeforePrompt(() => events.push("hook"));
+  assert.equal(await h.call(), "executed");
+  assert.deepEqual(events, ["hook", "select"]);
+});
 test("Always Allow is hidden unless live model provider/model/endpoint/workspace/version consent is valid", async () => {
   const assertHidden = async (h: Awaited<ReturnType<typeof harness>>) => {
     await assert.rejects(h.call(), /declined/);

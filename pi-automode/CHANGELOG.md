@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Replace the TUI `/automode` select menu and inline Settings editor with one
+  control panel: Turn On/Turn Off, Rules, Logs, Decision Models, Re-verify
+  configuration when halted, the seven tuning value rows with presets and
+  Custom, and Reset to defaults. Non-TUI hosts keep the `ui.select` fallback;
+  all saves still use the command layer's operator and epoch checks.
+
 ## 0.2.1
 
 Automode 0.2.1
