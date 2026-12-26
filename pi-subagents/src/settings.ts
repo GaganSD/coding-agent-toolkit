@@ -28,22 +28,27 @@ function errno(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : undefined;
 }
 
-/** Resolve a settings.json symlink to the real file so rename updates the target, not the link. */
+const MAX_SYMLINK_HOPS = 40;
+
+/** Resolve a settings.json symlink chain to the final file, keeping every link intact. */
 function settingsTarget(link: string): string {
-  try { return realpathSync(link); }
-  catch (error) {
-    if (errno(error) !== "ENOENT") throw error;
-  }
-  try {
-    if (lstatSync(link).isSymbolicLink()) {
-      const destination = path.resolve(path.dirname(link), readlinkSync(link));
-      try { return realpathSync(destination); }
-      catch (error) { if (errno(error) === "ENOENT") return destination; throw error; }
+  let current = path.resolve(link);
+  const seen = new Set<string>();
+  for (let hop = 0; ; hop++) {
+    let info;
+    try { info = lstatSync(current); }
+    catch (error) {
+      if (errno(error) === "ENOENT") return current;
+      throw error;
     }
-  } catch (error) {
-    if (errno(error) !== "ENOENT") throw error;
+    if (!info.isSymbolicLink()) {
+      try { return realpathSync(current); }
+      catch (error) { if (errno(error) === "ENOENT") return current; throw error; }
+    }
+    if (seen.has(current) || hop >= MAX_SYMLINK_HOPS) throw new Error("settings.json symlink loop or chain too deep");
+    seen.add(current);
+    current = path.resolve(path.dirname(current), readlinkSync(current));
   }
-  return link;
 }
 
 export function saveGlobalSetting(agentDir: string, key: SettingKey, value: number): void {

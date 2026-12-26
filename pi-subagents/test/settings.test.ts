@@ -12,13 +12,13 @@ import { SubagentSettingsPanel, buildSettingsRows } from "../src/ui/settings-pan
 import { temp } from "./helpers.ts";
 
 const th = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as unknown as Theme;
-const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r", BACKSPACE = "\x7f";
+const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", LEFT = "\x1b[D", ESC = "\x1b", ENTER = "\r", BACKSPACE = "\x7f";
 
-function panelFor(state: SettingsState, agentDir: string) {
+function panelFor(state: SettingsState, agentDir: string, terminalRows = 30) {
   const closed = { count: 0 };
   const panel = new SubagentSettingsPanel("Subagents settings", buildSettingsRows(state, agentDir),
-    { terminal: { rows: 30 } as never, requestRender() {} }, () => th, new KeybindingsManager(TUI_KEYBINDINGS), () => closed.count++);
-  const text = () => stripVTControlCharacters(panel.render(88).join("\n"));
+    { terminal: { rows: terminalRows } as never, requestRender() {} }, () => th, new KeybindingsManager(TUI_KEYBINDINGS), () => closed.count++);
+  const text = (width = 88) => stripVTControlCharacters(panel.render(width).join("\n"));
   const send = (...keys: string[]) => keys.forEach(key => panel.handleInput(key));
   return { panel, closed, text, send };
 }
@@ -112,4 +112,68 @@ test("project overrides are named on their row and the panel edits global values
   assert.doesNotMatch(f.text(), /settings override this value/);
   f.send(DOWN);
   assert.match(f.text(), /settings override this value/);
+});
+
+test("short details pane keeps the selected option and wrapped errors visible", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), cwd = path.join(root, "project"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true }); await mkdir(path.join(cwd, ".pi"), { recursive: true });
+  await writeFile(file, JSON.stringify({ minimalSubagents: { timeoutMs: 1800000 } }));
+  await writeFile(path.join(cwd, ".pi", "settings.json"), JSON.stringify({ minimalSubagents: { timeoutMs: 900000 } }));
+  const state = loadSubagentSettings(cwd, agent, true);
+  const f = panelFor(state, agent, 20);
+  await writeFile(file, "{ broken");
+  const flat = (width: number) => f.text(width).replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+  f.send(DOWN, DOWN, RIGHT, DOWN, ENTER); // Run time limit: 30 -> 60, save fails
+  assert.match(flat(40), /60 min/);
+  assert.match(flat(40), /settings\.json is not valid JSON; nothing was written\./);
+  f.send(ESC, RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "9", "9", "9", ENTER); // Custom validation error
+  const custom = flat(32);
+  assert.match(custom, /Custom/);
+  assert.match(custom, /Enter 1 second to 360 minutes\./);
+});
+
+test("left arrow edits the Custom input and Esc still cancels", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true }); await writeFile(file, "{}");
+  const state = loadSubagentSettings(root, agent, false);
+  const f = panelFor(state, agent);
+  f.send(DOWN, DOWN, RIGHT, DOWN, DOWN); // Custom timeout input starts at "30"
+  f.send(LEFT, BACKSPACE, "4", ENTER);
+  assert.equal(state.values.timeoutMs, 40 * 60000);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).minimalSubagents.timeoutMs, 40 * 60000);
+  f.send(RIGHT, LEFT, ESC); // cancel edit, not panel
+  assert.equal(f.closed.count, 0);
+  assert.equal(state.values.timeoutMs, 40 * 60000);
+  assert.match(f.text(), /Enter\s+Change/);
+});
+
+test("dangling symlink chains resolve to the final target and loops fail", async t => {
+  const root = await temp(t), agent = path.join(root, "agent");
+  await mkdir(agent, { recursive: true });
+  const first = path.join(agent, "settings.json"), mid = path.join(agent, "mid.json"), real = path.join(agent, "real.json");
+  await symlink("mid.json", first); await symlink("real.json", mid);
+  saveGlobalSetting(agent, "maxConcurrent", 3);
+  assert.equal((await lstat(first)).isSymbolicLink(), true);
+  assert.equal((await lstat(mid)).isSymbolicLink(), true);
+  assert.deepEqual(JSON.parse(await readFile(real, "utf8")), { minimalSubagents: { maxConcurrent: 3 } });
+  const loop = path.join(root, "loop");
+  await mkdir(loop);
+  await symlink("b.json", path.join(loop, "settings.json")); await symlink("settings.json", path.join(loop, "b.json"));
+  assert.throws(() => saveGlobalSetting(loop, "maxConcurrent", 2), /loop|too deep/);
+  assert.equal((await lstat(path.join(loop, "settings.json"))).isSymbolicLink(), true);
+  assert.equal((await lstat(path.join(loop, "b.json"))).isSymbolicLink(), true);
+});
+
+test("timeout custom input accepts plain decimal numbers only", async t => {
+  const root = await temp(t), agent = path.join(root, "agent"), file = path.join(agent, "settings.json");
+  await mkdir(agent, { recursive: true }); await writeFile(file, "{}");
+  const state = loadSubagentSettings(root, agent, false);
+  const f = panelFor(state, agent);
+  f.send(DOWN, DOWN, RIGHT, DOWN, DOWN, BACKSPACE, BACKSPACE, "0", "x", "1", "0", ENTER);
+  assert.equal(state.values.timeoutMs, DEFAULT_CONFIG.timeoutMs);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {});
+  assert.match(f.text(), /Enter 1 second to 360 minutes\./);
+  f.send(BACKSPACE, BACKSPACE, BACKSPACE, BACKSPACE, "1", ".", "5", ENTER);
+  assert.equal(state.values.timeoutMs, 90000);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).minimalSubagents.timeoutMs, 90000);
 });

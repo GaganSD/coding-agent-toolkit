@@ -40,7 +40,7 @@ const formatMinutes = (ms: number) => String(Number((ms / 60000).toPrecision(12)
 const timeoutCustom = {
   parse: (input: string) => {
     const text = input.trim();
-    if (!text) return undefined;
+    if (!/^\d+(?:\.\d+)?$/.test(text)) return undefined;
     const minutes = Number(text);
     if (!Number.isFinite(minutes)) return undefined;
     const value = Math.round(minutes * 60000);
@@ -130,7 +130,7 @@ export class SubagentSettingsPanel implements Component {
         else {
           this.error = undefined;
           try { if (edit.save()) { this.edit = undefined; this.error = undefined; } }
-          catch (error) { this.error = safeText(errorText(error), 600); }
+          catch (error) { edit.error = ""; this.error = safeText(errorText(error), 600); }
         }
       });
     const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => { this.error = undefined; edit?.restore(); this.edit = undefined; });
@@ -147,7 +147,8 @@ export class SubagentSettingsPanel implements Component {
     if (matchesKey(data, "ctrl+c")) { this.dispose(); return; }
     const { move, confirm, back, open, close } = this.actions();
     // Close first, then movement: a remapped cancel or nav key must never save or open.
-    const action = [hint(close), move, confirm, back, open].find(({ action, active }) => active && action.matches(data))?.action;
+    const actions = this.edit?.input ? [hint(close), move, confirm, open] : [hint(close), move, confirm, back, open];
+    const action = actions.find(({ action, active }) => active && action.matches(data))?.action;
     if (action) { if (!isKeyRepeat(data) || action.repeatable) action.run(data); }
     else if (this.edit?.input) this.edit.input.handleInput(data);
     else if (!this.edit) {
@@ -174,18 +175,32 @@ export class SubagentSettingsPanel implements Component {
   /** Right pane: accent title, one-line detail, options, and any save error. */
   private details(th: Theme, row: SettingsRow | undefined, columns: number, rows: number): string[] {
     if (!row) return compactPicker(["Try another search."], columns, rows);
-    const lines = [th.style(row.label, { fg: "accent", bold: true }), ...wrapTextWithAnsi(row.detail, columns), ""];
-    if (this.error) lines.push(...wrapTextWithAnsi(th.fg("error", this.error), columns));
-    const values = valueRows(th, row.setting, columns, this.edit);
+    const title = th.style(row.label, { fg: "accent", bold: true });
+    if (rows <= 1) return compactPicker([title], columns, rows);
     const edit = this.edit;
+    const values = valueRows(th, row.setting, columns, edit);
     if (edit?.input) {
       const value = edit.input.getValue();
       const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
       const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
       values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
-      if (edit.error) values.splice(edit.index + 1, 0, th.fg("error", `  ${edit.error}`));
     }
-    lines.push(...values);
+    const errors = [
+      ...(edit?.error ? wrapTextWithAnsi(th.fg("error", `  ${edit.error}`), columns) : []),
+      ...(this.error ? wrapTextWithAnsi(th.fg("error", this.error), columns) : []),
+    ];
+    const detail = wrapTextWithAnsi(row.detail, columns);
+    const normal = [title, ...detail, "", ...values, ...errors];
+    if (normal.length <= rows) return compactPicker(normal, columns, rows);
+    // Short pane: drop the blank and keep the selected option and errors visible.
+    const lines = [title, fit(row.detail, columns)];
+    let budget = Math.max(0, rows - lines.length);
+    const shownErrors = errors.slice(0, Math.max(0, budget - 1));
+    budget -= shownErrors.length;
+    const selected = edit?.index ?? Math.min(row.setting.current(), values.length - 1);
+    const count = Math.min(values.length, Math.max(1, budget));
+    const start = Math.max(0, Math.min(selected - Math.floor(count / 2), values.length - count));
+    lines.push(...values.slice(start, start + count), ...shownErrors);
     return compactPicker(lines, columns, rows);
   }
 
