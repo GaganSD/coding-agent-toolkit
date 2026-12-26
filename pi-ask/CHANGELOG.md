@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Use Pi's paste key in answer, note, and comment editors to insert screenshot paths or, on macOS, copied file paths.
+- Rebuild `/ask-settings` as a searchable settings panel with Auto-submit, Confirm dismiss, Double-press shortcuts, Notifications, Footer hints, Background questions, Question expiry, Expiry minimum (presets plus Custom seconds) and Reset config to defaults.
 
 ## 0.2.0
 

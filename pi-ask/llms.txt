@@ -4,6 +4,8 @@
 
 In the TUI, questions can wait in the background, be answered later, or expire to a fallback. Hosts with dialog UI but no custom TUI (RPC subagents, ACP clients) get sequential select/input cards; callers with no UI at all get `status: "unavailable"`. Do not invent filler options.
 
+`/ask-settings` opens the settings panel: Auto-submit, Confirm dismiss, Double-press shortcuts, Notifications, Footer hints, Background questions, Question expiry, Expiry minimum and Reset config to defaults.
+
 ## Documentation
 
 - [README](README.md): install, commands, input/output contract

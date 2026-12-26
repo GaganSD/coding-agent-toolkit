@@ -7,12 +7,10 @@ import { registerAskSettingsCommand } from "../src/ask-settings-command.ts";
 
 function plainTheme() {
 	return {
-		fg(_color: string, text: string) {
-			return text;
-		},
-		bg(_color: string, text: string) {
-			return text;
-		},
+		fg(_color: string, text: string) { return text; },
+		bg(_color: string, text: string) { return text; },
+		bold(text: string) { return text; },
+		style(text: string) { return text; },
 	};
 }
 
@@ -50,6 +48,7 @@ test("/ask-settings opens the settings overlay in TUI mode", async (t) => {
 					// test callback intentionally unused
 				};
 				const tui = {
+					terminal: { rows: 30 },
 					requestRender() {
 						// test render hook intentionally unused
 					},

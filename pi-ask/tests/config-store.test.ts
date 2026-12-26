@@ -79,6 +79,27 @@ test("saving an edit persists it in the versioned config file", async () => {
 	});
 });
 
+test("saving preserves unknown keys in the config file", async () => {
+	const path = await makeTempPath("pi-ask-config-unknown-");
+	await writeFile(
+		path,
+		JSON.stringify({
+			futureKey: { anything: true },
+			behaviour: { showFooterHints: false, futureBehaviour: 1 },
+		})
+	);
+	const store = new AskConfigStore(path);
+	const config = await store.getConfig();
+	await store.save({
+		...config,
+		behaviour: { ...config.behaviour, autoSubmitWhenAnsweredWithoutNotes: true },
+	});
+	const written = JSON.parse(await readFile(path, "utf-8"));
+	assert.deepEqual(written.futureKey, { anything: true });
+	assert.equal(written.behaviour.futureBehaviour, 1);
+	assert.equal(written.behaviour.autoSubmitWhenAnsweredWithoutNotes, true);
+});
+
 test("config store removes its temp file after a successful save", async () => {
 	const path = await makeTempPath("pi-ask-config-atomic-ok-");
 	await new AskConfigStore(path).save(DEFAULT_ASK_CONFIG);
@@ -167,6 +188,41 @@ test("config store leaves invalid files unchanged", async () => {
 	assert.deepEqual(result.config, DEFAULT_ASK_CONFIG);
 	assert.equal(result.notice?.kind, "error");
 	assert.equal(await readFile(path, "utf-8"), "{not json");
+});
+
+test("saving refuses invalid existing configs unless reset overwrites them", async () => {
+	for (const content of [
+		"{not json",
+		"[]\n",
+		'{"behaviour":{"showFooterHints":"yes"}}',
+	]) {
+		const path = await makeTempPath("pi-ask-config-refuse-");
+		await writeFile(path, content);
+		const store = new AskConfigStore(path);
+
+		await assert.rejects(store.save(DEFAULT_ASK_CONFIG));
+		assert.equal(await readFile(path, "utf-8"), content);
+
+		await store.save(DEFAULT_ASK_CONFIG, true);
+		assert.deepEqual(
+			JSON.parse(await readFile(path, "utf-8")),
+			expectedConfigFile()
+		);
+	}
+});
+
+test("saving refuses an unreadable existing config", {
+	skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async () => {
+	const path = await makeTempPath("pi-ask-config-unreadable-");
+	await writeFile(path, "{}\n");
+	await chmod(path, 0o000);
+	try {
+		await assert.rejects(new AskConfigStore(path).save(DEFAULT_ASK_CONFIG));
+	} finally {
+		await chmod(path, 0o600);
+	}
+	assert.equal(await readFile(path, "utf-8"), "{}\n");
 });
 
 test("configs written before expiry existed keep loading with defaults", async () => {
