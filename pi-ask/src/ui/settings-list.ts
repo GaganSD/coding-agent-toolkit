@@ -1,497 +1,331 @@
-import {
-	truncateToWidth,
-	visibleWidth,
-	wrapTextWithAnsi,
-} from "@earendil-works/pi-tui";
+import { homedir } from "node:os";
+import { sep } from "node:path";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { Input, isKeyRelease, isKeyRepeat, matchesKey, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { DEFAULT_ASK_CONFIG, normalizeAskConfig } from "../config/defaults.ts";
 import type { AskConfig } from "../config/schema.ts";
 import type { AskConfigNotice } from "../config/store.ts";
-import {
-	getAskContextBindings,
-	matchesBinding,
-	renderSettingsFooterKeymaps,
-} from "../constants/keymaps.ts";
+import { getAskContextBindings, matchesBinding } from "../constants/keymaps.ts";
+import { bottomAligned, compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./control-panel/frame.ts";
+import { cycle, focusRow, hint, moveAction, panelAction, selectionKeys, settingsHints, valueRows, valueSetting, type PanelKeys, type ValueEdit, type ValueSetting } from "./control-panel/panel.ts";
 
-interface Theme {
-	bg(color: string, text: string): string;
-	fg(color: string, text: string): string;
-}
+type Row = {
+	section?: string;
+	label: string;
+	detail: string;
+	aliases?: string;
+	setting?: ValueSetting;
+	action?: boolean;
+	open?: () => void;
+};
 
-interface TuiLike {
-	requestRender(): void;
-}
-
-interface AskSettingsListOptions {
+export interface AskSettingsListOptions {
 	configPath: string;
 	notice?: AskConfigNotice;
 	onClose: () => void;
 	onSave: (config: AskConfig) => Promise<AskConfig>;
 	savedConfig: AskConfig;
-	tui: TuiLike;
+	tui: Pick<TUI, "terminal" | "requestRender">;
 }
 
-const DESCRIPTION_LINE_COUNT = 3;
-const COMPACT_WIDTH = 40;
-const RESET_CONFIRMATION_MS = 2000;
+const LIVE_SECTION = "Live settings";
+const RELOAD_SECTION = "Agent tool · requires /reload";
+const ACTIONS_SECTION = "Actions";
 
-type SettingSection = "Actions" | "Live settings" | "After /reload";
-type ToggleSettingKey =
-	| keyof AskConfig["behaviour"]
-	| "notifications.enabled"
-	| "expiry.enabled";
-
-interface BaseSetting {
-	description: string;
-	label: string;
-	section: SettingSection;
+/** Feed pi-ask's own settingsModal keymaps into the template's selection controls. */
+function settingsKeys(config: AskConfig): PanelKeys {
+	const bindings = getAskContextBindings(config, "settingsModal");
+	const binding = (id: string) => {
+		if (id === "tui.select.up") return bindings.previousOption;
+		if (id === "tui.select.down") return bindings.nextOption;
+		if (id === "tui.select.confirm") return bindings.toggle;
+		if (id === "tui.select.cancel") return bindings.close;
+		return undefined;
+	};
+	const getKeys = ((id: string) => [...(binding(id)?.keys ?? [])]) as PanelKeys["getKeys"];
+	const matches: PanelKeys["matches"] = (data, id) => {
+		const found = binding(id);
+		return found ? matchesBinding(data, found) : false;
+	};
+	return { getKeys, matches };
 }
 
-interface ActionSetting extends BaseSetting {
-	key: "resetConfig";
-	type: "action";
-}
-
-interface ToggleSetting extends BaseSetting {
-	key: ToggleSettingKey;
-	type: "toggle";
-}
-
-/** A value shown for reference; it is edited in the config file. */
-interface InfoSetting extends BaseSetting {
-	key: "expiry.minSeconds";
-	type: "info";
-}
-
-type Setting = ActionSetting | ToggleSetting | InfoSetting;
-
-const SETTINGS = [
-	{
-		description:
-			"Auto-submit completed ask flows when no question or option notes were added.",
-		key: "autoSubmitWhenAnsweredWithoutNotes",
-		section: "Live settings",
-		label: "Auto-submit when answered without notes",
-		type: "toggle",
-	},
-	{
-		description:
-			"Require a second cancel or dismiss action before discarding answered or drafted ask content.",
-		key: "confirmDismissWhenDirty",
-		section: "Live settings",
-		label: "Confirm dismiss when dirty",
-		type: "toggle",
-	},
-	{
-		description:
-			"Require pressing 1 or 2 twice on the review tab before triggering Submit or Cancel.",
-		key: "doublePressReviewShortcuts",
-		section: "Live settings",
-		label: "Double-press review shortcuts",
-		type: "toggle",
-	},
-	{
-		description:
-			"Emit one external notification when the ask flow opens and waits for input.",
-		key: "notifications.enabled",
-		section: "Live settings",
-		label: "Notifications",
-		type: "toggle",
-	},
-	{
-		description: "Show footer keymap hints at the bottom of the ask flow.",
-		key: "showFooterHints",
-		section: "Live settings",
-		label: "Show footer hints",
-		type: "toggle",
-	},
-	{
-		description:
-			"Let the agent ask a question in the background and keep working while it waits. Changing this takes effect after /reload.",
-		key: "background",
-		section: "After /reload",
-		label: "Background questions",
-		type: "toggle",
-	},
-	{
-		description:
-			"Let the agent set a time limit on a question, with a declared fallback applied if you do not answer. Any key press stops the countdown. Changing this takes effect after /reload.",
-		key: "expiry.enabled",
-		section: "After /reload",
-		label: "Question expiry",
-		type: "toggle",
-	},
-	{
-		description:
-			"Shortest time limit a question can have; shorter requests are raised to it. Edit expiry.minSeconds in the config file to change it.",
-		key: "expiry.minSeconds",
-		section: "After /reload",
-		label: "Expiry minimum",
-		type: "info",
-	},
-	{
-		description:
-			"Reset behaviour, keymaps, notifications, and extraction settings to defaults. Press twice quickly to confirm.",
-		key: "resetConfig",
-		section: "Actions",
-		label: "Reset config to defaults",
-		type: "action",
-	},
-] as const satisfies readonly Setting[];
-
-type SettingKey = ToggleSettingKey;
-
-export class AskSettingsList {
+export class AskSettingsList implements Component {
+	private search = new Input({ prompt: "" });
+	private selected = 0;
+	private focusedPanel = false;
 	private closed = false;
+	private edit?: ValueEdit;
+	private resetArmed = false;
 	private config: AskConfig;
+	private savedConfig: AskConfig;
 	private error?: string;
-	private focusIndex = 0;
-	private resetConfirmUntil = 0;
 	private notice?: AskConfigNotice;
+	private controls: ReturnType<typeof selectionKeys>;
+	private rows: Row[];
+	private matches: Row[];
 	private readonly configPath: string;
 	private readonly onClose: () => void;
 	private readonly onSave: (config: AskConfig) => Promise<AskConfig>;
-	private readonly theme: Theme;
-	private readonly tui: TuiLike;
+	private readonly theme: () => Theme;
+	private readonly tui: AskSettingsListOptions["tui"];
 
 	constructor(theme: Theme, options: AskSettingsListOptions) {
-		this.theme = theme;
-		this.config = options.savedConfig;
+		this.theme = () => theme;
+		this.config = this.savedConfig = options.savedConfig;
 		this.configPath = options.configPath;
 		this.notice = options.notice;
 		this.onClose = options.onClose;
 		this.onSave = options.onSave;
 		this.tui = options.tui;
+		this.controls = selectionKeys(settingsKeys(this.config));
+		this.rows = this.matches = this.buildRows();
+	}
+
+	private buildRows(): Row[] {
+		const toggle = (
+			section: string,
+			label: string,
+			detail: string,
+			aliases: string,
+			read: () => boolean,
+			update: (config: AskConfig, enabled: boolean) => AskConfig
+		): Row => ({
+			section, label, detail, aliases,
+			setting: valueSetting<boolean>(label, detail, [[false, "Off"], [true, "On"]] as const,
+				read, (enabled, preview) => this.applyConfig(update(this.config, enabled), preview)),
+		});
+		return [
+			toggle(LIVE_SECTION, "Auto-submit",
+				"Submit completed ask flows when no question or option notes were added.",
+				"auto submit answered notes", () => this.config.behaviour.autoSubmitWhenAnsweredWithoutNotes,
+				(config, enabled) => ({ ...config, behaviour: { ...config.behaviour, autoSubmitWhenAnsweredWithoutNotes: enabled } })),
+			toggle(LIVE_SECTION, "Confirm dismiss",
+				"Require a second cancel or dismiss action before discarding answered or drafted ask content.",
+				"dirty discard cancel", () => this.config.behaviour.confirmDismissWhenDirty,
+				(config, enabled) => ({ ...config, behaviour: { ...config.behaviour, confirmDismissWhenDirty: enabled } })),
+			toggle(LIVE_SECTION, "Double-press shortcuts",
+				"Require pressing 1 or 2 twice on the review tab before triggering Submit or Cancel.",
+				"review review shortcuts confirm", () => this.config.behaviour.doublePressReviewShortcuts,
+				(config, enabled) => ({ ...config, behaviour: { ...config.behaviour, doublePressReviewShortcuts: enabled } })),
+			toggle(LIVE_SECTION, "Notifications",
+				"Emit one external notification when the ask flow opens and waits for input.",
+				"bell notify channels", () => this.config.notifications.enabled,
+				(config, enabled) => ({ ...config, notifications: { ...config.notifications, enabled } })),
+			toggle(LIVE_SECTION, "Footer hints",
+				"Show keymap hints at the bottom of the ask flow.",
+				"footer keymap hints", () => this.config.behaviour.showFooterHints,
+				(config, enabled) => ({ ...config, behaviour: { ...config.behaviour, showFooterHints: enabled } })),
+			toggle(RELOAD_SECTION, "Background questions",
+				"Let the agent ask in the background and keep working while the question waits.",
+				"background async queue", () => this.config.behaviour.background,
+				(config, enabled) => ({ ...config, behaviour: { ...config.behaviour, background: enabled } })),
+			toggle(RELOAD_SECTION, "Question expiry",
+				"Let the agent set a time limit with a declared fallback when you do not answer.",
+				"expire timeout fallback", () => this.config.expiry.enabled,
+				(config, enabled) => ({ ...config, expiry: { ...config.expiry, enabled } })),
+			{
+				section: RELOAD_SECTION,
+				label: "Expiry minimum",
+				detail: "Shortest time limit a question can request, in seconds.",
+				aliases: "timeout floor minimum seconds custom",
+				setting: valueSetting<number>("Expiry minimum", "Shortest time limit a question can request, in seconds.",
+					[[30, "30 sec"], [60, "1 min"], [300, "5 min"]] as const,
+					() => this.config.expiry.minSeconds,
+					(value, preview) => this.applyConfig({ ...this.config, expiry: { ...this.config.expiry, minSeconds: value } }, preview),
+					{
+						parse: text => {
+							const trimmed = text.trim();
+							const value = Number(trimmed);
+							return trimmed && Number.isFinite(value) && value > 0 ? { value } : undefined;
+						},
+						format: String, unit: "s", initial: "45", error: "Enter seconds greater than 0.",
+					}),
+			},
+			{
+				section: ACTIONS_SECTION,
+				label: "Reset config to defaults",
+				detail: "Reset behaviour, keymaps, notifications and extraction settings to defaults. Choose again to confirm.",
+				aliases: "reset restore default",
+				action: true,
+				open: () => this.requestReset(),
+			},
+		];
+	}
+
+	get focused(): boolean { return this.focusedPanel; }
+	set focused(value: boolean) {
+		this.focusedPanel = value;
+		this.search.focused = value && !this.edit;
+		if (this.edit?.input) this.edit.input.focused = value;
+	}
+	invalidate(): void { this.search.invalidate(); this.edit?.input?.invalidate(); }
+
+	/** Idempotent: restores unsaved previews and always settles the overlay. */
+	dispose(): void {
+		if (this.closed) return;
+		this.closed = true;
+		try { this.edit?.restore(); this.edit = undefined; }
+		finally { this.onClose(); }
+	}
+
+	private actions() {
+		const row = this.matches[this.selected];
+		const edit = this.edit;
+		const typed = (data: string) => matchesKey(data, "space");
+		const move = moveAction(this.controls, 0, step => {
+			if (edit) edit.move(step);
+			else if (this.matches.length) {
+				this.selected = cycle(this.selected, step, this.matches.length);
+				this.resetArmed = false;
+			}
+		}, edit ? "Choose" : "Move");
+		const activate = () => {
+			if (row?.open) row.open();
+			else if (row?.setting) this.edit = row.setting.edit();
+		};
+		const confirm = panelAction(this.controls.confirm, edit ? "Save" : row?.action ? "Reset" : "Change", 1,
+			data => this.controls.confirms(data) && !typed(data),
+			() => { if (!edit) activate(); else if (edit.save()) this.edit = undefined; });
+		const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => {
+			edit?.restore(); this.edit = undefined; this.resetArmed = false;
+		});
+		const open = panelAction(this.controls.openLabel, row?.action ? "Reset" : "Edit", 3,
+			data => this.controls.open(data) && !typed(data), activate);
+		const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel,
+			() => { if (edit) back.run(""); else this.dispose(); });
+		return {
+			move: hint(move, edit ? true : this.matches.length > 1),
+			confirm: hint(confirm, !!row),
+			back: hint(back, !!edit),
+			open: hint(open, !edit && !!(row?.action || row?.setting)),
+			close,
+		};
 	}
 
 	handleInput(data: string): void {
-		const bindings = getAskContextBindings(this.config, "settingsModal");
-		if (matchesBinding(data, bindings.close)) {
-			this.close();
-			return;
-		}
-		if (matchesBinding(data, bindings.previousOption)) {
-			this.moveFocus(-1);
-			return;
-		}
-		if (matchesBinding(data, bindings.nextOption)) {
-			this.moveFocus(1);
-			return;
-		}
-		if (matchesBinding(data, bindings.toggle)) {
-			this.activateSelectedSetting();
-		}
-	}
-
-	render(width: number): string[] {
-		const innerWidth = Math.max(24, width - 2);
-		const lines = [
-			this.topBorder(innerWidth),
-			this.line(
-				center(this.theme.fg("accent", "pi-ask"), innerWidth),
-				innerWidth
-			),
-			this.line("", innerWidth),
-		];
-
-		this.appendWrapped(
-			lines,
-			this.theme.fg(
-				"muted",
-				"Edit this config file to customize keymaps, notifications, and extraction settings:"
-			),
-			innerWidth
-		);
-		this.appendWrapped(
-			lines,
-			this.theme.fg("accent", this.configPath),
-			innerWidth,
-			{
-				center: true,
-			}
-		);
-
-		lines.push(this.line("", innerWidth));
-		let previousSection: string | undefined;
-		for (const [index, setting] of SETTINGS.entries()) {
-			if (setting.section !== previousSection) {
-				if (previousSection) {
-					lines.push(this.line("", innerWidth));
-				}
-				lines.push(
-					this.line(this.theme.fg("accent", ` ${setting.section}`), innerWidth)
-				);
-				previousSection = setting.section;
-			}
-			for (const settingLine of this.renderSetting(
-				setting,
-				index,
-				innerWidth
-			)) {
-				lines.push(this.line(settingLine, innerWidth));
-			}
-			if (innerWidth < COMPACT_WIDTH && index < SETTINGS.length - 1) {
-				lines.push(this.line("", innerWidth));
+		if (this.closed || isKeyRelease(data)) return;
+		if (matchesKey(data, "ctrl+c")) { this.dispose(); return; }
+		const { move, confirm, back, open, close } = this.actions();
+		// Close first, then movement: a remapped cancel or nav key must never save or open.
+		const action = [hint(close), move, confirm, back, open].find(({ action, active }) => active && action.matches(data))?.action;
+		if (action) {
+			if (!isKeyRepeat(data) || action.repeatable) action.run(data);
+		} else if (this.edit?.input) this.edit.input.handleInput(data);
+		else if (!this.edit) {
+			const before = this.search.getValue();
+			this.search.handleInput(data);
+			const query = this.search.getValue().trim().toLowerCase();
+			if (before !== this.search.getValue()) {
+				this.matches = this.rows.filter(row => [row.label, row.detail, row.aliases].some(text => text?.toLowerCase().includes(query)));
+				this.selected = 0;
+				this.resetArmed = false;
 			}
 		}
-
-		this.appendSelectedDescription(lines, innerWidth);
-		this.appendNotice(lines, innerWidth);
-
-		lines.push(this.line("", innerWidth));
-		this.appendFooter(lines, innerWidth);
-		lines.push(this.bottomBorder(innerWidth));
-		return lines.map((line) => truncateToWidth(line, width));
+		this.focused = this.focusedPanel;
+		if (!this.closed) this.tui.requestRender();
 	}
 
-	invalidate(): void {
-		// State-driven component; nothing cached across theme changes.
+	private searchLine(th: Theme, columns: number): string {
+		const label = columns >= 9 ? "Search  " : "";
+		const size = columns - label.length;
+		const text = this.edit ? this.search.getValue() : this.search.render(size)[0] ?? "";
+		return th.fg(this.edit ? "muted" : "accent", label) + th.style(fit(text, size), { bg: "userMessageBg" });
 	}
 
-	dispose(): void {
-		this.close();
-	}
-
-	private appendFooter(lines: string[], innerWidth: number): void {
-		if (innerWidth < COMPACT_WIDTH) {
-			const footer = renderSettingsFooterKeymaps(this.config);
-			for (const line of wrapTextWithAnsi(footer, innerWidth - 2)) {
-				lines.push(this.line(this.theme.fg("dim", ` ${line}`), innerWidth));
+	private details(th: Theme, row: Row | undefined, columns: number, rows: number): string[] {
+		if (!row) return compactPicker(["Try another search."], columns, rows);
+		const lines = [th.style(row.label, { fg: "accent", bold: true }), ...wrapTextWithAnsi(row.detail, columns), ""];
+		if (row.setting) {
+			const values = valueRows(th, row.setting, columns, this.edit);
+			const edit = this.edit;
+			if (edit?.input) {
+				const value = edit.input.getValue();
+				const prefix = "› Custom  [ ", suffix = ` ]${value.endsWith(edit.unit) ? "" : edit.unit}`;
+				const size = Math.max(3, Math.min(10, visibleWidth(value) + 1));
+				values[edit.index] = th.style(prefix + (edit.input.render(size)[0] ?? "") + suffix, { bg: "selectedBg" });
+				if (edit.error) values.splice(edit.index + 1, 0, th.fg("error", `  ${edit.error}`));
 			}
-			return;
+			lines.push(...values);
 		}
-		this.appendWrapped(
-			lines,
-			this.theme.fg("dim", renderSettingsFooterKeymaps(this.config)),
-			innerWidth
-		);
-	}
-
-	private appendSelectedDescription(lines: string[], innerWidth: number): void {
-		const selectedSetting = SETTINGS[this.focusIndex];
-		if (!selectedSetting) {
-			return;
-		}
-		lines.push(this.line("", innerWidth));
-		const descriptionLines = wrapTextWithAnsi(
-			this.theme.fg("muted", selectedSetting.description),
-			innerWidth - 2
-		).slice(0, DESCRIPTION_LINE_COUNT);
-		for (const line of descriptionLines) {
-			lines.push(this.line(` ${line}`, innerWidth));
-		}
-		for (
-			let index = descriptionLines.length;
-			index < DESCRIPTION_LINE_COUNT;
-			index++
-		) {
-			lines.push(this.line("", innerWidth));
-		}
-	}
-
-	private appendNotice(lines: string[], innerWidth: number): void {
+		if (row.action && this.resetArmed) lines.push("", th.fg("warning", "Press again to confirm reset to defaults."));
+		const status: string[] = [];
 		if (this.notice) {
-			lines.push(this.line("", innerWidth));
-			this.appendWrapped(
-				lines,
-				this.theme.fg(
-					this.notice.kind === "success" ? "accent" : "warning",
-					this.notice.text
-				),
-				innerWidth
-			);
+			const tone = this.notice.kind === "success" ? "accent" : this.notice.kind === "error" ? "error" : "warning";
+			status.push(...wrapTextWithAnsi(th.fg(tone, this.notice.text), columns));
 		}
-		if (this.error) {
-			lines.push(this.line("", innerWidth));
-			this.appendWrapped(lines, this.theme.fg("error", this.error), innerWidth);
-		}
+		if (this.error) status.push(...wrapTextWithAnsi(th.fg("error", this.error), columns));
+		const home = homedir();
+		const shownPath = this.configPath === home ? "~" : this.configPath.startsWith(`${home}${sep}`) ? `~${this.configPath.slice(home.length)}` : this.configPath;
+		const bottom = [...status, ...wrapTextWithAnsi(th.fg("dim", shownPath), columns)];
+		if (rows - lines.length - bottom.length >= 1) return bottomAligned(lines, bottom, columns, rows);
+		return compactPicker([...lines.slice(0, Math.max(0, rows - bottom.length)), ...bottom.slice(0, rows)], columns, rows);
 	}
 
-	private appendWrapped(
-		lines: string[],
-		content: string,
-		innerWidth: number,
-		options: { center?: boolean } = {}
-	): void {
-		for (const line of wrapTextWithAnsi(content, innerWidth - 2)) {
-			const contentLine = options.center
-				? center(line, innerWidth)
-				: ` ${line}`;
-			lines.push(this.line(contentLine, innerWidth));
-		}
+	render(width: number): readonly string[] {
+		const th = this.theme();
+		const { height, tiny, inner, bodyHeight } = pickerGeometry(width, this.tui.terminal.rows);
+		const row = this.matches[this.selected];
+		const title = "Ask settings";
+		if (tiny) return compactPicker(this.edit ? this.details(th, row, width, height)
+			: [this.searchLine(th, width), row?.label ?? "No matching settings", title], width, height);
+		const list = (columns: number, rows: number) => {
+			const entries: (string | number)[] = [];
+			this.matches.forEach((item, index) => {
+				if (item.section && item.section !== this.matches[index - 1]?.section) {
+					if (index && !this.matches[index - 1]?.section) entries.push("rule");
+					entries.push(item.section);
+				}
+				entries.push(index);
+			});
+			return viewport(th, "", this.selected, this.matches.length, entries.indexOf(this.selected), entries.length || 1, columns, rows, index => {
+				const entry = entries[index];
+				if (entry === "rule") return pickerRule(th, columns);
+				if (typeof entry === "string") return sectionRow(th, entry);
+				if (entry === undefined) return th.fg("muted", "No matching settings");
+				const item = this.matches[entry]!;
+				return focusRow(th, item.label, entry === this.selected, !this.edit, columns);
+			}, true);
+		};
+		const { move, confirm, back, open, close } = this.actions();
+		const body = pickerBody(th, width, inner, bodyHeight - 1, list, (columns, rows) => this.details(th, row, columns, rows), 0.41);
+		return framedPicker(th, width, title, [this.searchLine(th, inner), ...body], ["", settingsHints(th, inner, move, confirm, back, open, close), ""]);
 	}
 
-	private renderSetting(
-		setting: Setting,
-		index: number,
-		innerWidth: number
-	): string[] {
-		const selected = index === this.focusIndex;
-		const prefix = selected ? this.theme.fg("accent", "❯ ") : "  ";
-		const continuationPrefix = "  ";
-		if (setting.type === "action") {
-			return [center(this.renderSettingValue(setting, selected), innerWidth)];
+	private applyConfig(next: AskConfig, preview: boolean): boolean {
+		if (preview) {
+			this.config = next;
+			return true;
 		}
-		const value = this.renderSettingValue(setting, selected);
-		const valueWidth = visibleWidth(value);
-		const labelWidth = Math.max(
-			1,
-			innerWidth - visibleWidth(prefix) - valueWidth - 2
-		);
-		const labelLines = wrapTextWithAnsi(setting.label, labelWidth);
-		const firstLabelLine = labelLines[0] ?? "";
-		const gap = " ".repeat(
-			Math.max(1, labelWidth - visibleWidth(firstLabelLine) + 1)
-		);
-		const firstLine = `${prefix}${firstLabelLine}${gap}${value}`;
-		const continuationLines = labelLines
-			.slice(1)
-			.map((line) => `${continuationPrefix}${line}`);
-		return [firstLine, ...continuationLines];
+		const before = this.savedConfig;
+		this.error = undefined;
+		this.config = next;
+		this.controls = selectionKeys(settingsKeys(this.config));
+		void this.onSave(next)
+			.then(saved => {
+				this.savedConfig = saved;
+				this.config = saved;
+				this.notice = undefined;
+				this.error = undefined;
+				this.controls = selectionKeys(settingsKeys(this.config));
+				if (!this.closed) this.tui.requestRender();
+			})
+			.catch((error: unknown) => {
+				this.config = before;
+				this.error = error instanceof Error ? error.message : String(error);
+				this.controls = selectionKeys(settingsKeys(this.config));
+				if (!this.closed) this.tui.requestRender();
+			});
+		return true;
 	}
 
-	private renderSettingValue(setting: Setting, selected: boolean): string {
-		if (setting.type === "action") {
-			return this.renderValue(
-				this.isResetConfirmationActive() ? "confirm reset" : "reset all",
-				selected
-			);
-		}
-		if (setting.type === "info") {
-			return this.renderValue(`${this.config.expiry.minSeconds}s`, selected);
-		}
-		return this.renderValue(this.getSettingValue(setting.key), selected);
-	}
-
-	private renderValue(value: boolean | string, selected: boolean): string {
-		const valueText = formatSettingValue(value);
-		const styledValue = selected
-			? this.theme.bg("selectedBg", this.theme.fg("accent", valueText))
-			: this.theme.fg("muted", valueText);
-		return `${this.theme.fg("dim", "[")}${styledValue}${this.theme.fg("dim", "]")}`;
-	}
-
-	private getSettingValue(key: SettingKey): boolean {
-		if (key === "notifications.enabled") {
-			return this.config.notifications.enabled;
-		}
-		if (key === "expiry.enabled") {
-			return this.config.expiry.enabled;
-		}
-		return this.config.behaviour[key];
-	}
-
-	private moveFocus(delta: 1 | -1): void {
-		this.resetConfirmUntil = 0;
-		this.focusIndex =
-			(this.focusIndex + delta + SETTINGS.length) % SETTINGS.length;
-		this.tui.requestRender();
-	}
-
-	private activateSelectedSetting(): void {
-		const setting = SETTINGS[this.focusIndex];
-		if (!setting) {
-			return;
-		}
-		if (setting.type === "action") {
-			this.resetConfigWithConfirmation();
-			return;
-		}
-		this.resetConfirmUntil = 0;
-		if (setting.type === "info") {
-			return;
-		}
-		this.saveSetting(setting.key, !this.getSettingValue(setting.key));
-		this.tui.requestRender();
-	}
-
-	private resetConfigWithConfirmation(): void {
-		if (!this.isResetConfirmationActive()) {
-			this.resetConfirmUntil = Date.now() + RESET_CONFIRMATION_MS;
+	private requestReset(): void {
+		if (!this.resetArmed) {
+			this.resetArmed = true;
 			this.tui.requestRender();
 			return;
 		}
-		this.resetConfirmUntil = 0;
-		this.saveConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG));
+		this.resetArmed = false;
+		this.applyConfig(normalizeAskConfig(DEFAULT_ASK_CONFIG), false);
 	}
-
-	private isResetConfirmationActive(): boolean {
-		return Date.now() <= this.resetConfirmUntil;
-	}
-
-	private saveSetting(key: SettingKey, enabled: boolean): void {
-		if (key === "notifications.enabled") {
-			this.saveConfig({
-				...this.config,
-				notifications: { ...this.config.notifications, enabled },
-			});
-			return;
-		}
-		if (key === "expiry.enabled") {
-			this.saveConfig({
-				...this.config,
-				expiry: { ...this.config.expiry, enabled },
-			});
-			return;
-		}
-		this.saveConfig({
-			...this.config,
-			behaviour: { ...this.config.behaviour, [key]: enabled },
-		});
-	}
-
-	private saveConfig(nextConfig: AskConfig): void {
-		this.error = undefined;
-		const previousConfig = this.config;
-		this.config = nextConfig;
-		this.onSave(nextConfig)
-			.then((savedConfig) => {
-				this.config = savedConfig;
-				this.notice = undefined;
-				this.tui.requestRender();
-			})
-			.catch((error: unknown) => {
-				this.config = previousConfig;
-				this.error = error instanceof Error ? error.message : String(error);
-				this.tui.requestRender();
-			});
-	}
-
-	private topBorder(innerWidth: number): string {
-		return this.theme.fg("muted", `╭${"─".repeat(innerWidth)}╮`);
-	}
-
-	private bottomBorder(innerWidth: number): string {
-		return this.theme.fg("muted", `╰${"─".repeat(innerWidth)}╯`);
-	}
-
-	private line(content: string, innerWidth: number): string {
-		const clipped = truncateToWidth(content, innerWidth, "…");
-		return `${this.theme.fg("muted", "│")}${padToWidth(clipped, innerWidth)}${this.theme.fg("muted", "│")}`;
-	}
-
-	private close(): void {
-		if (this.closed) {
-			return;
-		}
-		this.closed = true;
-		this.onClose();
-	}
-}
-
-function formatSettingValue(value: boolean | string): string {
-	if (typeof value === "string") {
-		return value;
-	}
-	return value ? "on" : "off";
-}
-
-function center(text: string, width: number): string {
-	const padding = Math.max(0, width - visibleWidth(text));
-	const left = Math.floor(padding / 2);
-	const right = padding - left;
-	return `${" ".repeat(left)}${text}${" ".repeat(right)}`;
-}
-
-function padToWidth(text: string, width: number): string {
-	return `${text}${" ".repeat(Math.max(0, width - visibleWidth(text)))}`;
 }

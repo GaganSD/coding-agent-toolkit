@@ -79,6 +79,27 @@ test("saving an edit persists it in the versioned config file", async () => {
 	});
 });
 
+test("saving preserves unknown keys in the config file", async () => {
+	const path = await makeTempPath("pi-ask-config-unknown-");
+	await writeFile(
+		path,
+		JSON.stringify({
+			futureKey: { anything: true },
+			behaviour: { showFooterHints: false, futureBehaviour: 1 },
+		})
+	);
+	const store = new AskConfigStore(path);
+	const config = await store.getConfig();
+	await store.save({
+		...config,
+		behaviour: { ...config.behaviour, autoSubmitWhenAnsweredWithoutNotes: true },
+	});
+	const written = JSON.parse(await readFile(path, "utf-8"));
+	assert.deepEqual(written.futureKey, { anything: true });
+	assert.equal(written.behaviour.futureBehaviour, 1);
+	assert.equal(written.behaviour.autoSubmitWhenAnsweredWithoutNotes, true);
+});
+
 test("config store removes its temp file after a successful save", async () => {
 	const path = await makeTempPath("pi-ask-config-atomic-ok-");
 	await new AskConfigStore(path).save(DEFAULT_ASK_CONFIG);

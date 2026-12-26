@@ -88,7 +88,9 @@ export class AskConfigStore {
 
 	async save(config: AskConfig | Partial<AskConfig>): Promise<AskConfig> {
 		const normalized = normalizeAskConfig(config);
-		const content = `${JSON.stringify({ schemaVersion: 1, ...normalized }, null, 2)}\n`;
+		const existing = await readExistingConfig(this.configPath);
+		const merged = mergeUnknownFields(existing, { ...normalized }) as Record<string, unknown>;
+		const content = `${JSON.stringify({ ...merged, schemaVersion: 1 }, null, 2)}\n`;
 		try {
 			await mkdir(dirname(this.configPath), { recursive: true });
 			await writeConfigAtomically(this.configPath, content, this.deps);
@@ -201,6 +203,33 @@ function createConfigSaveError(path: string, error: unknown): Error {
 	return new Error(
 		`Unable to save ask config at ${path}. The file may be read-only or managed outside pi-ask; edit it manually and run /reload. ${detail}`
 	);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Keep unknown keys already in the file, at every level, when known settings are saved. */
+function mergeUnknownFields(base: unknown, next: unknown): unknown {
+	if (!isRecord(base) || !isRecord(next)) {
+		return next;
+	}
+	const merged: Record<string, unknown> = { ...base };
+	for (const [key, value] of Object.entries(next)) {
+		merged[key] = key in base ? mergeUnknownFields(base[key], value) : value;
+	}
+	return merged;
+}
+
+async function readExistingConfig(path: string): Promise<unknown> {
+	try {
+		const content = await readConfigFileIfPresent(path);
+		if (content === undefined) return;
+		const parsed = parseJson(content);
+		return parsed.ok ? parsed.value : undefined;
+	} catch {
+		return;
+	}
 }
 
 function parseJson(

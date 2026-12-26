@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAskConfigPath, getAskConfigStore } from "../config/store.ts";
+import { PICKER_OVERLAY } from "./control-panel/frame.ts";
 import { AskSettingsList } from "./settings-list.ts";
 
 export async function showAskSettings(
@@ -23,15 +24,6 @@ export async function showAskSettings(
 				savedConfig: config,
 				tui,
 			}),
-		{
-			overlay: true,
-			overlayOptions: {
-				anchor: "center",
-				margin: 1,
-				maxHeight: "90%",
-				minWidth: 26,
-				width: 72,
-			},
-		}
+		PICKER_OVERLAY
 	);
 }
