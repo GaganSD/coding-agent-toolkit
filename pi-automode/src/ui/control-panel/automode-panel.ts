@@ -63,6 +63,8 @@ export class AutomodePanel implements Component {
 	private matches: Row[];
 	private rows: Row[];
 	private controls: ReturnType<typeof selectionKeys>;
+	private keys: PanelKeys;
+	private spaceOnlyConfirm: boolean;
 	private tui: Pick<TUI, "terminal" | "requestRender">;
 	private theme: () => Theme;
 	private host: AutomodePanelHost;
@@ -71,6 +73,9 @@ export class AutomodePanel implements Component {
 	// Plain fields, not parameter properties: Pi loads extensions with type stripping only.
 	constructor(host: AutomodePanelHost, tui: AutomodePanel["tui"], theme: () => Theme, keys: PanelKeys, close: () => void) {
 		this.host = host; this.tui = tui; this.theme = theme; this.close = close;
+		this.keys = keys;
+		const confirmKeys = keys.getKeys("tui.select.confirm");
+		this.spaceOnlyConfirm = confirmKeys.length > 0 && confirmKeys.every((key) => key === "space");
 		this.controls = selectionKeys(keys);
 		this.epoch = host.epoch();
 		this.rows = this.matches = this.buildRows();
@@ -169,11 +174,20 @@ export class AutomodePanel implements Component {
 		this.epoch = this.host.epoch();
 	}
 
+	private searchCursorAtEnd(): boolean {
+		const value = this.search.getValue();
+		if (value.length === 0) return true;
+		const cursor = (this.search as unknown as { cursor?: number }).cursor;
+		return cursor === undefined || cursor >= value.length;
+	}
+
 	/** One list of actions drives both input handling and the footer, so hints never lie. */
 	private actions() {
 		const row = this.matches[this.selected];
 		const edit = this.edit;
-		const typed = (data: string) => matchesKey(data, "space"); // Space belongs to the search box.
+		// Space belongs to the search box unless it is the only confirm key.
+		const typed = (data: string) => matchesKey(data, "space") && !edit && !this.spaceOnlyConfirm;
+		const cursorMidQuery = !edit && !this.searchCursorAtEnd();
 		const move = moveAction(this.controls, 0, step => {
 			if (edit) edit.move(step); else if (this.matches.length) this.selected = cycle(this.selected, step, this.matches.length);
 		}, edit ? "Choose" : "Move");
@@ -181,11 +195,12 @@ export class AutomodePanel implements Component {
 		const confirm = panelAction(this.controls.confirm, edit ? "Save" : row?.open ? "Open" : "Change", 1,
 			data => this.controls.confirms(data) && !typed(data), () => { if (!edit) activate(); else if (edit.save()) this.edit = undefined; });
 		const back = panelAction(this.controls.backLabel, "Back", 2, this.controls.back, () => { edit?.restore(); this.edit = undefined; });
-		const open = panelAction(this.controls.openLabel, row?.open ? "Open" : "Edit", 3, data => this.controls.open(data) && !typed(data), activate);
+		const open = panelAction(this.controls.openLabel, row?.open ? "Open" : "Edit", 3,
+			data => this.controls.open(data) && !typed(data) && !(cursorMidQuery && this.keys.matches(data, "tui.editor.cursorRight")), activate);
 		const close = panelAction(this.controls.cancel, "Close", 4, this.controls.matchesCancel, () => { if (edit) back.run(""); else this.dispose(); });
 		return {
 			move: hint(move, edit ? true : this.matches.length > 1), confirm: hint(confirm, !!row),
-			back: hint(back, !!edit), open: hint(open, !edit && !!(row?.page || row?.setting)), close,
+			back: hint(back, !!edit && !edit.input), open: hint(open, !edit && !cursorMidQuery && !!(row?.page || row?.setting)), close,
 		};
 	}
 
@@ -255,7 +270,7 @@ export class AutomodePanel implements Component {
 		const block = errorLines.length + 1;
 		const caption = rows > block ? [title] : [];
 		const slots = Math.max(1, rows - caption.length);
-		const active = edit?.input ? edit.index : row.setting.current();
+		const active = edit?.index ?? row.setting.current();
 		const maxStart = Math.max(0, values.length - slots);
 		const start = slots >= block
 			? Math.max(0, Math.min(maxStart, active - slots + block))

@@ -4,14 +4,22 @@ import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS, type KeybindingsConfig } from "@earendil-works/pi-tui";
 import { AutomodePanel, type AutomodePanelHost, type TuningKey } from "../src/ui/control-panel/automode-panel.js";
+import { valueRows, valueSetting } from "../src/ui/control-panel/panel.js";
 import { parseTuningValue, TUNING_FIELDS } from "../src/settings-editor.js";
 import { DEFAULT_SETTINGS, type AutomodeSettings } from "../src/types.js";
 
 const th = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as unknown as Theme;
-const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r", TAB = "\t", BACKSPACE = "\x7f";
+const DOWN = "\x1b[B", UP = "\x1b[A", LEFT = "\x1b[D", RIGHT = "\x1b[C", ESC = "\x1b", ENTER = "\r", TAB = "\t", BACKSPACE = "\x7f";
 const bindings = (user: KeybindingsConfig = {}) => new KeybindingsManager(TUI_KEYBINDINGS, user);
+const plain = (text: string) => stripVTControlCharacters(text).replace(/\x1b_pi:[^\x07]*\x07/g, "");
+const COLORS: Record<string, number> = { muted: 90, dim: 2, accent: 36, border: 35, error: 31, warning: 33, success: 32, text: 39 };
+const colorTheme = {
+	fg: (color: string, text: string) => `\x1b[${COLORS[color] ?? 39}m${text}\x1b[0m`,
+	bold: (text: string) => text,
+	style: (text: string, style?: { fg?: string }) => style?.fg ? `\x1b[${COLORS[style.fg] ?? 39}m${text}\x1b[0m` : text,
+} as unknown as Theme;
 
-function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), halted = false, shellCustomized = false, terminalRows = 30) {
+function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), halted = false, shellCustomized = false, terminalRows = 30, theme: Theme = th) {
 	const state = {
 		settings: { ...DEFAULT_SETTINGS, unknownKey: "keep", ...initial } as AutomodeSettings,
 		epoch: 5, writes: 0, closed: 0, halted, shellCustomized,
@@ -39,7 +47,7 @@ function fixture(initial: Partial<AutomodeSettings> = {}, keys = bindings(), hal
 			return true;
 		},
 	};
-	const panel = new AutomodePanel(host, { terminal: { rows: terminalRows } as never, requestRender() {} }, () => th, keys, () => state.closed++);
+	const panel = new AutomodePanel(host, { terminal: { rows: terminalRows } as never, requestRender() {} }, () => theme, keys, () => state.closed++);
 	const text = () => stripVTControlCharacters(panel.render(88).join("\n"));
 	const send = async (...items: string[]) => { for (const item of items) await panel.handleInput(item); };
 	const search = async (query: string) => { await send(...query); };
@@ -188,4 +196,78 @@ test("validation error wraps to the column width with indent at 68x24", async ()
 	assert.ok(error.length >= 2, "error wraps across lines");
 	assert.ok(error.every((line) => line.startsWith("  ")), "continuation keeps indent");
 	assert.equal(error.map((line) => line.trim()).join(" "), "Enter 5–3600s; whole persisted units only.");
+});
+
+test("search arrows move the cursor until the end; Custom arrows stay in the input and dim Back", async () => {
+	const f = fixture({ approvalTimeoutMs: 45_000 }, bindings(), false, false, 30, colorTheme);
+	await f.search("approval");
+	const columns = (line: string) => ["Enter", "←", "→", "Esc"].map((key) => stripVTControlCharacters(line).indexOf(key));
+	const listFooter = f.panel.render(88).at(-3)!;
+	const listColumns = columns(listFooter);
+	await f.send(LEFT, RIGHT);
+	assert.match(stripVTControlCharacters(f.panel.render(88).join("\n")), /Enter\s+Change/);
+	assert.doesNotMatch(stripVTControlCharacters(f.panel.render(88).join("\n")), /Choose\s+Enter\s+Save/);
+	await f.send(RIGHT);
+	const editFooter = f.panel.render(88).at(-3)!;
+	assert.match(stripVTControlCharacters(editFooter), /Choose\s+Enter\s+Save/);
+	assert.deepEqual(columns(editFooter), listColumns, "footer columns stay stable");
+	assert.ok(editFooter.includes("\x1b[2mBack\x1b[0m"), "Back is dim while Left moves the Custom cursor");
+	assert.ok(!editFooter.includes("\x1b[90mBack\x1b[0m"));
+	await f.send(LEFT, "0");
+	assert.match(plain(f.panel.render(88).join("\n")), /405/);
+	assert.match(stripVTControlCharacters(f.panel.render(88).join("\n")), /Choose\s+Enter\s+Save/);
+	await f.send(ESC);
+	assert.equal(f.state.writes, 0);
+	assert.match(stripVTControlCharacters(f.panel.render(88).join("\n")), /Enter\s+Change/);
+});
+
+test("Space-only confirm activates rows and saves edits; Enter+Space keeps Space for search", async () => {
+	const f = fixture({ approvalTimeoutMs: 45_000 }, bindings({ "tui.select.confirm": "space" }), false, false, 30, colorTheme);
+	await f.search("approval");
+	let footer = f.panel.render(88).at(-3)!;
+	assert.match(stripVTControlCharacters(footer), /Space\s+Change/);
+	assert.ok(footer.includes("\x1b[36m Space \x1b[0m"));
+	assert.ok(footer.includes("\x1b[90mChange\x1b[0m"));
+	await f.send(" ");
+	footer = f.panel.render(88).at(-3)!;
+	assert.match(stripVTControlCharacters(footer), /Space\s+Save/);
+	assert.ok(footer.includes("\x1b[36m Space \x1b[0m"));
+	await f.send(BACKSPACE, BACKSPACE, "5", "0", " ");
+	assert.equal(f.state.writes, 1);
+	assert.equal(f.state.settings.approvalTimeoutMs, 50_000);
+	await f.send(" ", UP, " ");
+	assert.equal(f.state.writes, 2);
+	assert.equal(f.state.settings.approvalTimeoutMs, 300_000);
+
+	const both = fixture({ approvalTimeoutMs: 45_000 }, bindings({ "tui.select.confirm": ["enter", "space"] }), false, false, 30, colorTheme);
+	await both.search("approval wait");
+	assert.match(stripVTControlCharacters(both.panel.render(88).join("\n")), /Search\s+approval wait/);
+	assert.equal(both.state.writes, 0);
+	assert.match(stripVTControlCharacters(both.panel.render(88).at(-3)!), /Enter\s+Change/);
+	await both.send(" ");
+	assert.equal(both.state.writes, 0);
+	assert.match(stripVTControlCharacters(both.panel.render(88).join("\n")), /Search\s+approval wait/);
+	await both.send(ENTER);
+	assert.match(stripVTControlCharacters(both.panel.render(88).join("\n")), /Enter\s+Save/);
+	await both.send(ESC);
+});
+test("saved Custom value stays shown when a previewing apply moves to a preset", () => {
+	let current = 45;
+	const setting = valueSetting("Wait", "Wait detail.", [[30, "30"]] as const,
+		() => current, (value) => { current = value; return true; },
+		{ parse: (input) => /^\d+$/.test(input) ? { value: Number(input) } : undefined, format: String, unit: "s", initial: "60", error: "bad" });
+	const edit = setting.edit();
+	edit.move(-1);
+	assert.equal(current, 30, "preview changed the displayed value");
+	const rows = valueRows(th, setting, 80, edit).map((line) => stripVTControlCharacters(line));
+	assert.match(rows.at(-1)!, /Custom\s+\[\s*45\s*\]s/);
+	assert.match(rows.at(-1)!, /saved/);
+});
+
+test("preset edit windows options around the edit cursor at 60x17", async () => {
+	const f = fixture({}, bindings(), false, false, 17);
+	await f.search("approval wait");
+	await f.send(RIGHT, DOWN);
+	const screen = plain(f.panel.render(60).join("\n"));
+	assert.match(screen, /› 300s/);
 });

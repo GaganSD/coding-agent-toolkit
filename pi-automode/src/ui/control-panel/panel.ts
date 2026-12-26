@@ -171,6 +171,7 @@ export class ValueEdit {
   input?: Input | undefined;
   error = "";
   readonly start: number;
+  readonly savedCustom?: string | undefined;
   readonly restore: () => void;
   private count: number;
   private write: (index: number, preview: boolean, input?: string) => boolean | undefined;
@@ -179,6 +180,7 @@ export class ValueEdit {
   constructor(start: number, count: number, write: ValueEdit["write"], restore: () => void, custom: ValueEdit["custom"]) {
     this.start = this.index = start;
     this.count = count; this.write = write; this.restore = restore; this.custom = custom;
+    this.savedCustom = custom && start === custom.index ? custom.initial : undefined;
     if (custom && start === custom.index) this.openInput();
   }
   private openInput(): void { this.input = new Input({ prompt: "" }); this.input.setValue(this.custom!.initial); }
@@ -208,7 +210,8 @@ export class ValueEdit {
 export function valueRows(th: Theme, setting: ValueSetting, columns: number, edit?: ValueEdit): string[] {
   const customIndex = setting.custom ? setting.labels.length - 1 : -1;
   return setting.labels.map((name, index) => {
-    const label = index === customIndex ? `${name}  [ ${setting.custom!.text().padEnd(3)} ]${setting.custom!.unit}` : name;
+    const customText = edit?.savedCustom ?? setting.custom!.text();
+    const label = index === customIndex ? `${name}  [ ${customText.padEnd(3)} ]${setting.custom!.unit}` : name;
     const current = setting.current() === index;
     if (edit) {
       const text = index === edit.start && index !== edit.index && columns >= 20 ? aligned(label, th.fg("dim", "saved"), columns - 2, 2, 5) : label;
