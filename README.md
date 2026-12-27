@@ -6,7 +6,7 @@
   <a href="https://github.com/GaganSD/coding-agent-toolkit/actions/workflows/publish.yml"><img src="https://img.shields.io/github/actions/workflow/status/GaganSD/coding-agent-toolkit/publish.yml?branch=main&style=flat-square&label=CI&color=10b981&labelColor=18181b" alt="CI Status" /></a>
   <a href="https://pi.dev"><img src="https://img.shields.io/badge/pi-%3E%3D1.0.0-27272a?style=flat-square&labelColor=18181b" alt="Pi >= 1.0.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272a?style=flat-square&labelColor=18181b" alt="License: MIT" /></a>
-  <a href="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json"><img src="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.svg" alt="npm downloads: 11.35k per month (November 2026), all five Pi extensions combined. Live count: https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json" /></a>
+  <a href="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json"><img src="https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.svg" alt="npm downloads: 11.35k per month (November 2026), 32.5k per month (December 2026), all five Pi extensions combined. Live count: https://gagansd.github.io/coding-agent-toolkit/badges/npm-downloads.json" /></a>
 </p>
 
 ---
