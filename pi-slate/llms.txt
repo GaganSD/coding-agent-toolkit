@@ -15,6 +15,7 @@
 - **Working indicator:** Choose an animation for active replies under Theme → Style → Working animation.
 - **Prompt and skill pickers:** Run `/prompts` to insert a prompt template or `/skills` to insert a skill command. Both require the editor surface.
 - **Claude Code-style tool cards:** Group tool calls in collapsible lists with duration and edit counts.
+- **Compatible tool cards:** Set `"toolCardMode": "compatible"` in `pi-slate.json` to style cards without registering `read`, `edit` or `write`, keeping tools from extensions such as pi-better-edit. Slate's `write` diffs and collapsed live previews are not available in this mode.
 - **Diffs:** Show syntax-highlighted results for `edit` and `write` with the tool-cards surface enabled.
 - **Subagents:** View pi-subagents conversations in the sidebar with the editor and sidebar surfaces enabled in fullscreen mode.
 - **Shortcuts:** Open Shortcuts in settings or run `/shortcuts` directly to assign keys to Slate actions.

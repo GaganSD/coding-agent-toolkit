@@ -314,6 +314,51 @@ test("lost optional styling registrations are diagnostic-only and never blame na
   assert.doesNotMatch(report, /retained for.*read/);
 });
 
+const compatibleConfig = { version: 1, surfaces: ["tool-cards"], toolCardMode: "compatible" };
+
+async function cardDiagnostics(f: Awaited<ReturnType<typeof fixture>>) {
+  await diagnosticsReport(f);
+  return f.inspected.join("\n");
+}
+
+test("compatible tool cards register no tools and ignore toolStyle", async (t) => {
+  const f = await fixture(t, JSON.stringify({ ...compatibleConfig, toolStyle: "default" }), "tui", true, true);
+  assert.deepEqual(f.tools, []);
+  assert.ok(f.calls.includes("tool-renderer"));
+  const report = await cardDiagnostics(f);
+  assert.match(report, /renderer installed/);
+  assert.match(report, /compatible mode: no tools registered/);
+  assert.doesNotMatch(report, /Host registrations retained/);
+});
+
+for (const [name, hook, reason] of [
+  ["missing", undefined, /optional renderer hook is unavailable/],
+  ["failing", () => { throw new Error("boom"); }, /optional renderer hook failed/],
+] as const) {
+  test(`compatible tool cards with a ${name} renderer hook register nothing and say why`, async (t) => {
+    const f = await fixture(t, JSON.stringify(compatibleConfig), "tui", true, false, (pi) => {
+      Object.assign(pi, { registerToolRenderer: hook });
+    });
+    assert.deepEqual(f.tools, []);
+    const report = (await cardDiagnostics(f)).replace(/[│\s]+/g, " ");
+    assert.match(report, /no tools registered/);
+    assert.match(report, reason);
+  });
+}
+
+test("tool card mode is fixed at startup and saved from settings with a reload prompt", async (t) => {
+  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"] }));
+  const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
+  await settingsInput(t, f, "toolCardMode", shortcutEnter, "\x1b[B", shortcutEnter);
+  assert.equal(JSON.parse(await readFile(f.path, "utf8")).toolCardMode, "compatible");
+  assert.equal(confirm.mock.callCount(), 1);
+  await f.emit("session_start");
+  assert.deepEqual(f.tools.map((tool) => tool.name).sort(), ["edit", "write"]);
+  assert.doesNotMatch(await cardDiagnostics(f), /compatible mode/);
+  await settingsInput(t, f, "toolCardMode", shortcutEnter, "\x1b[A", shortcutEnter);
+  assert.equal("toolCardMode" in JSON.parse(await readFile(f.path, "utf8")), false);
+});
+
 test("the chat painter sets the hidden thinking label once per UI and restores it on shutdown", async (t) => {
   const labels: Array<string | undefined> = [];
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["transcript"] }), "tui", true, false, (_pi, ui) => {
