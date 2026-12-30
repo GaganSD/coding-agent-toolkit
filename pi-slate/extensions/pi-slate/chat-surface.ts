@@ -52,14 +52,19 @@ export type ChatSurfaceOptions = {
 };
 
 type LayoutChild = Component | { component: Component; height: number };
-/** Pi 1.4 exposes `mouseLayout`; newer hosts expose `childLines` with per-child parts. */
+/** Pi 1.4 exposes `mouseLayout`; newer hosts use `childLines` with parts or entries. */
 type ChildLayout = {
   width: number;
   children: readonly LayoutChild[];
   parts?: readonly (readonly string[])[];
+  entries?: readonly ({ kind: "lines"; lines: readonly string[] } | { kind: "nested"; childLines: { height: number } })[];
 };
-const childHeight = (layout: ChildLayout, index: number, entry: LayoutChild): number | undefined =>
-  layout.parts?.[index]?.length ?? ("height" in entry ? entry.height : undefined);
+const childHeight = (layout: ChildLayout, index: number, entry: LayoutChild): number | undefined => {
+  const part = layout.entries?.[index];
+  return layout.parts?.[index]?.length
+    ?? (part?.kind === "lines" ? part.lines.length : part?.kind === "nested" ? part.childLines.height : undefined)
+    ?? ("height" in entry ? entry.height : undefined);
+};
 const GROUPING_RETRY_COOLDOWN_MS = 1000;
 const windowStart = (length: number, limit = Number.POSITIVE_INFINITY): number =>
   Number.isFinite(limit) ? Math.max(0, length - Math.max(1, Math.floor(limit))) : 0;
