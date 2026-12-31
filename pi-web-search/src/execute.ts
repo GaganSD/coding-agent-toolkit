@@ -183,7 +183,7 @@ export async function executeSearch(
 				modelRegistry: ctx.modelRegistry,
 				onRetrieval: retrieval.observe,
 			};
-			const availability = options.availability ?? providerAvailability(family);
+			const availability = options.availability ?? providerAvailability(family, ctx.modelRegistry);
 			const wantJudge = params.judge && resolved.classifier.enabled;
 			const offTopicPin = !params.parallel && family === "web" && !params.fetchOnly
 				? resolved.offTopicFallback : undefined;

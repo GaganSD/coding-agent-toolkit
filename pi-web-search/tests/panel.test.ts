@@ -49,11 +49,9 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
-	assert.match(screen(panel), /› ChatGPT plan search/);
-	await panel.handleInput("j");
 	assert.match(screen(panel), /› Exa/);
 	await panel.handleInput("k");
-	assert.match(screen(panel), /› ChatGPT plan search/);
+	assert.match(screen(panel), /› Results/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
 	const tiny = await make("thorough", { rows: 8 });
 	assert.ok(tiny.render(35).length <= 6);
@@ -603,7 +601,7 @@ test("grouped provider options leave keyless rows quiet and show keyed status in
 
 	await panel.handleInput(right);
 	const pane = () => rows().map((line) => line.split("│")[2] ?? "").join("\n");
-	assert.match(pane(), /── Keyless[\s\S]*› Exa[\s\S]*Parallel[\s\S]*── Needs a key[\s\S]*Brave\s+No key/);
+	assert.match(pane(), /── Keyless[\s\S]*› Exa[\s\S]*Parallel[\s\S]*── Needs an account[\s\S]*Brave\s+No key[\s\S]*ChatGPT\s+Not logged in/);
 	assert.doesNotMatch(pane().split("\n").find((line) => line.includes("Parallel"))!, /●|○|works without a key/i);
 	assert.doesNotMatch(pane(), /Ready/);
 	await press(panel, down, down);

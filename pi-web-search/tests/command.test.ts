@@ -130,6 +130,7 @@ test("the default command prints the status summary outside the TUI", async () =
 			"GitHub                     No key",
 			"Brave                      No key",
 			"Context7                   No key",
+			"ChatGPT                    Not logged in",
 			"── Ranking",
 			"Classifier                 None",
 			"── Tool",

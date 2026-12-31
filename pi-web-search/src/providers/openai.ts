@@ -1,4 +1,5 @@
 import { normalizeContext, type OpenAICodexResponsesOptions } from "@earendil-works/pi-ai";
+import { CHATGPT_ROUTES } from "./chatgpt-login.ts";
 import { domainPolicy } from "./filters.ts";
 import type { SearchRequest } from "./index.ts";
 import { publicResultUrl } from "./result-url.ts";
@@ -8,10 +9,6 @@ import { asRecord, isProviderError, providerError, searchAbortError, type Provid
 const CHATGPT_MODEL = "gpt-6.2-sol";
 const USAGE_LIMIT = /usage[_ ]limit|usage_not_included|rate[_ ]limit|insufficient_quota|too many requests/iu;
 const LINK_OR_URL = /\[[^\]]*\]|\]\s*(?:\(|\[|:)|\b(?:[a-z][a-z\d+.-]*:\S|www\.)/iu;
-const routes = [
-	{ provider: "openai-codex", api: "openai-codex-responses", base: "https://chatgpt.com/backend-api", path: "/codex/responses" },
-	{ provider: "openai", api: "openai-responses", base: "https://api.openai.com/v1", path: "/responses" },
-];
 
 const missingLogin = () => providerError("missing_credentials", "ChatGPT search needs a Pi OAuth login.", { retryable: true });
 const failedSearch = () => providerError("tool_error", "ChatGPT search did not complete.", { retryable: true });
@@ -34,7 +31,7 @@ async function searchChatGPT(req: SearchRequest): Promise<StreamResult | Provide
 	if (!registry) return missingLogin();
 	const models = registry.getAll();
 	const priority = (id: string) => id === req.modelId ? 0 : id === CHATGPT_MODEL ? 1 : 2;
-	const choices = routes.flatMap((route) => {
+	const choices = CHATGPT_ROUTES.flatMap((route) => {
 		const [model] = models.filter((model) => model.provider === route.provider && model.api === route.api && registry.isUsingOAuth(model))
 			.sort((a, b) => priority(a.id) - priority(b.id));
 		return model ? [{ route, model }] : [];

@@ -15,7 +15,7 @@ import { runParallelSearch, runSearch, type SearchRequest } from "../src/provide
 import { PARALLEL_MCP_URL } from "../src/providers/parallel.ts";
 import { providerError, type StreamResult } from "../src/providers/types.ts";
 import { search, type SearchSchema } from "../src/search.ts";
-import { WebSearchPanel, type PanelContext } from "../src/ui/panel.ts";
+import { WebSearchPanel, type PanelContext, type PanelRow } from "../src/ui/panel.ts";
 import { withConfigFile } from "./fixtures/config.ts";
 import { bindings, plainTheme, terminal } from "./fixtures/panel.ts";
 import { parallelHttp } from "./fixtures/parallel-http.ts";
@@ -24,7 +24,8 @@ const query = "Find the official IANA Example Domains page and cite it.";
 const article = "https://www.iana.org/help/example-domains";
 const fixturePassage = "IANA’s official “Example Domains” page explains that `example.com` and `example.org` are reserved for use in documentation.";
 const modelId = "gpt-6.2-sol";
-const settings = applyConfig("fixture", { openai: { enabled: true } });
+const chatgptFirst = { web: { provider: "openai" as const, fallback: ["exa" as const, "parallel" as const] } };
+const settings = applyConfig("fixture", chatgptFirst);
 const request: SearchRequest = { query, settings };
 const accountId = "fixture-account";
 const routes = {
@@ -84,6 +85,7 @@ async function checkRecordedSearch(t: TestContext, provider: OAuthProvider) {
 	const replay = await recordedSearch();
 	let authCalls = 0;
 	let requests = 0;
+	let reviews = 0;
 	t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
 		assertRoute(provider, input, init);
 		const payload = init?.body;
@@ -107,7 +109,7 @@ async function checkRecordedSearch(t: TestContext, provider: OAuthProvider) {
 		for (let i = 0; i < 2; i++) {
 			const result = await runSearch(req, {
 				transports: { openai: openaiSearch, exa: async () => assert.fail("Exa should not run") },
-				reviewRelevance: async () => assert.fail("OpenAI should not be reviewed"),
+				reviewRelevance: async () => { reviews++; return {}; },
 			});
 			assert.equal(result.providerKind, "openai");
 			assert.deepEqual(result.searchResults?.[0], { url: article, title: "Example Domains", source: "openai", citedText: fixturePassage });
@@ -117,6 +119,7 @@ async function checkRecordedSearch(t: TestContext, provider: OAuthProvider) {
 			assert.deepEqual(result.sources?.[0], { url: article, title: "Example Domains" });
 		}
 		assert.equal(authCalls, 2);
+		assert.equal(reviews, 2);
 		assert.equal(requests, 2);
 	});
 }
@@ -171,7 +174,7 @@ for (const { candidates, active, expected } of [
 	});
 }
 
-test("signed-out ChatGPT search falls back to Exa without sending a request", async (t) => {
+test("signed-out ChatGPT is skipped like a provider without a key", async (t) => {
 	t.mock.method(globalThis, "fetch", async () => assert.fail("signed-out fallback must not touch the network"));
 	const { openaiSearch } = await import("../src/providers/openai.ts");
 	await withConfigFile({}, async (path) => {
@@ -180,7 +183,7 @@ test("signed-out ChatGPT search falls back to Exa without sending a request", as
 			transports: { openai: openaiSearch, exa: async () => fallbackHit("exa"), parallel: async () => assert.fail("Exa succeeded") },
 		});
 		assert.equal(result.providerKind, "exa");
-		assert.match(result.warnings?.join("\n") ?? "", /openai failed \(missing_credentials\)/u);
+		assert.equal(result.warnings, undefined);
 	});
 });
 
@@ -236,7 +239,7 @@ async function checkHttpFailure(t: TestContext, provider: OAuthProvider, status:
 }
 
 test("unexpected ChatGPT failures at the routing boundary fall back without exposing diagnostics", async () => {
-	const result = await runSearch(request, { transports: {
+	const result = await runSearch(request, { availability: { openai: true, exa: true }, transports: {
 		openai: async () => { throw providerError("http_error", "private unexpected diagnostic", { status: 418 }); },
 		exa: async () => fallbackHit("exa"),
 	} });
@@ -278,7 +281,7 @@ for (const scenario of ["separate claims", "overlapping span", "terminal annotat
 		});
 		const owner = `filtered-chatgpt-${scenario}`;
 		t.after(() => evidenceStore.clear(owner));
-		await withConfigFile({ openai: { enabled: true } }, async (path) => {
+		await withConfigFile(chatgptFirst, async (path) => {
 			const modelRegistry = await oauthRegistry(path, "openai", () => undefined);
 			const ctx = { modelRegistry, sessionManager: { getSessionId: () => owner } } as unknown as Parameters<typeof search>[4];
 			const preview = await search("preview", { query, domains: ["a.com", "-b.com"] }, undefined, undefined, ctx);
@@ -355,7 +358,7 @@ test("malformed blocked citations and Markdown references cannot produce an allo
 	});
 	const owner = "chatgpt-ambiguous-ref";
 	t.after(() => evidenceStore.clear(owner));
-	await withConfigFile({ openai: { enabled: true } }, async (path) => {
+	await withConfigFile(chatgptFirst, async (path) => {
 		const modelRegistry = await oauthRegistry(path, "openai", () => undefined);
 		const ctx = { modelRegistry, sessionManager: { getSessionId: () => owner } } as unknown as Parameters<typeof search>[4];
 		for (let i = 0; i < count; i++) {
@@ -418,8 +421,8 @@ test("ChatGPT batch refs index only passages even when link-only hits are interl
 	const owner = "chatgpt-batch-ref-fixture";
 	const ctx = { sessionManager: { getSessionId: () => owner } } as unknown as Parameters<typeof search>[4];
 	try {
-		await withConfigFile({ openai: { enabled: true } }, async () => {
-			const result = await search("batch", { query: ["first", "second"] }, undefined, undefined, ctx, { transports: {
+		await withConfigFile(chatgptFirst, async () => {
+			const result = await search("batch", { query: ["first", "second"] }, undefined, undefined, ctx, { availability: { openai: true }, transports: {
 				openai: async ({ query }) => ({ providerKind: "openai", text: "", searchResults: [
 					{ url: `https://iana.org/${query}`, source: "openai", citedText: `Passage for ${query}.` },
 					{ url: `https://iana.org/${query}/related`, source: "openai", noRef: true },
@@ -437,12 +440,14 @@ test("ChatGPT batch refs index only passages even when link-only hits are interl
 	} finally { evidenceStore.clear(owner); }
 });
 
-test("multi-source retrieval does not spend ChatGPT plan quota", async () => {
-	const result = await runParallelSearch(request, { family: "web", transports: {
-		openai: async () => assert.fail("ChatGPT search should not participate in multi-source ranking"),
-		exa: async () => fallbackHit("exa"), parallel: async () => fallbackHit("parallel"),
-	} });
-	assert.deepEqual(result.providers, ["exa", "parallel"]);
+test("multi-source uses ChatGPT only when it is a chosen provider", async () => {
+	const run = (chosen: typeof settings) => runParallelSearch({ query, settings: chosen }, { family: "web",
+		availability: { openai: true, exa: true, parallel: true }, transports: {
+			openai: async () => ({ ...fallbackHit("exa"), providerKind: "openai" }),
+			exa: async () => fallbackHit("exa"), parallel: async () => fallbackHit("parallel"),
+		} });
+	assert.deepEqual((await run(settings)).providers, ["openai", "exa"]);
+	assert.deepEqual((await run(applyConfig("fixture", {}))).providers, ["exa", "parallel"]);
 });
 
 async function checkRegisteredSearch(t: TestContext, provider: OAuthProvider) {
@@ -474,7 +479,7 @@ async function checkRegisteredSearch(t: TestContext, provider: OAuthProvider) {
 		assert.equal(before.details.provider, "parallel");
 		assert.deepEqual([authCalls, openaiCalls, parallel.calls.length], [0, 0, 1]);
 
-		await saveSearchSetting({ kind: "set", field: "openai", value: true });
+		await saveSearchSetting({ kind: "promote", family: "web", provider: "openai" });
 		const found = await execute("chatgpt", { query, domains: ["iana.org"], recency: "week" });
 		assert.equal(found.isError, false, JSON.stringify(found.structuredContent));
 		assert.ok(Check(tool.outputSchema, found.structuredContent));
@@ -510,7 +515,7 @@ async function checkRegisteredSearch(t: TestContext, provider: OAuthProvider) {
 		assert.deepEqual(listing.details.searchResults?.map(({ ref }) => ref), [hit.ref]);
 		assert.deepEqual([authCalls, openaiCalls, parallel.calls.length], [1, 1, 1]);
 
-		await saveSearchSetting({ kind: "set", field: "openai", value: false });
+		await saveSearchSetting({ kind: "promote", family: "web", provider: "parallel" });
 		const off = await execute("off", { query });
 		assert.deepEqual(off.details.searchResults?.map(({ url }) => url), before.details.searchResults?.map(({ url }) => url));
 		assert.equal(off.details.provider, "parallel");
@@ -519,7 +524,7 @@ async function checkRegisteredSearch(t: TestContext, provider: OAuthProvider) {
 }
 
 for (const provider of ["openai", "openai-codex"] as const) {
-	test(`${provider} maps recorded streamed citations without classifier review`, (t) => checkRecordedSearch(t, provider));
+	test(`${provider} maps recorded streamed citations and gets the same relevance review as other providers`, (t) => checkRecordedSearch(t, provider));
 	for (const status of [429, 200]) {
 		test(`${provider} plan usage limit (${status}) falls back to Exa, then Parallel`, (t) => checkUsageLimit(t, provider, status));
 	}
@@ -529,42 +534,36 @@ for (const provider of ["openai", "openai-codex"] as const) {
 	test(`registered ${provider} search honors the opt-in and reads a cited hit ref offline`, (t) => checkRegisteredSearch(t, provider));
 }
 
-test("ChatGPT plan search uses the existing On/Off panel interaction", () => withConfigFile({}, async (path) => {
-	const current = await resolveSettings(path);
-	const make = (row: "thorough" | "openai") => new WebSearchPanel(current, row, terminal, () => plainTheme, bindings(), {} as PanelContext, () => {});
-	const panel = make("openai");
-	const other = make("thorough");
-	const values = (row: WebSearchPanel) => row.options().map(({ label, current }) => ({ label, current }));
-	const [up, down, enter, escape] = ["\x1b[A", "\x1b[B", "\r", "\x1b"];
-	const press = async (...keys: string[]) => { for (const key of keys) await panel.handleInput(key); };
-	const saved = async () => JSON.parse(await readFile(path, "utf8"));
-	try {
-		assert.deepEqual(values(panel), values(other));
-		const screen = panel.render(96);
-		assert.match(screen.join("\n"), /ChatGPT plan search[\s\S]*Uses ChatGPT plan quota/u);
-		assert.match(screen.map((line) => line.split("│")[1]).join("\n"), /── Search[\s\S]*› ChatGPT plan search[\s\S]*── Accounts/u);
-		await press(enter, up);
-		assert.equal(panel.right, true);
-		assert.deepEqual(await saved(), {});
-		await press(escape);
-		assert.equal(panel.right, false);
-		assert.deepEqual(await saved(), {});
-		await press(enter, enter);
-		assert.deepEqual(await saved(), { openai: { enabled: true } });
-		await press(down, enter);
-		assert.deepEqual(await saved(), { openai: { enabled: false } });
-	} finally { panel.finish(); other.finish(); }
+test("ChatGPT is chosen, ordered and listed like every other web provider", () => withConfigFile({}, async (path) => {
+	const model = { provider: "openai", api: "openai-responses" };
+	const make = async (row: PanelRow, loggedIn = true) => new WebSearchPanel(await resolveSettings(path), row, terminal, () => plainTheme, bindings(),
+		{ modelRegistry: { getAll: () => [model], isUsingOAuth: () => loggedIn } } as unknown as PanelContext, () => {});
+	const screen = (panel: WebSearchPanel) => panel.render(96).join("\n");
+	const pick = async (row: PanelRow) => {
+		const panel = await make(row);
+		await panel.options().find(({ id }) => id === "openai")!.run();
+		panel.finish();
+		return JSON.parse(await readFile(path, "utf8")).web;
+	};
+	assert.deepEqual(await pick("fallback"), { fallback: ["parallel", "openai"] });
+	assert.deepEqual(await pick("web"), { provider: "openai", fallback: ["parallel", "exa"] });
+
+	const web = await make("web");
+	assert.match(screen(web), /── Needs an account[\s\S]*ChatGPT\s+Connected/u);
+	assert.doesNotMatch(screen(web), /Skipped until/u);
+	assert.match(screen(await make("web", false)), /ChatGPT\s+Not logged in[\s\S]*Skipped until you log in/u);
+	assert.match(screen(await make("openai")), /› ChatGPT[\s\S]*● Connected|● Connected[\s\S]*› ChatGPT/u);
+	assert.match(screen(await make("openai", false)), /Not logged in[\s\S]*\/login openai/u);
 }));
 
-test("legacy config stays opted out and unrelated saves do not write an OpenAI setting", async () => {
+test("ChatGPT stays unused until it is chosen", async () => {
 	const legacy = { web: { provider: "parallel", fallback: ["exa"] }, research: { enabled: false }, maxResults: 3 };
 	await withConfigFile(legacy, async (path) => {
 		assert.deepEqual(await readWebSearchConfig(path), { status: "ok", path, config: legacy });
 		const resolved = await resolveSettings(path);
 		assert.ok(!("error" in resolved));
-		assert.equal("openaiEnabled" in resolved, false);
 		const result = await runSearch({ ...request, settings: resolved }, { transports: {
-			openai: async () => assert.fail("ChatGPT search is off by default"),
+			openai: async () => assert.fail("ChatGPT was not chosen"),
 			parallel: async () => fallbackHit("parallel"),
 		} });
 		assert.equal(result.providerKind, "parallel");

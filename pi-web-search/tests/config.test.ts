@@ -148,7 +148,7 @@ test("non-numeric timeoutMs and maxResults are rejected", async () => {
 
 test("malformed family and research blocks fail instead of silently defaulting", async () => {
 	for (const config of [
-		{ web: "exa" }, { code: { provider: "openai" } }, { web: { fallback: ["missing"] } },
+		{ web: "exa" }, { code: { provider: "missing" } }, { web: { fallback: ["missing"] } },
 		{ code: { fallback: "github" } }, { web: { unrelated: true } },
 		{ research: true }, { research: { enabled: "yes" } }, { research: { mode: "parallel" } },
 	]) {

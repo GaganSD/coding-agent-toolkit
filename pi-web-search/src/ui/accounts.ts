@@ -1,5 +1,6 @@
 import { CREDENTIAL_PROVIDER_IDS, credentialState, isLiteralApiKey, type CredentialProviderId } from "../env.ts";
 import { BRAVE_CONTEXT_URL, BRAVE_SEARCH_URL } from "../providers/brave.ts";
+import { hasChatGptLogin } from "../providers/chatgpt-login.ts";
 import { CONTEXT7_LIBRARIES_URL } from "../providers/context7.ts";
 import { resolveSettings } from "../providers/config.ts";
 import { EXA_SEARCH_URL } from "../providers/exa.ts";
@@ -7,6 +8,7 @@ import { GITHUB_SEARCH_URL } from "../providers/github.ts";
 import { getJson, postJson, withTimeout, type FetchLike, type JsonRequestOptions } from "../providers/http.ts";
 import { probeParallelKey } from "../providers/parallel.ts";
 import { isProviderError, type ProviderKind } from "../providers/types.ts";
+import type { PanelContext } from "./panel.ts";
 import { providerName } from "./provider-names.ts";
 
 export const PROVIDER_AUTH: Record<ProviderKind, "keyless" | "required"> = {
@@ -21,7 +23,7 @@ export const providerHelp: Record<ProviderKind, { description: string; keyUrl?: 
 	grep: { description: "Works without a key." },
 	sourcegraph: { description: "Works without a key." },
 	context7: { description: "Versioned library docs. An optional API key raises limits.", keyUrl: "context7.com/dashboard" },
-	openai: { description: "Uses your Pi login and ChatGPT plan quota." },
+	openai: { description: "Searches with your ChatGPT plan through Pi’s OpenAI login. Uses plan quota." },
 };
 
 export function accountState(id: CredentialProviderId) {
@@ -29,7 +31,8 @@ export function accountState(id: CredentialProviderId) {
 	return { source: resolved?.source, variable: resolved?.source === "env" ? resolved.name : undefined, stored, editable };
 }
 
-export function providerReady(id: ProviderKind) {
+export function providerReady(id: ProviderKind, registry?: PanelContext["modelRegistry"]) {
+	if (id === "openai") return hasChatGptLogin(registry);
 	const account = CREDENTIAL_PROVIDER_IDS.find((candidate) => candidate === id);
 	return PROVIDER_AUTH[id] === "keyless" || account !== undefined && accountState(account).source !== undefined;
 }

@@ -24,12 +24,12 @@ import { renderPanel, type Message } from "./panel-view.ts";
 // The default (8) lives in the Custom field, so the presets are only the larger counts.
 const RESULT_PRESETS = [10, 15, 20];
 
-export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results", "openai"] as const;
+export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
 // The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "classifier", "enabled", "status"] as const;
+export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "openai", "classifier", "enabled", "status"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
-const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => id !== "openai" && providerFamily(id) === family);
+const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
 const choices = { web: providersFor("web"), code: providersFor("code") };
 export const isAccount = (row: string): row is CredentialProviderId => CREDENTIAL_PROVIDER_IDS.some((id) => id === row);
 const SAVED: Message = { tone: "success", text: "✓ Saved — applies to the next search" };
@@ -126,6 +126,7 @@ export class WebSearchPanel implements Component, Focusable {
 		const { enabled, provider, model } = this.settings.classifier;
 		return (enabled || this.settings.offTopicFallback) && provider && model ? `${provider}/${model}` : undefined;
 	}
+	ready(provider: ProviderKind) { return providerReady(provider, this.ctx.modelRegistry); }
 	get login() {
 		if (!this.pin) return;
 		const provider = this.settings.classifier.provider;
@@ -168,7 +169,6 @@ export class WebSearchPanel implements Component, Focusable {
 		if (field === "enabled") this.selected = "enabled";
 		else if (field === "maxResults") this.selected = "results";
 		else if (field === "research") this.selected = "thorough";
-		else if (field === "openai") this.selected = "openai";
 		else if (field === "classifier") this.selected = "classifier";
 		else if (field === "web" && (issue?.fix?.to ?? path?.[1]) === "fallback") this.selected = "fallback";
 		else if (field === "web" || field === "code") this.selected = field;
@@ -284,9 +284,10 @@ export class WebSearchPanel implements Component, Focusable {
 			} });
 			return options;
 		}
-		if (row === "status") return [];
-		if (row === "enabled" || row === "thorough" || row === "openai") {
-			const current = row === "enabled" ? settings.enabled : row === "thorough" ? settings.researchEnabled : settings.openaiEnabled === true;
+		// Signing in to ChatGPT happens in Pi’s /login, so its row only reports status.
+		if (row === "status" || row === "openai") return [];
+		if (row === "enabled" || row === "thorough") {
+			const current = row === "enabled" ? settings.enabled : settings.researchEnabled;
 			const field = row === "thorough" ? "research" : row;
 			return [true, false].map((value) => ({
 				id: String(value), label: value ? "On" : "Off", current: current === value,
@@ -500,7 +501,7 @@ export class WebSearchPanel implements Component, Focusable {
 					(data) => this.changeFallback(family, active.provider!, matchesKey(data, "shift+up") ? -1 : 1), true), this.right));
 			}
 			const provider = active?.provider;
-			if (provider && isAccount(provider) && !providerReady(provider)) items.push(hint(panelAction("a", "Accounts", 6,
+			if (provider && (isAccount(provider) || provider === "openai") && !this.ready(provider)) items.push(hint(panelAction("a", "Accounts", 6,
 				(data) => letter(data, "a"), () => this.jumpTo(provider)), this.right));
 		}
 

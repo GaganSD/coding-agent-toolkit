@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { braveApiKey, githubToken } from "../env.ts";
 import type { OffTopicAssessment } from "../classifier/offtopic.ts";
+import { hasChatGptLogin } from "./chatgpt-login.ts";
 import { type ResolvedSettings } from "./config.ts";
 import { applyDomainFilter, type WebFilters } from "./filters.ts";
 import { awaitWithSignal } from "./http.ts";
@@ -67,12 +68,12 @@ export interface RunSearchOptions {
 /**
  * Capability knowledge at the registry level. Parallel is anonymous by default.
  */
-export function providerAvailability(family?: ProviderFamily): Record<ProviderKind, boolean> {
+export function providerAvailability(family?: ProviderFamily, registry?: SearchRequest["modelRegistry"]): Record<ProviderKind, boolean> {
 	const code = family !== "web";
 	return {
 		exa: true,
 		brave: family !== "code" && braveApiKey() !== undefined,
-		openai: family !== "code",
+		openai: family !== "code" && hasChatGptLogin(registry),
 		parallel: true,
 		grep: code,
 		sourcegraph: code,
@@ -99,7 +100,6 @@ function listRunnableProviders(
 	const chain: ProviderKind[] = [];
 	for (const kind of preferred) {
 		if (
-			kind !== "openai" &&
 			availability[kind] === true &&
 			!chain.includes(kind)
 		) {
@@ -132,12 +132,8 @@ function resolveProviderChain(
 		}
 	};
 
-	if (family === "web" && settings.openaiEnabled) {
-		for (const kind of ["openai", ...DEFAULT_CHAIN.web] as const) add(kind);
-		return chain;
-	}
 	for (const kind of [configured.provider, ...configured.fallback]) {
-		if (kind !== "openai") add(kind);
+		add(kind);
 	}
 	if (chain.length === 0) {
 		for (const kind of DEFAULT_CHAIN[family]) {
@@ -163,7 +159,7 @@ export async function runSearch(
 	if (isAborted(req.signal)) throw searchAbortError(req.signal?.reason);
 	const chain = req.library && options.family === "code"
 		? ["context7" as const]
-		: resolveProviderChain(req.settings, options.availability, options.family);
+		: resolveProviderChain(req.settings, options.availability ?? providerAvailability(options.family, req.modelRegistry), options.family);
 	if (chain.length === 0) {
 		throw missingCredentials(req.settings[options.family ?? "web"].provider, describeNoCredentials(options.family));
 	}
@@ -213,7 +209,7 @@ export async function runSearch(
 				req.onRetrieval?.(outcome(kind, result));
 				continue;
 			}
-			if (webSearch && kind !== "openai" && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
+			if (webSearch && options.reviewRelevance && (firstOffTopic || chain.slice(i + 1).some((next) => transports[next]))) {
 				const assessment = await options.reviewRelevance(result);
 				if (assessment.warning) notes.push(assessment.warning);
 				if (assessment.offTopic) {
@@ -373,7 +369,7 @@ export async function runParallelSearch(
 		throw searchAbortError(req.signal?.reason);
 	}
 
-	const availability = options.availability ?? providerAvailability(options.family);
+	const availability = options.availability ?? providerAvailability(options.family, req.modelRegistry);
 	const requested =
 		options.family === undefined
 			? [...DEFAULT_CHAIN.web, ...DEFAULT_CHAIN.code]
