@@ -88,4 +88,6 @@ test("event titles and details stay auditable", () => {
   assert.equal(eventTitle("subagent", { agent: "reviewer", task: "check" }), "reviewer · check");
   assert.equal(formatResult([{ type: "text", text: "hello" }]), "hello");
   assert.match(formatDetail("read", { path: "a.ts" }, "src", false, false), /^ok\na\.ts\nsrc$/);
+  assert.equal(eventTitle("edit", { file: "alias.ts" }), "edit alias.ts");
+  assert.match(formatDetail("write", { file: "alias.ts" }, "done", false, false), /^ok\nalias\.ts\ndone$/);
 });

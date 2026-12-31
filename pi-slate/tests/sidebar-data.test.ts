@@ -74,6 +74,12 @@ test("successful canonical skill reads load instructions; failed or non-skill re
   assert.deepEqual(tracker.snapshot().map(x => [x.name, x.loaded]), [["review", true], ["plan", false]]);
 });
 
+test("successful skill reads through file load instructions", () => {
+  const tracker = new SidebarSkills(); tracker.reset([command("review")]);
+  tracker.readStart("f", "read", { file: "/skills/review/SKILL.md" }, "/repo"); tracker.readEnd("f", false);
+  assert.equal(tracker.snapshot()[0]!.loaded, true);
+});
+
 test("uncatalogued successful instruction reads remain visible, including home-relative paths", () => {
   const tracker = new SidebarSkills(); tracker.reset([]);
   tracker.readStart("manual", "read", { path: "~/manual-skill/SKILL.md" }, "/repo"); tracker.readEnd("manual", false);

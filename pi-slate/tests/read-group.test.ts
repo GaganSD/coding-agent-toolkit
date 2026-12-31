@@ -9,6 +9,7 @@ import {
   ReadGrouper,
   readResultLines,
   replaySessionReads,
+  toolPath,
 } from "../extensions/pi-slate/read-group.ts";
 
 const item = (id: string, path: string, range = ""): { id: string; path: string; range: string } => ({ id, path, range });
@@ -131,4 +132,6 @@ test("format helpers keep ranges and strip control characters", () => {
   assert.equal(formatReadRange(3, undefined), ":3");
   assert.equal(readItemFromArgs("id", { path: "evil\x1b[2J.ts", offset: 1, limit: 2 }).path, "evil\\x1b[2J.ts");
   assert.equal(readItemFromArgs("id", { file_path: "legacy.md" }).path, "legacy.md");
+  assert.equal(readItemFromArgs("id", { file: "custom.md" }).path, "custom.md");
+  assert.equal(toolPath("not-an-object"), undefined);
 });

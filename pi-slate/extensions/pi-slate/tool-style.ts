@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Text, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { sameLines } from "./render-lines.ts";
+import { toolPath } from "./read-group.ts";
 
 type ToolRenderContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
 
@@ -26,7 +27,7 @@ function argumentsText(name: string, args: Record<string, unknown>): string {
   // A heading cannot show more than a screenful; bound work even for megabyte commands.
   const compact = (value: unknown) => typeof value === "string" && value.length > 2048
     ? clean(value.slice(0, 2048)) + "…" : clean(value);
-  const path = args.file_path ?? args.path ?? args.file;
+  const path = toolPath(args);
   switch (name) {
     case "read": return compact(path) + (args.offset != null || args.limit != null
       ? `, offset=${compact(args.offset ?? 1)}${args.limit != null ? `, limit=${compact(args.limit)}` : ""}` : "");
@@ -38,6 +39,11 @@ function argumentsText(name: string, args: Record<string, unknown>): string {
     case "recall": return compact(args.query ?? args.topic ?? args.input);
     default: return "";
   }
+}
+
+function headingSuffix(name: string, args: Record<string, unknown>): string {
+  const text = argumentsText(name, args);
+  return text ? ` (${text})` : "";
 }
 
 /** A shell without backgrounds; applies SDK outputPad on both sides, including narrow terminals. */
@@ -156,14 +162,14 @@ export function installToolStyle(pi: ExtensionAPI): void {
         }
         if (context.expanded) {
           const source = (args as Record<string, unknown>)?.code ?? (args as Record<string, unknown>)?.source;
-          const text = source == null ? `${names[name]} (${argumentsText(name, (args ?? {}) as Record<string, unknown>)})` : String(source);
+          const text = source == null ? `${names[name]}${headingSuffix(name, (args ?? {}) as Record<string, unknown>)}` : String(source);
           return new Padded(new Text(text.split("\n").map(clean).join("\n"), 0, 0), context.outputPad);
         }
         const status = () => context.isError ? "✗" : context.isPartial
           ? context.executionStarted ? ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][Math.floor(Date.now() / 100) % 10]! : "·" : "✓";
         const color = context.isError ? "error" : context.isPartial ? "muted" : "success";
         const heading = theme.fg("toolTitle", theme.bold(names[name]!))
-          + theme.fg("muted", ` (${argumentsText(name, (args ?? {}) as Record<string, unknown>)})`);
+          + theme.fg("muted", headingSuffix(name, (args ?? {}) as Record<string, unknown>));
         const spinning = !context.isError && context.isPartial && context.executionStarted;
         return new Padded(line(() => theme.fg(color, status()) + " " + heading, spinning), context.outputPad);
       },
