@@ -26,7 +26,7 @@ function argumentsText(name: string, args: Record<string, unknown>): string {
   // A heading cannot show more than a screenful; bound work even for megabyte commands.
   const compact = (value: unknown) => typeof value === "string" && value.length > 2048
     ? clean(value.slice(0, 2048)) + "…" : clean(value);
-  const path = args.file_path ?? args.path;
+  const path = args.file_path ?? args.path ?? args.file;
   switch (name) {
     case "read": return compact(path) + (args.offset != null || args.limit != null
       ? `, offset=${compact(args.offset ?? 1)}${args.limit != null ? `, limit=${compact(args.limit)}` : ""}` : "");

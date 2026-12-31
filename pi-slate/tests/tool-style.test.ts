@@ -54,6 +54,7 @@ test("compact headings cover every supported tool without dumping source or muta
   ];
   for (const [name, args, expected] of cases) assert.equal(plain(call(get(name), args)), `✓ ${expected}`);
   assert.equal(plain(call(get("read"), { file_path: "alias" })), "✓ Read (alias)");
+  assert.equal(plain(call(get("edit"), { file: "alias" })), "✓ Edit (alias)");
 });
 
 test("pending, running, error and duration including zero", () => {

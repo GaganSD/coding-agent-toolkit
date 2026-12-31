@@ -1,6 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   getAgentDir,
   VERSION,
@@ -218,14 +217,12 @@ export default function piSlate(pi: ExtensionAPI): void {
   const selected = [...config.surfaces];
   const owns = (surface: typeof selected[number]): boolean => has(selected, surface);
   const diagnostics = new SlateDiagnostics();
-  const requestedClaudeTools = owns("tool-cards") && config.toolStyle !== "default";
-  let claudeTools = false;
+  const claudeTools = owns("tool-cards") && config.toolStyle !== "default";
   if (owns("tool-cards")) {
+    // Renderer hooks nest in registration order; the style must wrap the diffs.
+    if (claudeTools) installToolStyle(pi);
+    else installRead(pi);
     installDiff(pi);
-    if (requestedClaudeTools && typeof pi.registerToolRenderer === "function") {
-      claudeTools = diagnostics.attempt("tool-style", "Slate default cards retained; the optional renderer hook failed.", () => { installToolStyle(pi); return true; }, () => false);
-    }
-    if (!claudeTools) installRead(pi);
   }
   const shortcutWarnings: string[] = [];
   const shortcutKeys = config.shortcuts ? loadShortcutKeys(agentDir) : undefined;
@@ -472,10 +469,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     groupPainter = claudeTools ? new ToolGroups(liveTheme, undefined, decorateThinkingRows, thinkingDecorationKey) : undefined;
     diagnostics.reset();
     thinkingDurations.clear();
-    if (requestedClaudeTools) {
-      if (claudeTools) diagnostics.active("tool-style", "renderer installed");
-      else diagnostics.fallback("tool-style", "Slate default cards retained; the optional renderer hook is unavailable.");
-    }
+    if (claudeTools) diagnostics.active("tool-style", "renderer installed");
     invalidateSession(); sidebarYielded = false;
     const mountedEpoch = sessionEpoch;
     currentContext = ctx;
@@ -508,17 +502,6 @@ export default function piSlate(pi: ExtensionAPI): void {
       ctx.ui.notify(loaded.error, "warning");
     }
     if (ctx.mode !== "tui") return;
-    if (owns("tool-cards")) {
-      // Only check tools Slate registers. Claude mode styles the native read
-      // renderer without owning its registration, so native read is not a loss.
-      diagnostics.attempt("tool-ownership", "Host registrations retained; tool ownership could not be inspected.", () => {
-        const registeredCards = claudeTools ? ["edit", "write"] : ["edit", "write", "read"];
-        const lost = pi.getAllTools().filter((tool) => registeredCards.includes(tool.name)
-          && resolve(tool.sourceInfo.path) !== fileURLToPath(import.meta.url));
-        if (lost.length) diagnostics.fallback("tool-ownership", `Host registrations retained for ${lost.map((tool) => tool.name).join(", ")}; first registration wins.`);
-        else diagnostics.active("tool-ownership", "Slate tools registered");
-      }, () => {});
-    }
     if (owns("editor")) branch.start(ctx.cwd);
     sessionStartedAt = Date.now(); turnStartedAt = undefined; lastTurnMs = null; branchFacts = undefined;
     contextUsage.reset();

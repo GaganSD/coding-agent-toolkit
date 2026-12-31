@@ -4,6 +4,7 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
+import { replaceNativeCards } from "./diff.ts";
 import {
   isHiddenRead,
   readCallText,
@@ -31,10 +32,8 @@ function messageHasText(message: { role?: string; content?: unknown }): boolean 
   return false;
 }
 
-export function createReadTool(grouper: ReadGrouper, cwd = process.cwd()) {
-  const original = createReadToolDefinition(cwd);
-  const read: typeof original = {
-    ...original,
+export function createReadCards(grouper: ReadGrouper): Pick<ReturnType<typeof createReadToolDefinition>, "renderShell" | "renderCall" | "renderResult"> {
+  return {
     renderShell: "self",
     renderCall(args, theme, context) {
       grouper.bind(context.toolCallId, context.invalidate);
@@ -63,13 +62,12 @@ export function createReadTool(grouper: ReadGrouper, cwd = process.cwd()) {
       return text;
     },
   };
-  return read;
 }
 
 export function installRead(pi: ExtensionAPI): void {
   const grouper = new ReadGrouper();
   let currentAssistantId: string | undefined;
-  pi.registerTool(createReadTool(grouper));
+  replaceNativeCards(pi, "read", createReadToolDefinition(process.cwd()), createReadCards(grouper));
 
   const hydrate = (ctx: ExtensionContext): void => {
     currentAssistantId = undefined;

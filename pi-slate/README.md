@@ -81,6 +81,8 @@ Slate groups tool calls in collapsible lists and shows their duration and edit c
 Enable `tool-cards` to show the first 16 lines of a syntax-highlighted diff for `edit` and `write`.\
 Expand the tool card to see the full diff.
 
+If another extension provides `read`, `edit` or `write`, Slate leaves the tool alone and only styles its card.
+
 ![Split YAML edit with word-level emphasis](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-diff-yaml.png)
 
 ![Split Rust edit with syntax highlighting](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-diff-rust.png)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Slate now works with extensions that provide their own `read`, `edit` or `write` tools, instead of stopping Pi at startup.
 - Remove legacy `footer` settings compatibility. `composerMetadata` remains the Composer details setting; old `footer` values are ignored, and saving removes the key.
 
 ## 0.4.5
