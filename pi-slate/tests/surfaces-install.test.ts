@@ -27,7 +27,7 @@ const editorTheme = { borderColor: (text: string) => text } as EditorTheme;
 
 type Handler = (event: ExtensionEvent, ctx: ExtensionContext) => unknown;
 
-async function fixture(t: TestContext, text: string | undefined, mode = "tui", compatible = true, conflict = false, configure?: (pi: ExtensionAPI, ui: ExtensionContext["ui"], agentDir: string) => void | Promise<void>) {
+async function fixture(t: TestContext, text: string | undefined, mode = "tui", compatible = true, configure?: (pi: ExtensionAPI, ui: ExtensionContext["ui"], agentDir: string) => void | Promise<void>) {
   const cwd = await mkdtemp(join(tmpdir(), "slate-surfaces-"));
   const previous = { dir: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE };
   process.env.PI_CODING_AGENT_DIR = cwd;
@@ -61,12 +61,13 @@ async function fixture(t: TestContext, text: string | undefined, mode = "tui", c
     },
     registerTool(tool: ToolDefinition) { tools.push(tool); },
     registerToolRenderer() { calls.push("tool-renderer"); },
+    getActiveTools: () => [], setActiveTools() {},
     getCommands: () => extraCommands,
     getAllTools: () => [
-      ...tools.map((tool) => ({ ...tool, sourceInfo: { path: conflict ? "/foreign/cards.ts" : new URL("../extensions/pi-slate/index.ts", import.meta.url).pathname } })),
+      ...tools.map((tool) => ({ ...tool, sourceInfo: { path: new URL("../extensions/pi-slate/index.ts", import.meta.url).pathname } })),
       { name: "mcp__docs__search", description: "test MCP tool", parameters: {}, sourceInfo: { path: "/host/mcp.ts" }, namespace: { name: "mcp__docs", aliases: ["docs"] } },
-      // Claude mode deliberately keeps the host's read registration.
-      ...tools.some((tool) => tool.name === "read") ? [] : [{ name: "read", sourceInfo: { path: "/host/read.ts" } }],
+      ...["read", "edit", "write"].filter((name) => !tools.some((tool) => tool.name === name))
+        .map((name) => ({ name, sourceInfo: { path: `builtin:${name}`, source: "builtin" } })),
     ],
     exec: async () => { calls.push("branch-git"); return { code: 0, stdout: "test-branch\n", stderr: "", killed: false }; },
     events: {
@@ -161,7 +162,7 @@ for (const surfaces of [[], ["editor"], [...FRESH_SURFACES], [...SURFACES], ["he
     assert.equal(f.calls.includes("widget"), has(surfaces, "sidebar") || has(surfaces, "transcript") || has(surfaces, "tool-cards"));
     assert.equal(f.calls.includes("navigation-subscribe"), has(surfaces, "editor"));
     assert.equal(f.calls.includes("branch-git"), has(surfaces, "editor"));
-    assert.deepEqual(f.tools.map((tool) => tool.name).sort(), has(surfaces, "tool-cards") ? ["edit", "write"] : []);
+    assert.deepEqual(f.tools.map((tool) => tool.name).sort(), has(surfaces, "tool-cards") ? ["write"] : []);
     assert.equal(f.commands.has("exit"), true);
     assert.equal(f.commands.has("prompts"), has(surfaces, "editor"));
     assert.equal(f.commands.has("skills"), has(surfaces, "editor"));
@@ -288,9 +289,8 @@ test("the branch poll retries a changed label after both schedulers fail", async
 
 test("Claude tool style is the default for tool-cards and skips legacy read grouping", async (t) => {
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"] }));
-  assert.deepEqual(f.tools.map((tool) => tool.name).sort(), ["edit", "write"]);
+  assert.deepEqual(f.tools.map((tool) => tool.name), ["write"]);
   assert.ok(f.calls.includes("tool-renderer"));
-  assert.ok(!f.notices.some((notice) => notice.includes("tool-cards unavailable")), "native read registration is not a conflict");
   assert.ok(f.calls.includes("widget"), "grouping acquires only a zero-row TUI handle, not the composer");
   assert.ok(!f.calls.includes("editor"));
   await settingsInput(t, f, "focused", shortcutEnter, "\x1b[B", shortcutEnter);
@@ -299,69 +299,14 @@ test("Claude tool style is the default for tool-cards and skips legacy read grou
 
 test('toolStyle "default" restores Slate cards and legacy read grouping', async (t) => {
   const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"], toolStyle: "default" }));
-  assert.deepEqual(f.tools.map((tool) => tool.name).sort(), ["edit", "read", "write"]);
-  assert.ok(!f.calls.includes("tool-renderer"));
+  assert.deepEqual(f.tools.map((tool) => tool.name), ["write"]);
   await settingsInput(t, f, "focused", shortcutEnter, "\x1b[B", shortcutEnter);
   assert.equal(JSON.parse(await readFile(f.path, "utf8")).toolStyle, "default");
 });
 
-test("lost optional styling registrations are diagnostic-only and never blame native read", async (t) => {
-  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"] }), "tui", true, true);
-  assert.deepEqual(f.notifications, []);
-  await diagnosticsReport(f);
-  const report = f.inspected.join("\n");
-  assert.match(report, /Host registrations retained for edit, write/);
-  assert.doesNotMatch(report, /retained for.*read/);
-});
-
-const compatibleConfig = { version: 1, surfaces: ["tool-cards"], toolCardMode: "compatible" };
-
-async function cardDiagnostics(f: Awaited<ReturnType<typeof fixture>>) {
-  await diagnosticsReport(f);
-  return f.inspected.join("\n");
-}
-
-test("compatible tool cards register no tools and ignore toolStyle", async (t) => {
-  const f = await fixture(t, JSON.stringify({ ...compatibleConfig, toolStyle: "default" }), "tui", true, true);
-  assert.deepEqual(f.tools, []);
-  assert.ok(f.calls.includes("tool-renderer"));
-  const report = await cardDiagnostics(f);
-  assert.match(report, /renderer installed/);
-  assert.match(report, /compatible mode: no tools registered/);
-  assert.doesNotMatch(report, /Host registrations retained/);
-});
-
-for (const [name, hook, reason] of [
-  ["missing", undefined, /optional renderer hook is unavailable/],
-  ["failing", () => { throw new Error("boom"); }, /optional renderer hook failed/],
-] as const) {
-  test(`compatible tool cards with a ${name} renderer hook register nothing and say why`, async (t) => {
-    const f = await fixture(t, JSON.stringify(compatibleConfig), "tui", true, false, (pi) => {
-      Object.assign(pi, { registerToolRenderer: hook });
-    });
-    assert.deepEqual(f.tools, []);
-    const report = (await cardDiagnostics(f)).replace(/[│\s]+/g, " ");
-    assert.match(report, /no tools registered/);
-    assert.match(report, reason);
-  });
-}
-
-test("tool card mode is fixed at startup and saved from settings with a reload prompt", async (t) => {
-  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["tool-cards"] }));
-  const confirm = t.mock.method(f.ctx.ui, "confirm", async () => false);
-  await settingsInput(t, f, "toolCardMode", shortcutEnter, "\x1b[B", shortcutEnter);
-  assert.equal(JSON.parse(await readFile(f.path, "utf8")).toolCardMode, "compatible");
-  assert.equal(confirm.mock.callCount(), 1);
-  await f.emit("session_start");
-  assert.deepEqual(f.tools.map((tool) => tool.name).sort(), ["edit", "write"]);
-  assert.doesNotMatch(await cardDiagnostics(f), /compatible mode/);
-  await settingsInput(t, f, "toolCardMode", shortcutEnter, "\x1b[A", shortcutEnter);
-  assert.equal("toolCardMode" in JSON.parse(await readFile(f.path, "utf8")), false);
-});
-
 test("the chat painter sets the hidden thinking label once per UI and restores it on shutdown", async (t) => {
   const labels: Array<string | undefined> = [];
-  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["transcript"] }), "tui", true, false, (_pi, ui) => {
+  const f = await fixture(t, JSON.stringify({ version: 1, surfaces: ["transcript"] }), "tui", true, (_pi, ui) => {
     ui.setHiddenThinkingLabel = (label) => { labels.push(label); };
   });
   const message = { role: "assistant", content: [] };
@@ -461,7 +406,7 @@ test("Theme previews and saves the effort border without disturbing the draft", 
 test("GitHub callouts register one assistant markdown transformer", async t => {
   const registered: Array<{ transformer: (markdown: string, context: { messageType: string; isStreaming: boolean; availableWidth: number }) => string; options?: { messageTypes?: readonly string[] } }> = [];
   const calloutTheme = { ...theme, fg: (color: string, text: string) => `<${color}>${text}</${color}>` } as unknown as Theme;
-  await fixture(t, JSON.stringify({ surfaces: [] }), "tui", true, false, (pi, ui) => {
+  await fixture(t, JSON.stringify({ surfaces: [] }), "tui", true, (pi, ui) => {
     Reflect.set(pi, "registerMarkdownTransformer", (transformer: typeof registered[number]["transformer"], options?: typeof registered[number]["options"]) => registered.push({ transformer, options }));
     Reflect.set(ui, "theme", calloutTheme);
   });
@@ -498,7 +443,7 @@ for (const mode of ["print", "rpc", "json"]) {
     await f.emit("agent_start");
     await f.emit("message_update", { message: { role: "assistant", content: [] } });
     assert.equal(await f.emit("input", { text: f.imagePath }), undefined);
-    assert.deepEqual(f.calls, ["tool-renderer"], "only the inert renderer hook is registered outside the TUI");
+    assert.deepEqual([...new Set(f.calls)], ["tool-renderer"], "only inert renderer hooks are registered outside the TUI");
     assert.equal(f.chat.children.length, 105);
   });
 }
@@ -517,13 +462,6 @@ test("unsupported optional UI capabilities are quiet, preserve settings and expl
 test("hidden sidebar stays quiet on an incompatible host", async (t) => {
   const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: true }), "tui", false);
   assert.equal(f.notices.some((notice) => /sidebar unavailable/.test(notice)), false);
-});
-
-test("tool ownership diagnostics preserve first-registration wins without repair or startup alarms", async (t) => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["tool-cards"] }), "tui", true, true);
-  assert.deepEqual(f.notifications, []);
-  await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /first registration wins/);
 });
 
 test("real host below-editor widget renderer adds no rows for the TUI handle", () => {
@@ -655,7 +593,7 @@ test("all bound actions register; density and footer keys toggle immediately", a
 
 test("registration skips reserved aliases, Pi remaps, viewport and Slate editor keys", async t => {
   const shortcuts = { sidebar: "ctrl+[", prompts: "ctrl+m", theme: "ctrl+shift+p", pid: "f8", "effort-border": "ctrl+home", density: "ctrl+b", footer: "f2" };
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, async (_pi, _ui, dir) => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ cycleModelBackward: "shift+ctrl+p", "app.thinking.toggle": ["f8"] }));
   });
   assert.deepEqual(f.shortcuts, ["f2"]);
@@ -667,7 +605,7 @@ test("registration skips reserved aliases, Pi remaps, viewport and Slate editor 
 
 test("load-time registration skips editing keys, unsupported chords, global keys and Kitty symbol aliases", async t => {
   const shortcuts = { sidebar: "left", prompts: "ctrl++", theme: "ctrl+escape", pid: "shift+f2", "effort-border": "ctrl+shift+d", footer: "f2" };
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, async (_pi, _ui, dir) => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ "app.interrupt": "ctrl+shift+=" }));
   });
   const expected = /^1\.[0-4]\./.test(VERSION) ? ["f2"] : ["shift+f2", "f2"];
@@ -695,15 +633,15 @@ test("registration blocks remapped image-token editor actions only when Slate ow
     }));
   };
   const shortcuts = { pid: "f8", footer: "f7", density: "f6", theme: "f5" };
-  const owned = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, false, configure);
+  const owned = await fixture(t, JSON.stringify({ surfaces: ["editor"], shortcuts }), "tui", true, configure);
   assert.deepEqual(owned.shortcuts, []);
   assert.equal(owned.notices.filter(notice => notice.endsWith("Used by Slate's editor")).length, 4);
-  const native = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], shortcuts }), "tui", true, false, configure);
+  const native = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], shortcuts }), "tui", true, configure);
   assert.deepEqual([...native.shortcuts].sort(), Object.values(shortcuts).sort());
 });
 
 test("registration rejects the same xterm shifted-symbol alias as the recorder", async t => {
-  const f = await fixture(t, JSON.stringify({ shortcuts: { pid: "ctrl+?" } }), "tui", true, false, async (_pi, _ui, dir) => {
+  const f = await fixture(t, JSON.stringify({ shortcuts: { pid: "ctrl+?" } }), "tui", true, async (_pi, _ui, dir) => {
     await writeFile(join(dir, "keybindings.json"), JSON.stringify({ "app.interrupt": "ctrl+shift+?" }));
   });
   assert.deepEqual(f.shortcuts, []);
@@ -1388,7 +1326,7 @@ test("SPEED follows persistence, not token deltas or an unrelated model selectio
 test("live MCP activity drives the sidebar spinner and warning, then stops its timer", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   t.after(() => t.mock.timers.reset());
-  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }), "tui", true, false, async (_pi, _ui, agentDir) => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["sidebar"], focused: false }), "tui", true, async (_pi, _ui, agentDir) => {
     await writeFile(join(agentDir, "mcp.json"), '{"mcpServers":{"docs":{"command":"docs"}}}');
   });
   const sidebar = railOf(f);
@@ -1648,16 +1586,6 @@ for (const state of ["live", "invalidated", "replaced"] as const) {
 }
 
 
-test("a missing optional renderer hook uses default cards without startup alarms", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["tool-cards"] }), "tui", true, false, pi => {
-    Reflect.set(pi, "registerToolRenderer", undefined);
-  });
-  assert.deepEqual(f.notifications, []);
-  assert.deepEqual(f.tools.map(tool => tool.name).sort(), ["edit", "read", "write"]);
-  await diagnosticsReport(f);
-  assert.match(f.inspected.join("\n"), /tool-style\s+○\s+fallback in use/);
-});
-
 test("a throwing sidebar adapter cannot prevent the editor, header or transcript from installing", async t => {
   t.mock.method(Sidebar.prototype, "attach", () => { throw new Error("SECRET private adapter error"); });
   const f = await fixture(t, JSON.stringify({ surfaces: ["header", "editor", "sidebar", "transcript"], focused: false }));
@@ -1671,7 +1599,7 @@ test("a throwing sidebar adapter cannot prevent the editor, header or transcript
 });
 
 test("a failing optional widget mount preserves the native root and unrelated editor/header surfaces", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["header", "editor", "sidebar"] }), "tui", true, false, (_pi, ui) => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["header", "editor", "sidebar"] }), "tui", true, (_pi, ui) => {
     ui.setWidget = () => { throw new Error("SECRET widget implementation"); };
   });
   assert(f.calls.includes("editor")); assert(f.calls.includes("header"));
@@ -1683,7 +1611,7 @@ test("a failing optional widget mount preserves the native root and unrelated ed
 });
 
 test("a throwing host catalog does not interrupt setup or leak exception details", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"] }), "tui", true, false, pi => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"] }), "tui", true, pi => {
     pi.getCommands = () => { throw new Error("SECRET command catalog"); };
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);
@@ -1755,7 +1683,7 @@ test("a production grouping fault keeps windowing mounted and diagnostics recove
 });
 
 test("a changed optional command-catalog shape cannot abort unrelated surface setup", async t => {
-  const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"] }), "tui", true, false, pi => {
+  const f = await fixture(t, JSON.stringify({ surfaces: ["editor", "sidebar"] }), "tui", true, pi => {
     Reflect.set(pi, "getCommands", () => ({ commands: [] }));
   });
   assert(f.composer); assert.deepEqual(f.notifications, []);

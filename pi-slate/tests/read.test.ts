@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import {
-  createReadToolDefinition,
   type ExtensionAPI,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
-import { createReadTool, installRead } from "../extensions/pi-slate/read.ts";
+import { createReadCards, installRead } from "../extensions/pi-slate/read.ts";
 import { ReadGrouper } from "../extensions/pi-slate/read-group.ts";
 
 const themeMethods: Pick<Theme, "fg" | "bold"> = { fg: (_color, text) => text, bold: (text) => text };
@@ -23,21 +22,9 @@ function renderContext(id: string, args: { path: string; offset?: number; limit?
   };
 }
 
-test("createReadTool keeps the native schema and execute path", () => {
-  const grouper = new ReadGrouper();
-  const tool = createReadTool(grouper, process.cwd());
-  const native = createReadToolDefinition(process.cwd());
-  for (const key of ["name", "label", "description", "promptSnippet", "promptGuidelines", "constrainedSampling", "executionMode"] as const) {
-    assert.deepEqual(tool[key], native[key], key);
-  }
-  assert.equal(tool.parameters, native.parameters);
-  assert.equal(tool.prepareArguments, native.prepareArguments);
-  assert.equal(tool.renderShell, "self");
-});
-
 test("a lone read renders the path; a follower renders nothing", () => {
   const grouper = new ReadGrouper();
-  const tool = createReadTool(grouper);
+  const tool = createReadCards(grouper);
   grouper.seeRead({ id: "a", path: "x.md", range: "" });
   grouper.seeRead({ id: "b", path: "y.ts", range: ":1-8" });
   const lead = tool.renderCall!({ path: "x.md" }, theme, renderContext("a", { path: "x.md" }));
@@ -55,7 +42,7 @@ test("a lone read renders the path; a follower renders nothing", () => {
 
 test("a single read still shows the file name", () => {
   const grouper = new ReadGrouper();
-  const tool = createReadTool(grouper);
+  const tool = createReadCards(grouper);
   grouper.seeRead({ id: "a", path: "only.md", range: ":3-9" });
   const call = tool.renderCall!({ path: "only.md", offset: 3, limit: 7 }, theme, renderContext("a", { path: "only.md", offset: 3, limit: 7 }));
   assert.equal(plain(call), "read only.md:3-9");
@@ -63,7 +50,7 @@ test("a single read still shows the file name", () => {
 
 test("joining a later read refreshes the lead through invalidate", () => {
   const grouper = new ReadGrouper();
-  const tool = createReadTool(grouper);
+  const tool = createReadCards(grouper);
   let invalidations = 0;
   grouper.seeRead({ id: "a", path: "a.ts", range: "" });
   const first = tool.renderCall!({ path: "a.ts" }, theme, renderContext("a", { path: "a.ts" }, () => { invalidations += 1; }));
@@ -76,7 +63,7 @@ test("joining a later read refreshes the lead through invalidate", () => {
 
 test("failed lead and follower reads show their own path and error", () => {
   const grouper = new ReadGrouper();
-  const tool = createReadTool(grouper);
+  const tool = createReadCards(grouper);
   grouper.seeRead({ id: "a", path: "a.ts", range: "" });
   grouper.seeRead({ id: "b", path: "b.ts", range: "" });
   for (const id of ["a", "b"]) {
@@ -94,14 +81,14 @@ test("failed lead and follower reads show their own path and error", () => {
   }
 });
 
-test("installRead registers read and hydrates on session events", () => {
-  const names: string[] = [];
+test("installRead styles read without registering it and hydrates on session events", () => {
+  let renderers = 0;
   const hooks: string[] = [];
-  const api: Pick<ExtensionAPI, "registerTool" | "on"> = {
-    registerTool(tool) { names.push(tool.name); },
+  const api: Pick<ExtensionAPI, "registerToolRenderer" | "on"> = {
+    registerToolRenderer() { renderers++; },
     on(event) { hooks.push(event); return () => {}; },
   };
   installRead(api as ExtensionAPI);
-  assert.deepEqual(names, ["read"]);
+  assert.equal(renderers, 1);
   assert.deepEqual(hooks, ["session_start", "session_tree", "session_shutdown", "message_start", "message_update", "message_end", "tool_call"]);
 });

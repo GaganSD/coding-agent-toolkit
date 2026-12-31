@@ -22,8 +22,7 @@ test("default style loads locally and host preserves expansion, padding, mouse a
   assert.deepEqual(loaded.errors, []);
   const extension = loaded.extensions[0]!;
   t.after(async () => { for (const handler of extension.handlers.get("session_shutdown") ?? []) await handler({ type: "session_shutdown" }, { mode: "print" }); });
-  assert.deepEqual([...extension.tools.keys()].sort(), ["edit", "write"]);
-  assert.equal(extension.toolRenderers?.length, 1);
+  assert.deepEqual([...extension.tools.keys()], [], "nothing is registered while loading");
   const resolver = extension.toolRenderers![0]!;
   const native = createReadToolDefinition(dir);
   const original = { renderCall: native.renderCall, renderResult: native.renderResult } as ToolRenderers;

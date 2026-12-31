@@ -3,7 +3,7 @@ import { mkdir, open, writeFile } from "node:fs/promises";
 import { createTwoFilesPatch } from "diff";
 import {
   createEditToolDefinition, createWriteToolDefinition,
-  type ExtensionAPI, type ToolDefinition,
+  type ExtensionAPI, type ToolDefinition, type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { DIFF_MAX_BYTES, diffAppearance, diffText, readDiffConfig, type DiffConfig } from "./diff-config.ts";
@@ -57,10 +57,8 @@ export function writeDiff(before: string | undefined, after: string): WriteDiffD
 }
 
 export function createDiffTools(config: DiffConfig, highlighter: DiffHighlighter) {
-  const originalEdit = createEditToolDefinition(process.cwd());
   const originalWrite = createWriteToolDefinition(process.cwd());
-  const edit: typeof originalEdit = {
-    ...originalEdit,
+  const edit: Pick<ReturnType<typeof createEditToolDefinition>, "renderShell" | "renderCall" | "renderResult"> = {
     renderShell: "default",
     renderCall(args, theme) {
       return new Text(theme.fg("toolTitle", theme.bold("edit ")) + theme.fg("accent", diffText(args?.path ?? "")), 0, 0);
@@ -117,11 +115,31 @@ export function createDiffTools(config: DiffConfig, highlighter: DiffHighlighter
   return { edit, write };
 }
 
+type Cards = { renderCall?: unknown; renderResult?: unknown };
+
+/** Draw a tool Slate's way only where Pi's own cards would show; renderers from other extensions win. */
+export function replaceNativeCards(pi: ExtensionAPI, name: string, native: Cards, slate: Cards, enabled = () => true): void {
+  pi.registerToolRenderer((tool, next) => {
+    const base = next();
+    return tool === name && base?.renderCall === native.renderCall && base?.renderResult === native.renderResult && enabled() ? slate as ToolRenderers : base;
+  });
+}
+
 export function installDiff(pi: ExtensionAPI): void {
   const config = readDiffConfig();
   const highlighter = new DiffHighlighter();
   const tools = createDiffTools(config, highlighter);
-  pi.registerTool(tools.edit);
-  pi.registerTool(tools.write);
+  const piOwnsWrite = () => pi.getAllTools().some((tool) => tool.name === "write" && tool.sourceInfo.source === "builtin");
+  replaceNativeCards(pi, "edit", createEditToolDefinition(process.cwd()), tools.edit);
+  // /reload redraws the chat before session_start registers write.
+  replaceNativeCards(pi, "write", createWriteToolDefinition(process.cwd()), tools.write, piOwnsWrite);
+  // Only write needs registering, to capture the old content. Pi exits if two extensions
+  // register the same tool while loading, so wait until its owner is known.
+  pi.on("session_start", () => {
+    if (!piOwnsWrite()) return;
+    const active = pi.getActiveTools();
+    pi.registerTool(tools.write);
+    pi.setActiveTools(active); // Registering can switch tools back on.
+  });
   pi.on("session_shutdown", () => highlighter.dispose());
 }

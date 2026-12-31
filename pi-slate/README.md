@@ -81,6 +81,8 @@ Slate groups tool calls in collapsible lists and shows their duration and edit c
 Enable `tool-cards` to show the first 16 lines of a syntax-highlighted diff for `edit` and `write`.\
 Expand the tool card to see the full diff.
 
+If another extension provides `read`, `edit` or `write`, Slate leaves the tool alone and only styles its card.
+
 ![Split YAML edit with word-level emphasis](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-diff-yaml.png)
 
 ![Split Rust edit with syntax highlighting](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/1e84be304270c8d859e04e7005dc3cf674fbd574/pi-slate/assets/slate-diff-rust.png)
@@ -118,26 +120,6 @@ Under Layout, **Sidebar token details** is hidden by default. Turn it on to show
 
 ![Slate settings panel with a live theme preview](https://raw.githubusercontent.com/GaganSD/coding-agent-toolkit/main/pi-slate/assets/slate-settings.png)
 
-### Compatible tool cards
-
-By default, `tool-cards` registers Slate's own `edit` and `write` tools (and `read` with `"toolStyle": "default"`). That conflicts with extensions that provide these tools, such as [pi-better-edit](https://github.com/Rianico/pi-better-edit). To keep their tools, set this in `~/.pi/agent/pi-slate.json`, or choose `/slate` → Surfaces → Tool card mode → Compatible, then `/reload`:
-
-```json
-{ "surfaces": ["tool-cards"], "toolCardMode": "compatible" }
-```
-
-Add `"tool-cards"` to your existing `surfaces` rather than replacing them.
-
-In compatible mode Slate registers no `read`, `edit` or `write` tool. It only restyles how calls are drawn, using Pi's tool renderer hook, so tool schemas and execution stay with their owner, in either load order. `toolStyle` is ignored. If Pi lacks the hook, or it fails, cards stay unstyled and `/slate` → Help → Diagnostics says why.
-
-Limits:
-
-- **Collapsed live previews:** collapsed cards do not call the original call renderer, so a preview that a tool draws while the call is pending (such as pi-better-edit's) appears only when the card is expanded.
-- **Write diffs:** Slate's `write` diff comes from its own tool. Without it, a `write` card shows only the tool's result line; expand it to see the tool's own view.
-- **Edit diffs:** the tool's renderer decides what a diff looks like. If it returns nothing for a collapsed card, Slate shows `+N -M`.
-- **pi-better-edit:** headings read its `file` argument. Other Slate features that look for `path`, such as marking a skill as loaded in the sidebar when it is read, do not see `file`.
-- **Other renderer extensions:** Pi chains tool renderer hooks in extension load order, so another one can override Slate's styling.
-
 ## Independent Surfaces
 
 Slate can own one surface and leave the rest untouched. The closed set is `header`, `footer`, `editor`, `sidebar`, `tool-cards`, `transcript`.
@@ -150,7 +132,7 @@ Changes are saved and require `/reload`; appearance settings stay live. A fresh 
 | `footer` | Zero-row footer (hides Pi's native footer) |
 | `editor` | Composer, keys, paste/images, working/thinking status |
 | `sidebar` | Session dashboard, resources and images |
-| `tool-cards` | Highlighted edit/write cards and grouped reads ([compatible mode](#compatible-tool-cards) keeps other tools) |
+| `tool-cards` | Highlighted edit/write cards and grouped reads |
 | `transcript` | Visible-message window |
 
 ## Diagnostics

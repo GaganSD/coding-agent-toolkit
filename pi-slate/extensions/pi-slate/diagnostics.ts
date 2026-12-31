@@ -1,7 +1,7 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 export type SlateFeature =
-  | "tool-style" | "tool-ownership" | "tool-groups" | "sidebar" | "sidebar-view" | "transcript"
+  | "tool-style" | "tool-groups" | "sidebar" | "sidebar-view" | "transcript"
   | "surface-host" | "session-notices" | "command-catalog" | "mcp-catalog" | "resource-refresh" | "dashboard" | "paste-preview" | "configuration" | "theme-fallback";
 export type SlateDiagnostic = { feature: SlateFeature; state: "active" | "fallback"; detail: string };
 

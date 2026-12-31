@@ -2,10 +2,7 @@
 
 ## Unreleased
 
-- Add opt-in `"toolCardMode": "compatible"` (`/slate` → Surfaces → Tool card mode): style tool cards without registering `read`, `edit` or `write`, for use with extensions such as pi-better-edit.
-- Show the `file` argument in `read`, `edit` and `write` card headings.
-- Fix a styled `edit` card going blank when the tool's renderer returns an empty collapsed result.
-- Preserve thinking duration labels and mouse row ownership in the native grouping fallback on Pi 1.12.
+- Slate now works with extensions that provide their own `read`, `edit` or `write` tools, instead of stopping Pi at startup.
 - Remove legacy `footer` settings compatibility. `composerMetadata` remains the Composer details setting; old `footer` values are ignored, and saving removes the key.
 
 ## 0.4.5

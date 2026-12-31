@@ -7,13 +7,13 @@ import { stripVTControlCharacters } from "node:util";
 import { applyPatch } from "diff";
 import {
   createEditToolDefinition, createWriteToolDefinition, withFileMutationQueue,
-  type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type Theme,
+  type ExtensionContext, type ExtensionToolContext, type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { ansiColor, DIFF_MAX_BYTES, readDiffConfig } from "../extensions/pi-slate/diff-config.ts";
 import { DiffHighlighter } from "../extensions/pi-slate/diff-highlight.ts";
 import { DiffView } from "../extensions/pi-slate/diff-renderer.ts";
-import { createDiffTools, installDiff } from "../extensions/pi-slate/diff.ts";
+import { createDiffTools } from "../extensions/pi-slate/diff.ts";
 
 const config = readDiffConfig({});
 const bounded = { timeout: 10_000 };
@@ -58,10 +58,11 @@ async function fixture(t: test.TestContext) {
   assert.notEqual(cwd, process.cwd());
   const highlighter = new DiffHighlighter();
   t.after(() => highlighter.dispose());
+  const native = { edit: createEditToolDefinition(process.cwd()), write: createWriteToolDefinition(process.cwd()) };
+  const { edit, write } = createDiffTools(config, highlighter);
   return {
-    cwd, nativeCwd, ctx: context(cwd), nativeCtx: context(nativeCwd),
-    tools: createDiffTools(config, highlighter),
-    native: { edit: createEditToolDefinition(process.cwd()), write: createWriteToolDefinition(process.cwd()) },
+    cwd, nativeCwd, ctx: context(cwd), nativeCtx: context(nativeCwd), native,
+    tools: { edit: { ...native.edit, ...edit }, write }, // Pi runs its own edit; Slate only draws it.
   };
 }
 
@@ -71,18 +72,13 @@ function gate() {
   return { promise, release };
 }
 
-test("diff definitions preserve native schemas, model prompts, and argument preparation", bounded, async (t) => {
-  const { tools, native } = await fixture(t);
-  for (const name of ["edit", "write"] as const) {
-    for (const key of ["name", "label", "description", "promptSnippet", "promptGuidelines", "constrainedSampling", "executionMode"] as const) {
-      assert.deepEqual(tools[name][key], native[name][key], `${name}.${key}`);
-    }
-    assert.equal(tools[name].parameters, native[name].parameters);
-    assert.equal(tools[name].prepareArguments, native[name].prepareArguments);
-    assert.equal(tools[name].renderShell, "default");
-    assert.notEqual(tools[name].renderCall, native[name].renderCall);
-    assert.notEqual(tools[name].renderResult, native[name].renderResult);
+test("the write definition preserves its native schema, model prompts, and argument preparation", bounded, async (t) => {
+  const { tools: { write }, native } = await fixture(t);
+  for (const key of ["name", "label", "description", "promptSnippet", "promptGuidelines", "constrainedSampling", "executionMode"] as const) {
+    assert.deepEqual(write[key], native.write[key], key);
   }
+  assert.equal(write.parameters, native.write.parameters);
+  assert.equal(write.prepareArguments, native.write.prepareArguments);
 });
 
 test("TUI write executes creation, overwrite, content deletion, empty files, and CRLF/BOM writes", bounded, async (t) => {
@@ -431,16 +427,4 @@ test("renderers prioritize partial and error paths over successful patch details
   const partialEdit = f.tools.edit.renderResult!(edit, { ...options, isPartial: true }, theme, { ...ctx, isPartial: true });
   assert.equal(plain(partialWrite), "Writing…");
   assert.equal(plain(partialEdit), "Editing…");
-});
-
-test("installDiff always registers edit and write", () => {
-  const names: string[] = [];
-  let hooks = 0;
-  const api: Pick<ExtensionAPI, "registerTool" | "on"> = {
-    registerTool(tool) { names.push(tool.name); },
-    on() { hooks++; return () => {}; },
-  };
-  installDiff(api as ExtensionAPI);
-  assert.deepEqual(names.sort(), ["edit", "write"]);
-  assert.equal(hooks, 1);
 });

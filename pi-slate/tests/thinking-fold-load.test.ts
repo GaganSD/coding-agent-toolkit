@@ -124,6 +124,7 @@ async function transcriptFixture(t: TestContext) {
   const entry = join(dirname(fileURLToPath(import.meta.url)), "../extensions/pi-slate/index.ts");
   const loaded = await discoverAndLoadExtensions([entry], cwd, agent);
   assert.deepEqual(loaded.errors, []);
+  loaded.runtime.getAllTools = () => [];
   const extension = loaded.extensions[0]!;
   const context = (ui: object) => ({ cwd, mode: "tui", ui, isIdle: () => true }) as unknown as ExtensionContext;
   const emit = async (type: ExtensionEvent["type"], ctx: ExtensionContext, extra: Record<string, unknown> = {}) => {

@@ -1,6 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   getAgentDir,
   VERSION,
@@ -105,8 +104,6 @@ type SlateConfig = SurfaceConfig & {
   logo?: LogoStyle;
   progress?: ProgressStyle;
   toolStyle?: "default" | "claudecode";
-  /** "compatible" styles tool cards without registering read/edit/write. Read once at startup. */
-  toolCardMode?: "compatible";
   effortBorderColor?: boolean;
   shortcuts?: SlateShortcuts;
   sidebarSections: SidebarFolds;
@@ -175,7 +172,6 @@ function parseConfig(text: string | undefined): { config: SlateConfig; raw: Reco
       effortBorderColor: value.effortBorderColor === true,
       ...(value.logo === "minimal" || value.logo === "original" ? { logo: value.logo } : {}),
       ...(value.toolStyle === "default" ? { toolStyle: "default" as const } : {}),
-      ...(value.toolCardMode === "compatible" ? { toolCardMode: "compatible" as const } : {}),
       ...(isProgressStyle(value.progress) ? { progress: value.progress } : {}),
       ...(shortcuts === undefined ? {} : { shortcuts }),
       sidebarSections: parseSidebarFolds(value.sidebarSections),
@@ -221,19 +217,12 @@ export default function piSlate(pi: ExtensionAPI): void {
   const selected = [...config.surfaces];
   const owns = (surface: typeof selected[number]): boolean => has(selected, surface);
   const diagnostics = new SlateDiagnostics();
-  // Also fixed until /reload. Compatible mode never registers tools, whatever toolStyle says.
-  const compatibleCards = owns("tool-cards") && config.toolCardMode === "compatible";
-  const requestedClaudeTools = owns("tool-cards") && (compatibleCards || config.toolStyle !== "default");
-  const retained = compatibleCards ? "Unstyled cards retained and no tools registered" : "Slate default cards retained";
-  let claudeTools = false;
-  let rendererFailed = false;
+  const claudeTools = owns("tool-cards") && config.toolStyle !== "default";
   if (owns("tool-cards")) {
-    if (!compatibleCards) installDiff(pi);
-    if (requestedClaudeTools && typeof pi.registerToolRenderer === "function") {
-      claudeTools = diagnostics.attempt("tool-style", `${retained}; the optional renderer hook failed.`, () => { installToolStyle(pi); return true; }, () => false);
-      rendererFailed = !claudeTools;
-    }
-    if (!claudeTools && !compatibleCards) installRead(pi);
+    // Renderer hooks nest in registration order; the style must wrap the diffs.
+    if (claudeTools) installToolStyle(pi);
+    else installRead(pi);
+    installDiff(pi);
   }
   const shortcutWarnings: string[] = [];
   const shortcutKeys = config.shortcuts ? loadShortcutKeys(agentDir) : undefined;
@@ -480,10 +469,7 @@ export default function piSlate(pi: ExtensionAPI): void {
     groupPainter = claudeTools ? new ToolGroups(liveTheme, undefined, decorateThinkingRows, thinkingDecorationKey) : undefined;
     diagnostics.reset();
     thinkingDurations.clear();
-    if (requestedClaudeTools) {
-      if (claudeTools) diagnostics.active("tool-style", "renderer installed");
-      else diagnostics.fallback("tool-style", `${retained}; the optional renderer hook ${rendererFailed ? "failed" : "is unavailable"}.`);
-    }
+    if (claudeTools) diagnostics.active("tool-style", "renderer installed");
     invalidateSession(); sidebarYielded = false;
     const mountedEpoch = sessionEpoch;
     currentContext = ctx;
@@ -516,19 +502,6 @@ export default function piSlate(pi: ExtensionAPI): void {
       ctx.ui.notify(loaded.error, "warning");
     }
     if (ctx.mode !== "tui") return;
-    if (compatibleCards) {
-      diagnostics.active("tool-ownership", "compatible mode: no tools registered by Slate");
-    } else if (owns("tool-cards")) {
-      // Only check tools Slate registers. Claude mode styles the native read
-      // renderer without owning its registration, so native read is not a loss.
-      diagnostics.attempt("tool-ownership", "Host registrations retained; tool ownership could not be inspected.", () => {
-        const registeredCards = claudeTools ? ["edit", "write"] : ["edit", "write", "read"];
-        const lost = pi.getAllTools().filter((tool) => registeredCards.includes(tool.name)
-          && resolve(tool.sourceInfo.path) !== fileURLToPath(import.meta.url));
-        if (lost.length) diagnostics.fallback("tool-ownership", `Host registrations retained for ${lost.map((tool) => tool.name).join(", ")}; first registration wins.`);
-        else diagnostics.active("tool-ownership", "Slate tools registered");
-      }, () => {});
-    }
     if (owns("editor")) branch.start(ctx.cwd);
     sessionStartedAt = Date.now(); turnStartedAt = undefined; lastTurnMs = null; branchFacts = undefined;
     contextUsage.reset();
@@ -1071,7 +1044,7 @@ export default function piSlate(pi: ExtensionAPI): void {
           parse: input => { const parsed = parseSidebarWidthArg(input); return parsed.ok ? { value: parsed.percent } : undefined; },
           format: String, unit: "%", initial: "30", error: "Enter a width from 0 to 80%.",
         }), "width", () => ({ ...saved(), part: "sidebar", on: true })),
-      ...[...SURFACES.map((surface): SettingsRow => {
+      ...SURFACES.map((surface): SettingsRow => {
         const label = { header: "Header", footer: "Footer", editor: "Editor", sidebar: "Sidebar", "tool-cards": "Tool cards", transcript: "Transcript" }[surface];
         const detail = {
           header: "Slate draws the header: logo, model and session.",
@@ -1086,18 +1059,8 @@ export default function piSlate(pi: ExtensionAPI): void {
             `${label} surface ${on ? "on" : "off"} (reload required)`, ctx));
         return { section: SURFACES_SECTION, label, detail, aliases: `surfaces ${surface}`, setting,
           preview: edit => ({ ...saved(), part: surface, on: setting.selection(edit?.index) }) };
-      }), toolCardModeRow(ctx, saved)].sort((a, b) => a.label.localeCompare(b.label)),
+      }).sort((a, b) => a.label.localeCompare(b.label)),
     ];
-  };
-
-  const toolCardModeRow = (ctx: ExtensionContext, saved: () => Omit<ReturnType<NonNullable<SettingsRow["preview"]>>, "part" | "on">): SettingsRow => {
-    const label = "Tool card mode";
-    const detail = "Compatible keeps other extensions' read, edit and write tools. No Slate diffs for write.";
-    const setting = valueSetting<SlateConfig["toolCardMode"]>(label, detail, [[undefined, "Slate tools"], ["compatible", "Compatible"]],
-      () => config.toolCardMode,
-      (toolCardMode, preview) => preview || apply({ toolCardMode }, `${label} set to ${toolCardMode ?? "Slate tools"} (reload required)`, ctx));
-    return { section: SURFACES_SECTION, label, detail, aliases: "toolCardMode compatible better-edit", setting,
-      preview: () => ({ ...saved(), part: "tool-cards", on: true }) };
   };
 
   pi.registerCommand("slate", {
@@ -1108,8 +1071,7 @@ export default function piSlate(pi: ExtensionAPI): void {
       if (mode && mode !== "settings") { ctx.ui.notify(SLATE_USAGE, "error"); return; }
       if (ctx.mode !== "tui") { ctx.ui.notify(report(), "info"); return; }
       await withSettingsReload(ctx, async (save, signal) => {
-        const reloadKey = () => `${config.surfaces.join(" ")} ${config.toolCardMode ?? ""}`;
-        const before = reloadKey();
+        const surfaces = config.surfaces.join(" ");
         const styles = styleSettings(ctx);
         let panel: SettingsPanel | undefined;
         let savedShortcuts = false;
@@ -1136,7 +1098,7 @@ export default function piSlate(pi: ExtensionAPI): void {
           signal.removeEventListener("abort", abort);
         }
         if (signal.aborted) return false;
-        return savedShortcuts || (before !== reloadKey() && await ctx.ui.confirm("Reload Slate?",
+        return savedShortcuts || (surfaces !== config.surfaces.join(" ") && await ctx.ui.confirm("Reload Slate?",
           "Surface changes apply after /reload. Reload now?"));
       });
     },

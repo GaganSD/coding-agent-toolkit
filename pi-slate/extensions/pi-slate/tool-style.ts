@@ -26,8 +26,7 @@ function argumentsText(name: string, args: Record<string, unknown>): string {
   // A heading cannot show more than a screenful; bound work even for megabyte commands.
   const compact = (value: unknown) => typeof value === "string" && value.length > 2048
     ? clean(value.slice(0, 2048)) + "…" : clean(value);
-  // `file` is pi-better-edit's name for the read/edit target.
-  const path = args.file_path ?? args.path ?? (name === "read" || name === "edit" || name === "write" ? args.file : undefined);
+  const path = args.file_path ?? args.path ?? args.file;
   switch (name) {
     case "read": return compact(path) + (args.offset != null || args.limit != null
       ? `, offset=${compact(args.offset ?? 1)}${args.limit != null ? `, limit=${compact(args.limit)}` : ""}` : "");
@@ -177,7 +176,6 @@ export function installToolStyle(pi: ExtensionAPI): void {
         const preview = terminal && !context.isError && diffNames.has(name) && summary.hasDiff;
         const needsTerminalUpdate = terminal && saved
           && (saved.terminalContent !== result.content || saved.terminalDetails !== result.details);
-        let diffPreview: Component | undefined;
         if (original?.renderResult && (options.expanded || needsTerminalUpdate || preview)) {
           // An activated native renderer may own a live clock. Deliver completion
           // even after collapse, once per result, so it can release that resource.
@@ -186,8 +184,7 @@ export function installToolStyle(pi: ExtensionAPI): void {
             const current = originals.get(context.state)!;
             current.terminalContent = result.content; current.terminalDetails = result.details;
           }
-          if (options.expanded) return component;
-          if (preview) diffPreview = component;
+          if (options.expanded || preview) return component;
         }
         if (options.expanded) {
           const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -208,20 +205,12 @@ export function installToolStyle(pi: ExtensionAPI): void {
         const args = context.args as Record<string, unknown> | undefined;
         if (name === "bash" && args?.timeout != null) suffix += ` · timeout=${clean(args.timeout)}s`;
         if (context.durationMs !== undefined) suffix += ` · ${context.durationMs}ms`;
-        const counter = new Padded(line(() => {
+        return new Padded(line(() => {
           if (summary.hasDiff && !context.isError && !options.isPartial) {
             return theme.fg("muted", "└ ") + theme.fg("success", `+${summary.added}`) + " " + theme.fg("error", `-${summary.removed}`) + theme.fg("muted", suffix);
           }
           return theme.fg(context.isError ? "error" : "muted", `└ ${text}${suffix}`);
         }), context.outputPad);
-        if (!diffPreview) return counter;
-        // Some renderers draw their diff from the call slot (the SDK's edit does once
-        // expanded), leaving an empty result. Never leave such a row without a summary.
-        const shown = diffPreview;
-        return {
-          render(width) { const rows = shown.render(width); return rows.length ? rows : counter.render(width); },
-          invalidate() { shown.invalidate(); counter.invalidate(); },
-        };
       },
     };
   });
