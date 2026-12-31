@@ -4,7 +4,7 @@ import { posix } from "node:path";
 import { SyntaxKind } from "typescript/unstable/ast";
 import { createScanner } from "typescript/unstable/ast/scanner";
 
-export const packageAllowlist = ["src", "README.md", "LICENSE", "llms.txt", "docs"];
+export const packageAllowlist = ["src", "README.md", "CHANGELOG.md", "LICENSE", "llms.txt", "docs"];
 const hostPeers = ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox"];
 
 export interface PackageManifest {
@@ -39,7 +39,7 @@ export function validatePackageContent(manifest: PackageManifest, files: Map<str
 		assert.equal(manifest.peerDependencies[name], "*", `${name} must be supplied by Pi, not bundled or version-resolved`);
 		assert.equal(manifest.peerDependenciesMeta?.[name]?.optional, true, `${name} must not install automatically for consumers`);
 	}
-	for (const required of ["package.json", "README.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
+	for (const required of ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
 		assert.ok(files.has(required), `Missing required package file: ${required}`);
 	}
 	for (const [path, contents] of files) {
@@ -117,7 +117,7 @@ const forbiddenNames = /(?:^|\/)(?:\.env(?:\..*)?|auth\.json|.*\.pem)$/i;
 export function isAllowedPackagePath(path: string): boolean {
 	if (forbiddenNames.test(path)) return false;
 	if (path.includes("\\") || path.split("/").some((part) => part === ".." || part.startsWith(".") || part === "node_modules")) return false;
-	if (["package.json", "README.md", "LICENSE", "llms.txt"].includes(path)) return true;
+	if (["package.json", "README.md", "CHANGELOG.md", "LICENSE", "llms.txt"].includes(path)) return true;
 	if (path.startsWith("src/")) return path === "src/read/worker.mjs" || (path.endsWith(".ts") && !path.endsWith(".d.ts"));
 	return path.startsWith("docs/") && /\.(?:md|txt)$/.test(path);
 }

@@ -11,7 +11,7 @@ function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
 		version: "0.1.0",
 		type: "module",
 		engines: { node: ">=22.19.0" },
-		files: ["src", "README.md", "LICENSE", "llms.txt", "docs"],
+		files: ["src", "README.md", "CHANGELOG.md", "LICENSE", "llms.txt", "docs"],
 		keywords: ["pi-package"],
 		pi: { extensions: ["./src/index.ts"] },
 		dependencies: {
@@ -34,6 +34,7 @@ function fixture(): { manifest: PackageManifest; files: Map<string, string> } {
 	const files = new Map([
 		["package.json", JSON.stringify(manifest)],
 		["README.md", "Package documentation"],
+		["CHANGELOG.md", "# Changelog"],
 		["LICENSE", "MIT"],
 		["llms.txt", "# Package index\n"],
 		["docs/efficiency.md", "# Efficiency\n"],
@@ -59,8 +60,8 @@ test("package-content permits Markdown/text docs and rejects unexpected artifact
 	}
 });
 
-test("package-content requires the README, license, discovery docs, and declared TS entrypoint", () => {
-	for (const path of ["package.json", "README.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
+test("package-content requires the README, changelog, license, discovery docs, and declared TS entrypoint", () => {
+	for (const path of ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "llms.txt", "src/index.ts", "docs/efficiency.md", "docs/release-validation.md", "docs/research.md"]) {
 		assert.throws(() => validate(({ files }) => files.delete(path)), /Missing required package file/);
 	}
 	assert.throws(() => validate(({ manifest }) => { manifest.pi.extensions = ["./dist/index.js"]; }));
