@@ -49,7 +49,7 @@ test("panel uses host keybindings, skips section headers, and fits narrow and ti
 	await panel.handleInput(down);
 	assert.match(screen(panel), /› Results/);
 	await panel.handleInput("j");
-	assert.match(screen(panel), /› Exa/);
+	assert.match(screen(panel), /── Accounts\s+│[\s\S]*› Brave[\s\S]*ChatGPT[\s\S]*Context7[\s\S]*Exa[\s\S]*GitHub/);
 	await panel.handleInput("k");
 	assert.match(screen(panel), /› Results/);
 	for (const width of [1, 12, 23, 24, 55, 67, 68, 88]) assert.ok(panel.render(width).every((line) => visibleWidth(line) <= width));
@@ -150,9 +150,10 @@ test("two-pane navigation saves choices only on selection, including backup orde
 
 	const code = await make("code");
 	await press(code, enter, down, enter);
-	assert.equal((await saved()).code.provider, "sourcegraph");
-	await press(code, down, down, down, enter, " ");
-	assert.deepEqual((await saved()).code.fallback, ["github"]);
+	// Code backups are automatic: choosing a provider stores nothing else, and there is nothing to edit.
+	assert.deepEqual((await saved()).code, { provider: "sourcegraph" });
+	assert.deepEqual(code.settings.code, { provider: "sourcegraph", fallback: ["grep", "github"] });
+	assert.doesNotMatch(screen(code), /Actions|backups/);
 	await press(code, esc, down, right, up, " ", esc, down, right, down);
 	assert.equal((await saved()).maxResults, undefined);
 	await code.handleInput(enter);
@@ -292,7 +293,7 @@ test("Escape releases the panel while Parallel's MCP cleanup is still pending", 
 	assert.match(screen(panel), /Checking/);
 	await panel.handleInput(esc);
 	assert.doesNotMatch(screen(panel), /Checking/);
-	await press(panel, esc, down);
+	await press(panel, esc, up);
 	assert.match(screen(panel), /› GitHub/);
 	completeCleanup();
 	await check;
@@ -511,7 +512,7 @@ test("delete confirmation cannot move to another account or remove a changed key
 	await press(panel, right, down, enter);
 	assert.match(screen(panel), /again to remove the Exa key/);
 	await removeApiKey("exa", auth);
-	await press(panel, left, down);
+	await press(panel, left, down, down);
 	assert.doesNotMatch(screen(panel), /again to remove/);
 	await press(panel, right, down, enter);
 	assert.match(screen(panel), /again to remove the Parallel key/);

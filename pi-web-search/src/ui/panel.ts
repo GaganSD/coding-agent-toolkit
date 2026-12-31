@@ -17,7 +17,7 @@ import { PICKER_OVERLAY } from "./control-panel/frame.ts";
 // Row actions add a third footer group, which needs ~92 columns (like pi-slate's /prompts).
 const WIDE_OVERLAY = { ...PICKER_OVERLAY, overlayOptions: { ...PICKER_OVERLAY.overlayOptions, width: 96 } } as const;
 import { cycle, hint, moveAction, panelAction, selectionKeys, type FooterHint, type PanelAction, type PanelKeys } from "./control-panel/panel.ts";
-import { providerName } from "./provider-names.ts";
+import { ACCOUNT_IDS, providerName } from "./provider-names.ts";
 import { aliases, descriptions, labels } from "./rows.ts";
 import { renderPanel, type Message } from "./panel-view.ts";
 
@@ -26,7 +26,7 @@ const RESULT_PRESETS = [10, 15, 20];
 
 export const SEARCH_ROWS = ["web", "fallback", "code", "thorough", "results"] as const;
 // The on/off switch for the whole tool sits last, apart from the search settings it would otherwise interrupt.
-export const PANEL_ROWS = [...SEARCH_ROWS, ...CREDENTIAL_PROVIDER_IDS, "openai", "classifier", "enabled", "status"] as const;
+export const PANEL_ROWS = [...SEARCH_ROWS, ...ACCOUNT_IDS, "classifier", "enabled", "status"] as const;
 export type PanelRow = (typeof PANEL_ROWS)[number];
 export type PanelContext = Pick<ExtensionContext, "ui" | "modelRegistry" | "signal"> & { signal?: AbortSignal };
 const providersFor = (family: ProviderFamily) => PROVIDER_KINDS.filter((id) => providerFamily(id) === family);
@@ -72,7 +72,6 @@ export class WebSearchPanel implements Component, Focusable {
 	private choice?: string;
 	/** Text in the always-visible Results `Custom [ n ]` field. */
 	private customResults?: string;
-	private codeBackups = false;
 	private removal?: { provider: CredentialProviderId; revision: string };
 	private restoreEditor?: (cancel?: boolean) => void;
 	private classifier?: { controller: AbortController; models?: ListedClassifier[]; load?: Promise<void> };
@@ -136,12 +135,11 @@ export class WebSearchPanel implements Component, Focusable {
 	get editorCommand() { return process.env.VISUAL?.trim() || process.env.EDITOR?.trim(); }
 	get removing() { return this.removal?.provider === this.selected; }
 	get checkingKey() { return this.editor?.kind === "check" || this.editor?.kind === "key" && this.editor.pending; }
-	get backupFamily() { return this.selected === "fallback" ? "web" : this.selected === "code" && this.codeBackups ? "code" : undefined; }
 	get row(): PanelRow | undefined { return this.matches.includes(this.selected) ? this.selected : undefined; }
 
-	private fallbackChoices(family: ProviderFamily) {
-		const chain = this.settings[family];
-		return [...new Set<ProviderKind>([...chain.fallback, ...choices[family]])].filter((id) => id !== chain.provider);
+	private fallbackChoices() {
+		const chain = this.settings.web;
+		return [...new Set<ProviderKind>([...chain.fallback, ...choices.web])].filter((id) => id !== chain.provider);
 	}
 
 	finish() {
@@ -264,25 +262,19 @@ export class WebSearchPanel implements Component, Focusable {
 		const { selected: row, settings, editor } = this;
 		const writeFailed = "Couldn't save. Check web-search.json and permissions.";
 		if (editor?.kind === "key" || editor?.kind === "check") return [];
-		const backup = this.backupFamily;
+		const backup = row === "fallback";
 		if (backup || row === "web" || row === "code") {
-			const family = backup ?? (row === "code" ? "code" : "web");
+			const family = row === "code" ? "code" : "web";
 			const chain = settings[family];
-			const ids = backup ? this.fallbackChoices(family) : choices[family];
-			const options: PanelOption[] = (["keyless", "required"] as const).flatMap((auth) => ids.filter((id) => PROVIDER_AUTH[id] === auth).map((id) => {
+			const ids = backup ? this.fallbackChoices() : choices[family];
+			return (["keyless", "required"] as const).flatMap((auth) => ids.filter((id) => PROVIDER_AUTH[id] === auth).map((id) => {
 				const index = chain.fallback.indexOf(id);
 				return { id, provider: id, label: backup ? `${index < 0 ? "–" : index + 1}  ${providerName[id]}` : providerName[id],
 					current: !backup && chain.provider === id,
 					checked: backup ? index >= 0 : undefined,
-					run: () => backup ? this.changeFallback(backup, id, 0)
+					run: () => backup ? this.changeFallback(id, 0)
 						: chain.provider !== id ? this.save(() => saveSearchSetting({ kind: "promote", family, provider: id }), writeFailed) : undefined };
 			}));
-			if (row === "code") options.push({ id: "backups", label: backup ? "Choose primary" : "Edit backups", action: true, run: () => {
-				this.codeBackups = !backup;
-				this.choice = undefined;
-				this.message = undefined;
-			} });
-			return options;
 		}
 		// Signing in to ChatGPT happens in Pi’s /login, so its row only reports status.
 		if (row === "status" || row === "openai") return [];
@@ -367,7 +359,6 @@ export class WebSearchPanel implements Component, Focusable {
 		this.selected = row;
 		this.choice = undefined;
 		this.customResults = undefined;
-		this.codeBackups = false;
 		this.syncClassifierOptions();
 	}
 
@@ -471,7 +462,7 @@ export class WebSearchPanel implements Component, Focusable {
 			return active.run();
 		};
 		const confirmLabel = error ? "Apply fix" : editorKey ? "Save" : this.right
-			? active?.action && (active.id === "backups" || active.id === "multi-source") ? "Open" : "Save"
+			? active?.action && active.id === "multi-source" ? "Open" : "Save"
 			: "Open";
 		const confirm = panelAction(c.confirm, confirmLabel, 1,
 			(data) => editorKey
@@ -490,15 +481,14 @@ export class WebSearchPanel implements Component, Focusable {
 			items.push(hint(panelAction("o", "Open file", 5, (data) => letter(data, "o"),
 				() => this.openFile(error.configPath, error.issue?.line))));
 		} else if (!editor && !error) {
-			if (this.backupFamily && active?.provider) {
-				const family = this.backupFamily;
-				const chain = this.settings[family];
+			if (row === "fallback" && active?.provider) {
+				const chain = this.settings.web;
 				const fallback = [...new Set(chain.fallback.filter((id) => id !== chain.provider))];
 				const index = fallback.indexOf(active.provider);
 				const up = index > 0, down = index >= 0 && index < fallback.length - 1;
 				if (up || down) items.push(hint(panelAction("Shift ↑↓", "Reorder", 5,
 					(data) => up && matchesKey(data, "shift+up") || down && matchesKey(data, "shift+down"),
-					(data) => this.changeFallback(family, active.provider!, matchesKey(data, "shift+up") ? -1 : 1), true), this.right));
+					(data) => this.changeFallback(active.provider!, matchesKey(data, "shift+up") ? -1 : 1), true), this.right));
 			}
 			const provider = active?.provider;
 			if (provider && (isAccount(provider) || provider === "openai") && !this.ready(provider)) items.push(hint(panelAction("a", "Accounts", 6,
@@ -589,8 +579,9 @@ export class WebSearchPanel implements Component, Focusable {
 		});
 	}
 
-	private changeFallback(family: ProviderFamily, provider: ProviderKind, delta: -1 | 0 | 1) {
-		const kind = this.settings[family].fallback.includes(provider) ? "remove" : "include";
+	private changeFallback(provider: ProviderKind, delta: -1 | 0 | 1) {
+		const family = "web";
+		const kind = this.settings.web.fallback.includes(provider) ? "remove" : "include";
 		return this.save(() => saveSearchSetting(delta ? { kind: "reorder", family, provider, delta } : { kind, family, provider }),
 			"Couldn't save. Check web-search.json and permissions.");
 	}

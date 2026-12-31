@@ -1,7 +1,6 @@
-import { CREDENTIAL_PROVIDER_IDS } from "../env.ts";
 import type { ResolvedSettings } from "../providers/config.ts";
 import { accountState } from "./accounts.ts";
-import { providerName } from "./provider-names.ts";
+import { ACCOUNT_IDS, providerName } from "./provider-names.ts";
 import { labels } from "./rows.ts";
 
 export type SummaryRow = { label: string; value: string; tone?: "success" | "dim" };
@@ -18,13 +17,9 @@ export function settingsSummary(config: ResolvedSettings, chatgpt: boolean): Sum
 			{ label: labels.code, value: chain([...new Set([config.code.provider, ...config.code.fallback])]) },
 			{ label: labels.thorough, value: config.researchEnabled ? "On" : "Off" },
 		] },
-		{ title: "Accounts", rows: [
-			...CREDENTIAL_PROVIDER_IDS.map((id) => accountState(id).source
-				? { label: providerName[id], value: "Connected", tone: "success" as const }
-				: { label: providerName[id], value: "No key", tone: "dim" as const }),
-			chatgpt ? { label: providerName.openai, value: "Connected", tone: "success" as const }
-				: { label: providerName.openai, value: "Not logged in", tone: "dim" as const },
-		] },
+		{ title: "Accounts", rows: ACCOUNT_IDS.map((id) => (id === "openai" ? chatgpt : accountState(id).source)
+			? { label: providerName[id], value: "Connected", tone: "success" as const }
+			: { label: providerName[id], value: id === "openai" ? "Not logged in" : "No key", tone: "dim" as const }) },
 		{ title: "Ranking", rows: [
 			{ label: labels.classifier, value: (enabled || config.offTopicFallback) && provider && model ? `${provider}/${model}` : "None" },
 		] },

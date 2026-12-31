@@ -5,6 +5,7 @@ import { readOptionalText, resolveWriteTarget, withFileLock, writeAtomicText } f
 import { OFF_TOPIC_CALIBRATION } from "../constants.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+	DEFAULT_CHAIN,
 	PROVIDER_KINDS,
 	type ProviderError,
 	type ProviderFamily,
@@ -16,7 +17,6 @@ import {
 export const DEFAULT_PROVIDER: ProviderKind = "exa";
 export const DEFAULT_FALLBACK: ProviderKind[] = ["parallel"];
 export const DEFAULT_CODE_PROVIDER: ProviderKind = "grep";
-export const DEFAULT_CODE_FALLBACK: ProviderKind[] = ["sourcegraph", "github"];
 const DEFAULT_TIMEOUT_MS = 20000;
 export const DEFAULT_MAX_RESULTS = 8;
 
@@ -322,6 +322,10 @@ export async function saveSearchSetting(edit: SearchSettingEdit): Promise<boolea
 		const fallback = [...new Set(chain.fallback.filter((id) => id !== chain.provider))];
 		const index = fallback.indexOf(provider);
 		if (edit.kind === "promote") {
+			if (family === "code" && !config.code?.fallback) {
+				config.code = { ...config.code, provider };
+				return;
+			}
 			if (index >= 0) fallback[index] = chain.provider;
 			config[family] = { ...config[family], provider, fallback };
 			return;
@@ -497,7 +501,8 @@ function resolveFamilyChain(
 ): FamilyChain {
 	const defaults: FamilyChain = family === "web"
 		? { provider: DEFAULT_PROVIDER, fallback: [...DEFAULT_FALLBACK] }
-		: { provider: DEFAULT_CODE_PROVIDER, fallback: [...DEFAULT_CODE_FALLBACK] };
+		// Code backups are automatic: every default source except the chosen one.
+		: { provider: DEFAULT_CODE_PROVIDER, fallback: DEFAULT_CHAIN.code.filter((kind) => kind !== (config.code?.provider ?? DEFAULT_CODE_PROVIDER)) };
 	const scoped = family === "web" ? config.web : config.code;
 	let provider = scoped?.provider ?? defaults.provider;
 	let fallback = scoped?.fallback ?? defaults.fallback;

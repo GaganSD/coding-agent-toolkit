@@ -160,7 +160,7 @@ test("the /web-search command reports presence without keys", async () => {
 
 			assert.match(report, /^Web search\n/);
 			assert.match(report, /Multi-source\s+On\n[\s\S]*Classifier\s+None/);
-			assert.match(report, /Exa\s+No key\nParallel\s+Connected\nGitHub\s+Connected\nBrave\s+No key/);
+			assert.match(report, /Brave\s+No key\nChatGPT\s+Not logged in\nContext7\s+No key\nExa\s+No key\nGitHub\s+Connected\nParallel\s+Connected/);
 			assert.doesNotMatch(report, /gh-secret-value/);
 			assert.doesNotMatch(report, /parallel-secret-value/);
 		},

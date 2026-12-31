@@ -91,7 +91,7 @@ A missing file uses these defaults:
 All fields are optional. Merge changes into the existing file. Network operations read config each time; ref reads stay local even when config is malformed.
 
 - `enabled: false` turns off the `search` tool for new calls without changing providers, credentials, or ranking settings. Re-enable it in `/web-search` → **Search tool**.
-- `web` accepts `exa`, `parallel`, `brave`, and `openai` (ChatGPT). `code` accepts `grep`, `sourcegraph`, `github`, and `context7`.
+- `web` accepts `exa`, `parallel`, `brave`, and `openai` (ChatGPT). `code` accepts `grep`, `sourcegraph`, `github`, and `context7`; without a `fallback`, the other default code providers back up your choice automatically.
 - `brave.mode` selects `context` or `web`. `fetch.jinaFallback` controls fallback from direct URL reading to Jina Reader.
 - ChatGPT uses your existing Pi OpenAI or Codex OAuth login and spends ChatGPT plan quota, including in multi-source searches. Choose it as the main or a backup web provider; it is skipped while you are logged out. Its refs contain cited answer passages, not page extracts; recency is a preference, not a strict filter.
 - `maxResults` truncates to an integer, then clamps to **1–20**. It limits provider requests and the returned preview count per query or URL call. Requested URL extracts are prioritized; additional admitted evidence is available through `search({ref})`. Providers may return fewer results or ignore the requested limit.
