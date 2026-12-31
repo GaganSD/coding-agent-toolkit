@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { loadPanel, loadSummary } from "./lazy.ts";
 import { resolveSettings } from "./providers/config.ts";
 
 export const WEB_SEARCH_USAGE = "Usage: /web-search (opens settings, including Status).";
@@ -17,7 +18,7 @@ export async function handleWebSearchCommand(
 	let tone: "info" | "error" = "info";
 	try {
 		if (!action && interactive) {
-			const { openWebSearchPanel } = await import("./ui/panel.ts");
+			const { openWebSearchPanel } = await loadPanel();
 			await openWebSearchPanel(ctx, "web");
 			return;
 		}
@@ -36,7 +37,7 @@ function configError(error: { configPath: string; issue?: { summary: string } })
 }
 
 export async function buildSettingsReport(): Promise<string> {
-	const [{ summaryText }, config] = await Promise.all([import("./ui/summary.ts"), resolveSettings()]);
+	const [{ summaryText }, config] = await Promise.all([loadSummary(), resolveSettings()]);
 	if ("error" in config) return `Web search\n${configError(config.error)}`;
 	return `${summaryText(config)}\nOpen /web-search in the terminal UI to change these.`;
 }

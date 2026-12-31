@@ -481,23 +481,24 @@ const transportLoaders: Record<ProviderKind, [load: () => Promise<unknown>, expo
 	openai: [() => import("./openai.ts"), "openaiSearch"],
 	context7: [() => import("./context7.ts"), "context7Search"],
 };
-const loadedTransports = new Map<ProviderKind, SearchTransport | ProviderError>();
+/** Holds promises, not results: concurrent first searches must share one import (see lazy.ts). */
+const loadedTransports = new Map<ProviderKind, Promise<SearchTransport | ProviderError>>();
 
-async function loadTransport(kind: ProviderKind): Promise<SearchTransport | ProviderError> {
-	const cached = loadedTransports.get(kind);
-	if (cached) return cached;
+function loadTransport(kind: ProviderKind): Promise<SearchTransport | ProviderError> {
+	const loaded = loadedTransports.get(kind) ?? importTransport(kind);
+	loadedTransports.set(kind, loaded);
+	return loaded;
+}
+
+async function importTransport(kind: ProviderKind): Promise<SearchTransport | ProviderError> {
 	try {
 		const [load, exportName] = transportLoaders[kind];
 		const module = await load() as Record<string, unknown>;
 		const fn = module[exportName];
 		if (typeof fn !== "function") throw new Error(`Missing ${exportName}`);
-		const transport = fn as SearchTransport;
-		loadedTransports.set(kind, transport);
-		return transport;
+		return fn as SearchTransport;
 	} catch {
-		const failure = providerError("unknown", `The ${kind} provider failed to load.`, { retryable: true });
-		loadedTransports.set(kind, failure);
-		return failure;
+		return providerError("unknown", `The ${kind} provider failed to load.`, { retryable: true });
 	}
 }
 
