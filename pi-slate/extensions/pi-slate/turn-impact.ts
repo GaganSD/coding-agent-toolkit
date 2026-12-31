@@ -1,4 +1,5 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { toolPath } from "./read-group.ts";
 
 export type TurnEvent = {
   id: string;
@@ -114,7 +115,7 @@ export function isShellTool(toolName: string): boolean {
 }
 
 export function eventTitle(toolName: string, input: Record<string, unknown> | undefined): string {
-  const path = typeof input?.path === "string" ? input.path : undefined;
+  const path = toolPath(input);
   const command = typeof input?.command === "string" ? input.command : undefined;
   const pattern = typeof input?.pattern === "string" ? input.pattern : undefined;
   const agent = typeof input?.agent === "string" ? input.agent : undefined;
@@ -169,7 +170,7 @@ export function formatDetail(
 
 function prettyInput(input: Record<string, unknown> | undefined): string[] {
   if (!input) return [];
-  const path = typeof input.path === "string" ? input.path : undefined;
+  const path = toolPath(input);
   const command = typeof input.command === "string" ? input.command : undefined;
   const pattern = typeof input.pattern === "string" ? input.pattern : undefined;
   const agent = typeof input.agent === "string" ? input.agent : undefined;

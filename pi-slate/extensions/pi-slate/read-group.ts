@@ -1,4 +1,5 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { record } from "./sidebar-text.ts";
 
 export type ReadItem = {
   id: string;
@@ -72,11 +73,16 @@ export function formatReadRange(offset: unknown, limit: unknown): string {
   return `:${start}${end === "" ? "" : `-${end}`}`;
 }
 
+export function toolPath(args: unknown): string | undefined {
+  const input = record(args);
+  if (!input) return undefined;
+  for (const key of ["path", "file_path", "file"] as const) if (typeof input[key] === "string") return input[key];
+  return undefined;
+}
+
 export function readItemFromArgs(id: string, args: unknown): ReadItem {
   const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-  const raw = typeof input.path === "string" ? input.path
-    : typeof input.file_path === "string" ? input.file_path
-    : "";
+  const raw = toolPath(args) ?? "";
   return { id, path: sanitizeReadText(raw), range: formatReadRange(input.offset, input.limit) };
 }
 

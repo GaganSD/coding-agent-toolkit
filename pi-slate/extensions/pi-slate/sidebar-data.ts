@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { SidebarPerf } from "./perf-stats.ts";
 import type { SidebarMcpResult } from "./sidebar-mcp.ts";
 import { record, sidebarText } from "./sidebar-text.ts";
+import { toolPath } from "./read-group.ts";
 export { record, sidebarText } from "./sidebar-text.ts";
 export { parseMcpFile, sidebarMcp, SidebarMcpFiles, type SidebarMcp, type SidebarMcpResult } from "./sidebar-mcp.ts";
 
@@ -117,8 +118,8 @@ export function commandResources(commands: readonly SlashCommandInfo[]): { skill
 }
 
 function skillReadPath(tool: string, args: unknown, cwd: string): string | undefined {
-  const path = record(args)?.path;
-  if (tool !== "read" || typeof path !== "string") return undefined;
+  const path = toolPath(args);
+  if (tool !== "read" || path === undefined) return undefined;
   // Match the builtin reader's @ prefix, Unicode spaces, file URLs and tilde.
   let normalized = path.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
   normalized = normalized.replace(/^~(?=\/|$)/, homedir());
