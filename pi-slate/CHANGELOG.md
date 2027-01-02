@@ -2,8 +2,15 @@
 
 ## Unreleased
 
-- Slate now works with extensions that provide their own `read`, `edit` or `write` tools, instead of stopping Pi at startup.
-- Remove legacy `footer` settings compatibility. `composerMetadata` remains the Composer details setting; old `footer` values are ignored, and saving removes the key.
+### Fixed
+
+- Pi no longer fails to start when another extension supplies `read`, `edit`, or `write`. Thanks @caturbgs for the PR (#270)!
+- Thinking blocks keep their styling in Pi 1.12’s native chat layout.
+- Keep reply speed at normal size in tall terminals.
+
+### Removed
+
+- Legacy `footer` setting. Use `/slate` → **Composer details** → **Minimal** instead.
 
 ## 0.4.5
 
