@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "sourceSha": "6409e3fa9239dc8fbbbb86745b3d8307e30be184",
-  "notes": "- Regression Bug fix & added **Sidebar token details** in `/slate` to show them for wider sidebars.",
+  "sourceSha": "148c87f2fdae5082bb426c42148c82c8483744be",
+  "notes": "### Fixed\n\n- Pi no longer fails to start when another extension supplies `read`, `edit`, or `write`. Thanks @caturbgs for the PR (#270)!\n- Thinking blocks keep their styling in Pi 1.12’s native chat layout.\n- Keep reply speed at normal size in tall terminals.\n\n### Removed\n\n- Legacy `footer` setting. Use `/slate` → **Composer details** → **Minimal** instead.",
   "packages": [
     {
       "path": "pi-slate",
       "name": "pi-slate",
-      "from": "0.4.4",
-      "to": "0.4.5",
+      "from": "0.4.5",
+      "to": "0.4.6",
       "bump": "patch"
     }
   ]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.6
+
 ### Fixed
 
 - Pi no longer fails to start when another extension supplies `read`, `edit`, or `write`. Thanks @caturbgs for the PR (#270)!
