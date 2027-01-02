@@ -1,11 +1,12 @@
 import { basename } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { accountState, accountValue, PROVIDER_AUTH, providerHelp, providerReady } from "./accounts.ts";
+import { accountState, accountValue, PROVIDER_AUTH, providerHelp } from "./accounts.ts";
 import { compactPicker, fit, framedPicker, pickerBody, pickerGeometry, pickerRule, sectionRow, viewport } from "./control-panel/frame.ts";
 import { aligned, focusRow, groupedHints, type FooterHint } from "./control-panel/panel.ts";
 import { CREDENTIAL_PROVIDER_IDS, type CredentialProviderId } from "../env.ts";
 import { isAccount, type PanelRow, type WebSearchPanel } from "./panel.ts";
+import type { ProviderKind } from "../providers/types.ts";
 import { providerName } from "./provider-names.ts";
 import { descriptions, labels, sections } from "./rows.ts";
 import { settingsSummary } from "./summary.ts";
@@ -15,7 +16,7 @@ export type Message = { tone: "success" | "warning" | "error" | "dim" | "muted";
 
 const CURSOR_MARKER = "\x1b_pi:c\x07";
 const gutter = "  ";
-const skipped = "▲ Skipped until you add a key";
+const skipped = (id: ProviderKind) => `▲ Skipped until you ${id === "openai" ? "log in" : "add a key"}`;
 
 function optionPage(lines: string[], active: number, slots: number) {
 	const start = Math.max(0, Math.min(active - Math.floor(slots / 2), lines.length - slots));
@@ -51,7 +52,8 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 
 	const entries = options.map((opt) => {
 		const auth = opt.provider && PROVIDER_AUTH[opt.provider];
-		const connection = auth === "required" && opt.provider && isAccount(opt.provider) ? accountValues.get(opt.provider) : undefined;
+		const connection = auth !== "required" || !opt.provider ? undefined : isAccount(opt.provider) ? accountValues.get(opt.provider)
+			: panel.ready(opt.provider) ? "● Connected" : "○ Not logged in";
 		// A plain word in one right-hand column; problems keep their colour, normal states stay muted.
 		const word = connection?.replace(/^[●○] /u, "");
 		// Every connected source (saved key, shell key, gh auth) uses the same success colour.
@@ -70,7 +72,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 		const tailWidth = Math.max(5, hintWidth + (hintWidth ? 8 : 0));
 		for (const { opt, auth, hint } of entries) {
 			if (auth && auth !== group) {
-				lines.push(sectionRow(th, auth === "keyless" ? "Keyless" : "Needs a key"));
+				lines.push(sectionRow(th, auth === "keyless" ? "Keyless" : "Needs an account"));
 				group = auth;
 			} else if (!auth && !actions && (opt.action || group)) {
 				lines.push(sectionRow(th, "Actions"));
@@ -121,16 +123,17 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 	const notes = (columns: number) => {
 		if (!row) return [];
 		if (isAccount(row)) return accountLines(columns);
+		if (row === "openai") return panel.ready(row) ? [status("success", "● Connected")] : [status("dim", "○ Not logged in"), status("muted", "Run /login openai to connect.")];
 		if (row === "classifier") return panel.classifierLoading ? [status("dim", "◌ Checking…")] : ranking();
 		const provider = active?.provider;
 		// Ready is the normal state; only say something when the provider will be skipped.
-		return provider && !providerReady(provider) ? [status("warning", skipped)] : [];
+		return provider && !panel.ready(provider) ? [status("warning", skipped(provider))] : [];
 	};
 	// Same rows as the provider lists: name left, value right-aligned, cursor only while focused.
 	const statusRows = (columns: number) => {
 		const lines: string[] = [];
 		let index = 0;
-		const sections = settingsSummary(settings);
+		const sections = settingsSummary(settings, panel.ready("openai"));
 		const count = sections.reduce((sum, { rows }) => sum + rows.length, 0);
 		panel.statusScroll = Math.min(panel.statusScroll, count - 1);
 		let activeLine = 0;
@@ -153,7 +156,7 @@ export function renderPanel(panel: WebSearchPanel, th: Theme, width: number, row
 			const intro = info.length + 1 + lines.length <= slots ? [...info, ""] : [];
 			return [...intro, ...optionPage(lines, activeLine, slots - intro.length)];
 		}
-		const info = row ? descriptions[row] ?? (isAccount(row) ? providerHelp[row].description : undefined) : undefined;
+		const info = row ? descriptions[row] ?? (isAccount(row) || row === "openai" ? providerHelp[row].description : undefined) : undefined;
 		const link = row && isAccount(row) ? providerHelp[row].keyUrl : undefined;
 		const description = [...(info && columns > 0 ? wrapTextWithAnsi(th.fg("text", info), columns) : []), ...(link ? [th.fg("dim", link)] : [])];
 		const statusLines = notes(columns);

@@ -5,6 +5,7 @@ import { readOptionalText, resolveWriteTarget, withFileLock, writeAtomicText } f
 import { OFF_TOPIC_CALIBRATION } from "../constants.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+	DEFAULT_CHAIN,
 	PROVIDER_KINDS,
 	type ProviderError,
 	type ProviderFamily,
@@ -16,7 +17,6 @@ import {
 export const DEFAULT_PROVIDER: ProviderKind = "exa";
 export const DEFAULT_FALLBACK: ProviderKind[] = ["parallel"];
 export const DEFAULT_CODE_PROVIDER: ProviderKind = "grep";
-export const DEFAULT_CODE_FALLBACK: ProviderKind[] = ["sourcegraph", "github"];
 const DEFAULT_TIMEOUT_MS = 20000;
 export const DEFAULT_MAX_RESULTS = 8;
 
@@ -58,7 +58,6 @@ export interface ResolvedSettings {
 	web: FamilyChain;
 	code: FamilyChain;
 	researchEnabled: boolean;
-	openaiEnabled?: true;
 	classifier: ClassifierSettings;
 	offTopicFallback?: typeof OFF_TOPIC_CALIBRATION;
 	brave?: { mode: "context" | "web" };
@@ -89,7 +88,6 @@ export interface WebSearchConfig {
 	web?: Partial<FamilyChain> & { fallbackOnOffTopic?: boolean };
 	code?: Partial<FamilyChain>;
 	research?: { enabled?: boolean };
-	openai?: { enabled?: boolean };
 	brave?: { mode?: "context" | "web" };
 	fetch?: { jinaFallback?: boolean };
 	classifier?: Partial<Omit<ClassifierSettings, "weights">> & {
@@ -109,9 +107,8 @@ export type WebSearchConfigResult =
 	| { status: "invalid"; path: string; error: InvalidConfigError }
 	| { status: "ok"; path: string; config: WebSearchConfig };
 
-const CHAIN_PROVIDERS = PROVIDER_KINDS.filter((provider) => provider !== "openai");
-const PROVIDER_KIND_SET = new Set<string>(CHAIN_PROVIDERS);
-const CONFIG_KEYS = new Set(["enabled", "web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch", "openai"]);
+const PROVIDER_KIND_SET = new Set<string>(PROVIDER_KINDS);
+const CONFIG_KEYS = new Set(["enabled", "web", "code", "research", "classifier", "timeoutMs", "maxResults", "brave", "fetch"]);
 
 export const DEFAULT_CLASSIFIER_SETTINGS: ClassifierSettings = {
 	enabled: false,
@@ -198,8 +195,8 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 		if (!(key in parsed)) continue;
 		const block = parsed[key];
 		const message = key === "web"
-			? `"web" accepts provider, fallback, and boolean fallbackOnOffTopic. Providers: ${quotedList(CHAIN_PROVIDERS)}.`
-			: `"code" must contain only a valid provider and/or fallback array: ${quotedList(CHAIN_PROVIDERS)}.`;
+			? `"web" accepts provider, fallback, and boolean fallbackOnOffTopic. Providers: ${quotedList(PROVIDER_KINDS)}.`
+			: `"code" must contain only a valid provider and/or fallback array: ${quotedList(PROVIDER_KINDS)}.`;
 		if (!isPlainObject(block)) return fail(message, [key]);
 		const allowed = new Set(["provider", "fallback"]);
 		if (key === "web") allowed.add("fallbackOnOffTopic");
@@ -229,16 +226,15 @@ export function parseWebSearchConfig(parsed: unknown, configPath: string, raw?: 
 		config.fetch = block;
 	}
 
-	for (const key of ["research", "openai"] as const) {
-		if (!(key in parsed)) continue;
-		const block = parsed[key];
-		const message = `"${key}" must be an object with an optional boolean "enabled".`;
-		if (!isPlainObject(block)) return fail(message, [key]);
+	if ("research" in parsed) {
+		const block = parsed.research;
+		const message = '"research" must be an object with an optional boolean "enabled".';
+		if (!isPlainObject(block)) return fail(message, ["research"]);
 		const allowed = new Set(["enabled"]);
 		const [extra] = unknownKeys(block, allowed);
-		if (extra !== undefined) return fail(message, [key, extra], { allowed, object: block });
-		if ("enabled" in block && typeof block.enabled !== "boolean") return fail(message, [key, "enabled"]);
-		config[key] = block;
+		if (extra !== undefined) return fail(message, ["research", extra], { allowed, object: block });
+		if ("enabled" in block && typeof block.enabled !== "boolean") return fail(message, ["research", "enabled"]);
+		config.research = block;
 	}
 
 	if ("classifier" in parsed) {
@@ -305,7 +301,7 @@ export async function configureJudgment(
 
 export type SearchSettingEdit =
 	| { kind: "set"; field: "enabled"; value: boolean }
-	| { kind: "set"; field: "research" | "openai"; value: boolean }
+	| { kind: "set"; field: "research"; value: boolean }
 	| { kind: "set"; field: "maxResults"; value: number }
 	| { kind: "promote" | "include" | "remove"; family: ProviderFamily; provider: ProviderKind }
 	| { kind: "reorder"; family: ProviderFamily; provider: ProviderKind; delta: -1 | 1 };
@@ -326,6 +322,10 @@ export async function saveSearchSetting(edit: SearchSettingEdit): Promise<boolea
 		const fallback = [...new Set(chain.fallback.filter((id) => id !== chain.provider))];
 		const index = fallback.indexOf(provider);
 		if (edit.kind === "promote") {
+			if (family === "code" && !config.code?.fallback) {
+				config.code = { ...config.code, provider };
+				return;
+			}
 			if (index >= 0) fallback[index] = chain.provider;
 			config[family] = { ...config[family], provider, fallback };
 			return;
@@ -486,7 +486,6 @@ export function applyConfig(
 		web,
 		code,
 		researchEnabled: config.research?.enabled === true,
-		...(config.openai?.enabled === true ? { openaiEnabled: true as const } : {}),
 		classifier: applyClassifierConfig(config.classifier, notices),
 		...(offTopicFallback ? { offTopicFallback } : {}),
 		brave: { mode: config.brave?.mode ?? "context" },
@@ -502,7 +501,8 @@ function resolveFamilyChain(
 ): FamilyChain {
 	const defaults: FamilyChain = family === "web"
 		? { provider: DEFAULT_PROVIDER, fallback: [...DEFAULT_FALLBACK] }
-		: { provider: DEFAULT_CODE_PROVIDER, fallback: [...DEFAULT_CODE_FALLBACK] };
+		// Code backups are automatic: every default source except the chosen one.
+		: { provider: DEFAULT_CODE_PROVIDER, fallback: DEFAULT_CHAIN.code.filter((kind) => kind !== (config.code?.provider ?? DEFAULT_CODE_PROVIDER)) };
 	const scoped = family === "web" ? config.web : config.code;
 	let provider = scoped?.provider ?? defaults.provider;
 	let fallback = scoped?.fallback ?? defaults.fallback;

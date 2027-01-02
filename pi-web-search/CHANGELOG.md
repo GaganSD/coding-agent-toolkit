@@ -1,10 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Bug Fix: parallel searches no longer fail the first time in a session (#271).
+- Bug Fix: ChatGPT can be chosen as a main or backup search provider like any other.
 - Explain how to fix invalid search arguments and retain the rejected call in result details.
 - Save PDFs from URL reads to private session temp files and return a `pdftotext` hint.
 - Document and test structured search results and offline refs in codemode.
-- Add opt-in ChatGPT plan web search using Pi’s OAuth login, with Exa and Parallel as backups.
+- Add opt-in ChatGPT plan web search using Pi’s OAuth login.
 
 ## 0.5.3
 

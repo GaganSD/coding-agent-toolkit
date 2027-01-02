@@ -4,6 +4,7 @@ import type {
 	AgentToolUpdateCallback,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { loadReader } from "./lazy.ts";
 import { parseLibraryQuery } from "./library-query.ts";
 import { queryPreview } from "./previews.ts";
 import type { WebFilters } from "./providers/filters.ts";
@@ -182,7 +183,7 @@ export async function executeSearch(
 				modelRegistry: ctx.modelRegistry,
 				onRetrieval: retrieval.observe,
 			};
-			const availability = options.availability ?? providerAvailability(family);
+			const availability = options.availability ?? providerAvailability(family, ctx.modelRegistry);
 			const wantJudge = params.judge && resolved.classifier.enabled;
 			const offTopicPin = !params.parallel && family === "web" && !params.fetchOnly
 				? resolved.offTopicFallback : undefined;
@@ -401,7 +402,7 @@ function optionalSum(left?: number, right?: number): number | undefined {
 /** URL-only reads use the local reader, independent of search routing. */
 async function runUrlOnly(req: SearchRequest, options: RunSearchOptions): Promise<StreamResult> {
 	if (options.readUrls) return options.readUrls(req);
-	const { readUrls } = await import("./read/index.ts");
+	const { readUrls } = await loadReader();
 	return readUrls(req);
 }
 

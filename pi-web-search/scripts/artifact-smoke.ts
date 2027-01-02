@@ -30,9 +30,9 @@ assert.ok(extension, "Installed entrypoint was not loaded");
 const configure = extension.commands.get("web-search");
 assert.ok(configure, "Packed package must register the settings command");
 let status = "";
-await configure.handler("status", {
-	mode: "tui", hasUI: true, ui: { notify: (message: string) => { status = message; } },
-} as unknown as ExtensionCommandContext);
+// Outside the TUI, a bare /web-search posts the settings report as a message.
+loaded.runtime.sendMessage = (message) => { status = String(message.content); };
+await configure.handler("", { mode: "print", hasUI: false } as unknown as ExtensionCommandContext);
 assert.match(status, /Search tool\s+Off/);
 const tool = extension.tools.get("search")?.definition;
 assert.ok(tool, "Packed package must register the search tool");

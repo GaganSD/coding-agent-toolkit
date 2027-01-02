@@ -8,6 +8,7 @@ import { MAX_DOMAINS, RECENCIES, normalizeDomain, type WebFilters } from "./prov
 import { MAX_QUERY_CHARS, resolveSettings } from "./providers/config.ts";
 import { sliceText } from "./evidence.ts";
 import type { WebSearchDetails } from "./format.ts";
+import { loadExecute } from "./lazy.ts";
 import type { RunSearchOptions } from "./providers/index.ts";
 import { providerError, searchAbortError } from "./providers/types.ts";
 import { type SearchToolName, formatSearchError, isSearchArgumentError, searchDisabledError } from "./utils.ts";
@@ -298,9 +299,9 @@ async function run(
 	}
 
 	try {
-		const { executeSearch } = await import("./execute.ts");
+		const { executeSearch } = await loadExecute();
 		if (validated.kind === "urls") {
-			return executeSearch(
+			return await executeSearch(
 				{
 					query: "",
 					fetchOnly: true,
@@ -318,7 +319,7 @@ async function run(
 		}
 
 		const { query, scope, effort, filters } = validated;
-		return executeSearch(
+		return await executeSearch(
 			{
 				query,
 				filters,
